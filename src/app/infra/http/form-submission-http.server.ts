@@ -22,6 +22,7 @@ import {
 } from '../../services/effectus-assistant.service.js';
 import { GmailSmtpEmailService } from '../../services/gmail-smtp-email.service.js';
 import { ProposalEmailReplySyncService } from '../../services/proposal-email-reply-sync.service.js';
+import { buildProposalEmailHistory } from '../../utils/proposal-email-history.js';
 import { WhatsAppService } from '../../services/whatsapp.service.js';
 import { ChatRealtimeGateway } from './chat-realtime.gateway.js';
 import { WebQrCodePresenter } from '../qrcode/web-qr-code.presenter.js';
@@ -353,6 +354,14 @@ export class FormSubmissionHttpServer {
       requestUrl.pathname.match(/^\/api\/proposals\/[^/]+\/income-validation-test-email$/)
     ) {
       await this.handleSendIncomeValidationTestEmail(request, requestUrl, response);
+      return;
+    }
+
+    if (
+      request.method === 'GET' &&
+      requestUrl.pathname.match(/^\/api\/proposals\/[^/]+\/emails$/)
+    ) {
+      await this.handleGetProposalEmails(requestUrl, response);
       return;
     }
 
@@ -1790,6 +1799,44 @@ export class FormSubmissionHttpServer {
         brokerUserId,
         token,
       });
+      this.sendJson(response, this.statusFromError(message), { ok: false, error: message });
+    }
+  }
+
+  private async handleGetProposalEmails(
+    requestUrl: URL,
+    response: ServerResponse,
+  ): Promise<void> {
+    const brokerUserId = requestUrl.searchParams.get('brokerUserId')?.trim();
+
+    if (!brokerUserId) {
+      this.sendJson(response, 400, {
+        ok: false,
+        error: 'Campo obrigatório ausente: brokerUserId',
+      });
+      return;
+    }
+
+    try {
+      const proposalId = getRequiredPathSegment(requestUrl.pathname, 2, 'proposalId');
+      const proposal = await withTimeout(
+        this.proposalStore.getById({ brokerUserId, proposalId }),
+        15000,
+        'Tempo limite excedido ao buscar proposta',
+      );
+
+      if (!proposal) {
+        this.sendJson(response, 404, { ok: false, error: 'Proposta não encontrada' });
+        return;
+      }
+
+      const rows = await this.proposalEmailReplySyncService.listForProposal(proposalId);
+      const entries = buildProposalEmailHistory(proposal.comments, rows);
+
+      this.sendJson(response, 200, { ok: true, entries } as unknown as JsonObject);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error('Falha ao listar e-mails da proposta', { brokerUserId, error: message });
       this.sendJson(response, this.statusFromError(message), { ok: false, error: message });
     }
   }

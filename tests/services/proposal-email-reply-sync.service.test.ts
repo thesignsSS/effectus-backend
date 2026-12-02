@@ -6,7 +6,7 @@ const imapState = vi.hoisted(() => ({
 }));
 
 const dbState = vi.hoisted(() => ({
-  pending: [] as { message_id: string; proposal_id: string; broker_user_id: string; sent_at: string }[],
+  pending: [] as { message_id: string; proposal_id: string; broker_user_id: string; subject: string; sent_at: string }[],
   gteArgs: [] as unknown[][],
   updates: [] as { values: unknown; filters: [string, unknown][] }[],
 }));
@@ -44,7 +44,7 @@ vi.mock('@supabase/supabase-js', () => ({
         then: (resolve: (value: unknown) => void) => {
           if (updateValues) {
             dbState.updates.push({ values: updateValues, filters });
-            return resolve({ error: null });
+            return resolve({ data: [{ message_id: 'x' }], error: null });
           }
           return resolve({ data: dbState.pending, error: null });
         },
@@ -57,6 +57,10 @@ vi.mock('@supabase/supabase-js', () => ({
 import { ProposalEmailReplySyncService } from '../../src/app/services/proposal-email-reply-sync.service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function mime(from: string, subject: string, body: string) {
+  return [`From: ${from}`, `Subject: ${subject}`, 'Date: Tue, 02 Dec 2026 15:40:00 +0000', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset="UTF-8"', '', body].join('\r\n');
+}
 
 function createService() {
   const proposalStore = { appendAuditComment: vi.fn(async () => undefined) };
@@ -94,13 +98,13 @@ describe('ProposalEmailReplySyncService.sync', () => {
     expect(before - new Date(iso).getTime()).toBeLessThanOrEqual(5 * DAY_MS + 5000);
   });
 
-  it('baixa o corpo só das respostas que casam e registra uma vez', async () => {
+  it('baixa o corpo só das respostas que casam, grava o texto limpo na linha e deixa só uma auditoria curta', async () => {
     const sentAt = new Date(Date.now() - 2 * DAY_MS).toISOString();
-    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', sent_at: sentAt }];
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Autorizar QV', sent_at: sentAt }];
     imapState.inbox = [
-      { uid: 1, inReplyTo: '<outra-coisa@x>', from: 'spam@x.com', source: 'h\r\n\r\nnão é nosso' },
-      { uid: 2, inReplyTo: '<enviado@x>', from: 'caixa@x.com', source: 'h\r\n\r\nAutorizado.\r\nOn Mon wrote:\r\n> citado' },
-      { uid: 3, from: 'sem-reply@x.com', source: 'h\r\n\r\nnovo assunto' },
+      { uid: 1, inReplyTo: '<outra-coisa@x>', from: 'spam@x.com', source: mime('spam@x.com', 'Re: outro', 'não é nosso') },
+      { uid: 2, inReplyTo: '<enviado@x>', from: 'caixa@x.com', source: mime('caixa@x.com', 'Re: Autorizar QV', 'Autorizado.\r\n\r\nEm ter., 2 de dez. de 2026 às 12:07, Elias <e@x.com> escreveu:\r\n> citado') },
+      { uid: 3, from: 'sem-reply@x.com', source: mime('sem-reply@x.com', 'novo assunto', 'novo assunto') },
     ];
     const { run, proposalStore } = createService();
     await run();
@@ -109,20 +113,47 @@ describe('ProposalEmailReplySyncService.sync', () => {
     expect(imap.search).toHaveBeenCalledWith({ since: new Date(sentAt) }, { uid: true });
     expect(imap.fetchOne).toHaveBeenCalledTimes(1);
     expect(imap.fetchOne.mock.calls[0]?.[0]).toBe('2');
-    expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
-    expect(proposalStore.appendAuditComment).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'p1', actorUserId: 'u1', message: expect.stringContaining('Autorizado.') }));
-    expect(proposalStore.appendAuditComment).not.toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('citado') }));
+
     expect(dbState.updates).toHaveLength(1);
+    expect(dbState.updates[0]?.values).toMatchObject({ reply_from: 'caixa@x.com', reply_subject: 'Re: Autorizar QV', reply_text: 'Autorizado.' });
     expect(dbState.updates[0]?.filters).toContainEqual(['message_id', '<enviado@x>']);
     expect(dbState.updates[0]?.filters).toContainEqual(['replied_at', null]);
+
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
+    const { message } = proposalStore.appendAuditComment.mock.calls[0]![0] as { message: string };
+    expect(message).toBe('Resposta recebida de caixa@x.com ao e-mail "Autorizar QV".');
     expect(imap.messageFlagsAdd).toHaveBeenCalledWith(2, ['\\Seen'], { uid: true });
   });
 
+  it('resposta em multipart/quoted-printable vira texto legível, sem cabeçalho MIME', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Autorizar QV', sent_at: new Date().toISOString() }];
+    const source = [
+      'From: Caixa <caixa@x.com>', 'Subject: Re: Autorizar QV', 'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="b1"', '', '--b1',
+      'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: quoted-printable', '',
+      'Autoriza=C3=A7=C3=A3o conclu=C3=ADda.', '', '--b1',
+      'Content-Type: text/html; charset="UTF-8"', '', '<div>html</div>', '--b1--', '',
+    ].join('\r\n');
+    imapState.inbox = [{ uid: 9, inReplyTo: '<enviado@x>', from: 'caixa@x.com', source }];
+    const { run } = createService();
+    await run();
+    expect(dbState.updates[0]?.values).toMatchObject({ reply_text: 'Autorização concluída.' });
+  });
+
+  it('resposta sem texto (só anexo) também é registrada, com texto vazio', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Autorizar QV', sent_at: new Date().toISOString() }];
+    imapState.inbox = [{ uid: 4, inReplyTo: '<enviado@x>', from: 'caixa@x.com', source: mime('caixa@x.com', 'Re: Autorizar QV', '') }];
+    const { run, proposalStore } = createService();
+    await run();
+    expect(dbState.updates[0]?.values).toMatchObject({ reply_text: null });
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
+  });
+
   it('segunda resposta ao mesmo envio não gera comentário duplicado', async () => {
-    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', sent_at: new Date().toISOString() }];
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Autorizar QV', sent_at: new Date().toISOString() }];
     imapState.inbox = [
-      { uid: 5, inReplyTo: '<enviado@x>', from: 'a@x.com', source: 'h\r\n\r\nprimeira' },
-      { uid: 6, inReplyTo: '<enviado@x>', from: 'a@x.com', source: 'h\r\n\r\nsegunda' },
+      { uid: 5, inReplyTo: '<enviado@x>', from: 'a@x.com', source: mime('a@x.com', 'Re: x', 'primeira') },
+      { uid: 6, inReplyTo: '<enviado@x>', from: 'a@x.com', source: mime('a@x.com', 'Re: x', 'segunda') },
     ];
     const { run, proposalStore } = createService();
     await run();

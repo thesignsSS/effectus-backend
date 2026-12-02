@@ -2,10 +2,11 @@ import { ImapFlow } from 'imapflow';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
+import { parseEmailReply } from '../utils/email-reply-parser.js';
+import { EMAIL_REPLY_WINDOW_DAYS, ProposalEmailRow } from '../utils/proposal-email-history.js';
 
 type Config = { user?: string; appPassword?: string; supabaseUrl?: string; serviceRoleKey?: string };
 
-const REPLY_WINDOW_DAYS = 5;
 const SYNC_INTERVAL_MINUTES = 3;
 const SYNC_HOURS = ['10', '11', '12', '13', '14', '15', '16', '17'];
 
@@ -31,6 +32,23 @@ export class ProposalEmailReplySyncService {
     );
   }
 
+  async listForProposal(proposalId: string): Promise<ProposalEmailRow[]> {
+    if (!this.client) return [];
+    const withReply = await this.client.from('proposal_email_messages')
+      .select('id, recipient, subject, sent_at, replied_at, reply_from, reply_subject, reply_text, reply_received_at')
+      .eq('proposal_id', proposalId)
+      .order('sent_at', { ascending: true });
+    if (!withReply.error) return (withReply.data ?? []) as ProposalEmailRow[];
+
+    this.logger.warn('Colunas de resposta indisponíveis, listando e-mails sem o conteúdo das respostas', { error: withReply.error.message });
+    const basic = await this.client.from('proposal_email_messages')
+      .select('id, recipient, subject, sent_at, replied_at')
+      .eq('proposal_id', proposalId)
+      .order('sent_at', { ascending: true });
+    if (basic.error) throw new Error(basic.error.message);
+    return (basic.data ?? []).map((row) => ({ ...row, reply_from: null, reply_subject: null, reply_text: null, reply_received_at: null })) as ProposalEmailRow[];
+  }
+
   private isConfigured() { return Boolean(this.config.user && this.config.appPassword && this.client); }
   private async runIfScheduled(): Promise<void> {
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts();
@@ -47,9 +65,9 @@ export class ProposalEmailReplySyncService {
   private async sync(): Promise<void> {
     if (!this.client || !this.config.user || !this.config.appPassword) return;
     const startedAt = Date.now();
-    const windowStart = new Date(startedAt - REPLY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const windowStart = new Date(startedAt - EMAIL_REPLY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
     const { data: pendingRows, error: pendingError } = await this.client.from('proposal_email_messages')
-      .select('message_id, proposal_id, broker_user_id, sent_at')
+      .select('message_id, proposal_id, broker_user_id, subject, sent_at')
       .is('replied_at', null)
       .gte('sent_at', windowStart.toISOString());
     if (pendingError) {
@@ -80,14 +98,21 @@ export class ProposalEmailReplySyncService {
           if (!row) continue;
           try {
             const message = await imap.fetchOne(String(match.uid), { source: true }, { uid: true });
-            const raw = message && message.source ? message.source.toString('utf8') : '';
-            const body = raw.split(/\r?\n\r?\n/, 2)[1]?.replace(/\r/g, '').split(/^On .+wrote:$/m)[0]?.trim() ?? '';
-            if (!body) continue;
-            await this.proposalStore.appendAuditComment({ proposalId: row.proposal_id, actorUserId: row.broker_user_id, actorRole: 'admin', actorName: 'Resposta por e-mail', scope: 'proposal', message: `Resposta recebida de ${match.from ?? 'destinatário'} em ${new Date().toLocaleString('pt-BR')}:\n\n${body}` });
-            await this.client.from('proposal_email_messages').update({ replied_at: new Date().toISOString() }).eq('message_id', match.replyTo).is('replied_at', null);
-            await imap.messageFlagsAdd(match.uid, ['\\Seen'], { uid: true });
+            if (!message || !message.source) continue;
+            const reply = await parseEmailReply(message.source);
+            const sender = reply.from ?? match.from ?? null;
+            const { data: updated, error: updateError } = await this.client.from('proposal_email_messages')
+              .update({ replied_at: new Date().toISOString(), reply_from: sender, reply_subject: reply.subject ?? null, reply_text: reply.text || null, reply_received_at: reply.receivedAt?.toISOString() ?? null })
+              .eq('message_id', match.replyTo)
+              .is('replied_at', null)
+              .select('message_id');
+            if (updateError) throw new Error(updateError.message);
             pending.delete(match.replyTo);
-            recorded += 1;
+            if (updated && updated.length > 0) {
+              await this.proposalStore.appendAuditComment({ proposalId: row.proposal_id, actorUserId: row.broker_user_id, actorRole: 'admin', actorName: 'Resposta por e-mail', scope: 'proposal', message: `Resposta recebida de ${sender ?? 'destinatário'} ao e-mail "${row.subject}".` });
+              recorded += 1;
+            }
+            await imap.messageFlagsAdd(match.uid, ['\\Seen'], { uid: true });
           } catch (error) {
             this.logger.error('Falha ao registrar resposta de e-mail', { messageId: match.replyTo, error: error instanceof Error ? error.message : String(error) });
           }
