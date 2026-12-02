@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const imapState = vi.hoisted(() => ({
   instances: [] as unknown[],
@@ -14,7 +14,9 @@ const dbState = vi.hoisted(() => ({
 vi.mock('imapflow', () => ({
   ImapFlow: class {
     search = vi.fn(async () => imapState.inbox.map((message) => message.uid));
-    fetch = vi.fn(async function* () {
+    fetch = vi.fn(async function* (_range: unknown, _query: unknown, options?: { uid?: boolean }) {
+      // Sem { uid: true } o imapflow trata a lista como posição na caixa, e UIDs recentes não existem.
+      if (!options?.uid) return;
       for (const message of imapState.inbox) {
         yield { uid: message.uid, envelope: { inReplyTo: message.inReplyTo, from: [{ address: message.from }] }, headers: undefined };
       }
@@ -125,5 +127,57 @@ describe('ProposalEmailReplySyncService.sync', () => {
     const { run, proposalStore } = createService();
     await run();
     expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ProposalEmailReplySyncService.runIfScheduled', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  function setup(utcIso: string) {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(utcIso));
+    const { service } = createService();
+    const internals = service as unknown as { runIfScheduled(): Promise<void>; sync(): Promise<void> };
+    const sync = vi.spyOn(internals, 'sync').mockResolvedValue(undefined);
+    return { internals, sync, at: (iso: string) => vi.setSystemTime(new Date(iso)) };
+  }
+
+  it('roda a cada 5 minutos, uma vez por faixa (14:03 SP = 17:03Z)', async () => {
+    const { internals, sync, at } = setup('2026-12-02T17:03:00Z');
+    await internals.runIfScheduled();
+    at('2026-12-02T17:04:00Z');
+    await internals.runIfScheduled();
+    expect(sync).toHaveBeenCalledTimes(1);
+    at('2026-12-02T17:05:00Z');
+    await internals.runIfScheduled();
+    expect(sync).toHaveBeenCalledTimes(2);
+  });
+
+  it('só roda das 10:00 às 17:59 (horário de São Paulo)', async () => {
+    const { internals, sync, at } = setup('2026-12-02T12:30:00Z');
+    await internals.runIfScheduled();
+    at('2026-12-02T21:00:00Z');
+    await internals.runIfScheduled();
+    expect(sync).not.toHaveBeenCalled();
+    at('2026-12-02T13:00:00Z');
+    await internals.runIfScheduled();
+    at('2026-12-02T20:59:00Z');
+    await internals.runIfScheduled();
+    expect(sync).toHaveBeenCalledTimes(2);
+  });
+
+  it('não começa uma rodada enquanto a anterior ainda está rodando', async () => {
+    const { internals, sync, at } = setup('2026-12-02T17:00:00Z');
+    let finish: () => void = () => undefined;
+    sync.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const first = internals.runIfScheduled();
+    at('2026-12-02T17:05:00Z');
+    await internals.runIfScheduled();
+    expect(sync).toHaveBeenCalledTimes(1);
+    finish();
+    await first;
+    at('2026-12-02T17:10:00Z');
+    await internals.runIfScheduled();
+    expect(sync).toHaveBeenCalledTimes(2);
   });
 });

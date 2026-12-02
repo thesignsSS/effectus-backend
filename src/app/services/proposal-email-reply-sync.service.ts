@@ -6,10 +6,13 @@ import { Logger } from '../domain/interfaces/logger.interface.js';
 type Config = { user?: string; appPassword?: string; supabaseUrl?: string; serviceRoleKey?: string };
 
 const REPLY_WINDOW_DAYS = 5;
+const SYNC_INTERVAL_MINUTES = 5;
+const SYNC_HOURS = ['10', '11', '12', '13', '14', '15', '16', '17'];
 
 export class ProposalEmailReplySyncService {
   private readonly client: SupabaseClient | null;
   private lastRun = '';
+  private running = false;
   constructor(private readonly config: Config, private readonly proposalStore: ProposalStore, private readonly logger: Logger) {
     this.client = config.supabaseUrl && config.serviceRoleKey ? createClient(config.supabaseUrl, config.serviceRoleKey) : null;
   }
@@ -33,10 +36,12 @@ export class ProposalEmailReplySyncService {
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts();
     const hour = parts.find((part) => part.type === 'hour')?.value;
     const minute = parts.find((part) => part.type === 'minute')?.value;
-    const key = `${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date())}-${hour}`;
-    if (minute !== '00' || !hour || !['10','11','12','13','14','15','16','17'].includes(hour) || this.lastRun === key) return;
+    const slot = Math.floor(Number(minute) / SYNC_INTERVAL_MINUTES);
+    const key = `${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date())}-${hour}-${slot}`;
+    if (!hour || !SYNC_HOURS.includes(hour) || this.lastRun === key || this.running) return;
     this.lastRun = key;
-    await this.sync();
+    this.running = true;
+    try { await this.sync(); } finally { this.running = false; }
   }
 
   private async sync(): Promise<void> {
@@ -64,7 +69,7 @@ export class ProposalEmailReplySyncService {
         if (!uids || uids.length === 0) return;
 
         const matches: { uid: number; replyTo: string; from?: string }[] = [];
-        for await (const message of imap.fetch(uids, { uid: true, envelope: true, headers: ['in-reply-to'] })) {
+        for await (const message of imap.fetch(uids, { uid: true, envelope: true, headers: ['in-reply-to'] }, { uid: true })) {
           const replyTo = message.envelope?.inReplyTo ?? message.headers?.toString('utf8').match(/^In-Reply-To:\s*(.+)$/im)?.[1]?.trim();
           if (replyTo && pending.has(replyTo)) matches.push({ uid: message.uid, replyTo, from: message.envelope?.from?.[0]?.address });
         }
