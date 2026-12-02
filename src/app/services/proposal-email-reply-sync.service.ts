@@ -6,7 +6,7 @@ import { Logger } from '../domain/interfaces/logger.interface.js';
 type Config = { user?: string; appPassword?: string; supabaseUrl?: string; serviceRoleKey?: string };
 
 const REPLY_WINDOW_DAYS = 5;
-const SYNC_INTERVAL_MINUTES = 5;
+const SYNC_INTERVAL_MINUTES = 3;
 const SYNC_HOURS = ['10', '11', '12', '13', '14', '15', '16', '17'];
 
 export class ProposalEmailReplySyncService {

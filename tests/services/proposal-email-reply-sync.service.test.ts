@@ -142,13 +142,13 @@ describe('ProposalEmailReplySyncService.runIfScheduled', () => {
     return { internals, sync, at: (iso: string) => vi.setSystemTime(new Date(iso)) };
   }
 
-  it('roda a cada 5 minutos, uma vez por faixa (14:03 SP = 17:03Z)', async () => {
+  it('roda a cada 3 minutos, uma vez por faixa (14:03 SP = 17:03Z)', async () => {
     const { internals, sync, at } = setup('2026-12-02T17:03:00Z');
     await internals.runIfScheduled();
     at('2026-12-02T17:04:00Z');
     await internals.runIfScheduled();
     expect(sync).toHaveBeenCalledTimes(1);
-    at('2026-12-02T17:05:00Z');
+    at('2026-12-02T17:06:00Z');
     await internals.runIfScheduled();
     expect(sync).toHaveBeenCalledTimes(2);
   });
