@@ -5,6 +5,7 @@ export type NotificationType =
   | 'proposal_resubmitted'
   | 'proposal_collaborator_added'
   | 'proposal_invitation_received'
+  | 'proposal_email_reply_received'
   | 'chat_message';
 
 export interface NotificationItem {

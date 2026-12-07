@@ -62,15 +62,16 @@ function mime(from: string, subject: string, body: string) {
   return [`From: ${from}`, `Subject: ${subject}`, 'Date: Tue, 02 Dec 2026 15:40:00 +0000', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset="UTF-8"', '', body].join('\r\n');
 }
 
-function createService() {
+function createService(notifier = { notifyAdminsAboutEmailReply: vi.fn(async () => []) }) {
   const proposalStore = { appendAuditComment: vi.fn(async () => undefined) };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new ProposalEmailReplySyncService(
     { user: 'integracao@example.com', appPassword: 'x', supabaseUrl: 'http://supabase.test', serviceRoleKey: 'k' },
     proposalStore as never,
     logger,
+    notifier,
   );
-  return { service, proposalStore, logger, run: () => (service as unknown as { sync(): Promise<void> }).sync() };
+  return { service, proposalStore, logger, notifier, run: () => (service as unknown as { sync(): Promise<void> }).sync() };
 }
 
 describe('ProposalEmailReplySyncService.sync', () => {
@@ -123,6 +124,25 @@ describe('ProposalEmailReplySyncService.sync', () => {
     const { message } = proposalStore.appendAuditComment.mock.calls[0]![0] as { message: string };
     expect(message).toBe('Resposta recebida de caixa@x.com ao e-mail "Autorizar QV".');
     expect(imap.messageFlagsAdd).toHaveBeenCalledWith(2, ['\\Seen'], { uid: true });
+  });
+
+  it('avisa os admins no sino quando registra a resposta', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Autorizar QV', sent_at: new Date().toISOString() }];
+    imapState.inbox = [{ uid: 4, inReplyTo: '<enviado@x>', from: 'caixa@x.com', source: mime('caixa@x.com', 'Re: Autorizar QV', 'Ok.') }];
+    const { run, notifier } = createService();
+    await run();
+    expect(notifier.notifyAdminsAboutEmailReply).toHaveBeenCalledTimes(1);
+    expect(notifier.notifyAdminsAboutEmailReply).toHaveBeenCalledWith({ proposalId: 'p1', sender: 'caixa@x.com', subject: 'Autorizar QV' });
+  });
+
+  it('falha no aviso aos admins não impede marcar a resposta como lida', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Autorizar QV', sent_at: new Date().toISOString() }];
+    imapState.inbox = [{ uid: 5, inReplyTo: '<enviado@x>', from: 'caixa@x.com', source: mime('caixa@x.com', 'Re: Autorizar QV', 'Ok.') }];
+    const { run, logger } = createService({ notifyAdminsAboutEmailReply: vi.fn(async () => { throw new Error('check constraint'); }) });
+    await run();
+    const imap = imapState.instances[0] as { messageFlagsAdd: ReturnType<typeof vi.fn> };
+    expect(imap.messageFlagsAdd).toHaveBeenCalledWith(5, ['\\Seen'], { uid: true });
+    expect(logger.error).toHaveBeenCalledWith('Falha ao notificar admins sobre resposta de e-mail', expect.objectContaining({ proposalId: 'p1' }));
   });
 
   it('resposta em multipart/quoted-printable vira texto legível, sem cabeçalho MIME', async () => {

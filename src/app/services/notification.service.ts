@@ -95,6 +95,24 @@ export class NotificationService {
     });
   }
 
+  async notifyAdminsAboutEmailReply(input: {
+    proposalId: string;
+    sender: string | null;
+    subject: string;
+  }): Promise<NotificationItem[]> {
+    const adminIds = await this.store.listUserIdsByRole('admin');
+
+    return this.store.createMany(
+      adminIds.map((userId) => ({
+        userId,
+        proposalId: input.proposalId,
+        type: 'proposal_email_reply_received',
+        title: 'Resposta de e-mail recebida',
+        message: `${input.sender ?? 'O destinatário'} respondeu ao e-mail "${input.subject}".`,
+      })),
+    );
+  }
+
   async notifyUserAboutChatMessage(input: {
     userId: string;
     conversationId: string;
