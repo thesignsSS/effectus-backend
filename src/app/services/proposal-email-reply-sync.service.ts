@@ -2,10 +2,12 @@ import { ImapFlow } from 'imapflow';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
+import type { NotificationService } from './notification.service.js';
 import { parseEmailReply } from '../utils/email-reply-parser.js';
 import { EMAIL_REPLY_WINDOW_DAYS, ProposalEmailRow } from '../utils/proposal-email-history.js';
 
 type Config = { user?: string; appPassword?: string; supabaseUrl?: string; serviceRoleKey?: string };
+type EmailReplyNotifier = Pick<NotificationService, 'notifyAdminsAboutEmailReply'>;
 
 const SYNC_INTERVAL_MINUTES = 3;
 const SYNC_HOURS = ['10', '11', '12', '13', '14', '15', '16', '17'];
@@ -14,7 +16,7 @@ export class ProposalEmailReplySyncService {
   private readonly client: SupabaseClient | null;
   private lastRun = '';
   private running = false;
-  constructor(private readonly config: Config, private readonly proposalStore: ProposalStore, private readonly logger: Logger) {
+  constructor(private readonly config: Config, private readonly proposalStore: ProposalStore, private readonly logger: Logger, private readonly notifier?: EmailReplyNotifier) {
     this.client = config.supabaseUrl && config.serviceRoleKey ? createClient(config.supabaseUrl, config.serviceRoleKey) : null;
   }
 
@@ -47,6 +49,14 @@ export class ProposalEmailReplySyncService {
       .order('sent_at', { ascending: true });
     if (basic.error) throw new Error(basic.error.message);
     return (basic.data ?? []).map((row) => ({ ...row, reply_from: null, reply_subject: null, reply_text: null, reply_received_at: null })) as ProposalEmailRow[];
+  }
+
+  // Falha ao avisar os admins não pode desfazer o registro da resposta nem travar a sincronização.
+  private async notifyAdmins(input: { proposalId: string; sender: string | null; subject: string }): Promise<void> {
+    if (!this.notifier) return;
+    try { await this.notifier.notifyAdminsAboutEmailReply(input); } catch (error) {
+      this.logger.error('Falha ao notificar admins sobre resposta de e-mail', { proposalId: input.proposalId, error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   private isConfigured() { return Boolean(this.config.user && this.config.appPassword && this.client); }
@@ -111,6 +121,7 @@ export class ProposalEmailReplySyncService {
             if (updated && updated.length > 0) {
               await this.proposalStore.appendAuditComment({ proposalId: row.proposal_id, actorUserId: row.broker_user_id, actorRole: 'admin', actorName: 'Resposta por e-mail', scope: 'proposal', message: `Resposta recebida de ${sender ?? 'destinatário'} ao e-mail "${row.subject}".` });
               recorded += 1;
+              await this.notifyAdmins({ proposalId: row.proposal_id, sender, subject: row.subject });
             }
             await imap.messageFlagsAdd(match.uid, ['\\Seen'], { uid: true });
           } catch (error) {
