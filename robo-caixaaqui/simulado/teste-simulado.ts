@@ -97,7 +97,7 @@ assert.equal(c.nome, 'MARIA EXEMPLO DA SILVA');
 assert.equal(c.p1, 'on');
 assert.equal(c.p4, 'on');
 assert.equal(c.p3, undefined);
-assert.equal(c.fh, 'S');
+assert.equal(c.fh, 'true');
 assert.equal(c.natCidade, '10');
 assert.equal(c.ufDoc, '1');
 assert.equal(c.emissao, '19/06/2023');
@@ -194,11 +194,17 @@ const prop580 = await rodar('novo', false, {
   'Financiamento Habitacional': 'NÃO',
 });
 assert.equal(prop580.resultado.status, 'completed', prop580.resultado.message);
-assert.equal(prop580.registro.campos.ocup, '1', 'ocupação fora da lista: usa uma da lista');
+assert.equal(prop580.registro.campos.ocupInf, '2', 'ocupação fora da lista: usa "OUTROS" da lista INFORMAL');
+assert.equal(prop580.registro.campos.ocup, '', 'lista FORMAL (escondida) fica intacta');
 assert.equal(prop580.registro.campos.orgao, '1', 'CNH: órgão de trânsito');
 assert.equal(prop580.registro.campos.p2, 'on', 'Empréstimos/Financiamentos sempre marcado');
-assert.equal(prop580.registro.campos.fh, 'S', 'Financiamento Habitacional sempre SIM');
-assert.match(prop580.resultado.message, /"DO LAR" não existe em "Ocupação"; usei "ELETRICISTA E ASSEMELHADOS"/);
+assert.equal(prop580.registro.campos.fh, 'true', 'Financiamento Habitacional sempre SIM');
+assert.match(prop580.resultado.message, /"DO LAR" não existe em "Ocupação"; usei "OUTROS"/);
+
+// PROP-581: divorciada com CPF do ex lido da certidão: o robô não preenche cônjuge.
+const divorciada = await rodar('novo', false, { ...dados, 'Estado Civil': 'DIVORCIADO (A)' });
+assert.equal(divorciada.resultado.status, 'completed', divorciada.resultado.message);
+assert.equal(divorciada.registro.campos.cpfConjuge, '');
 
 // Opção que não existe e sem alternativa: a mensagem mostra as opções da tela.
 const sexo = await rodar('novo', false, { ...dados, Sexo: 'OUTRO' });

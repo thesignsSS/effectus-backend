@@ -83,7 +83,9 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
     <tr><td>Declaração de<br>Propósitos</td><td colspan="3">
       <div><input type="checkbox" name="p1"> Movimentação de Conta de Depósito/Poupança</div>
       <div><input type="checkbox" name="p2"> Empréstimos/Financiamentos</div>
-      <div>Financiamento Habitacional <input type="radio" name="fh" value="S"> SIM <input type="radio" name="fh" value="N"> NÃO</div>
+      <div>&nbsp;&nbsp;&nbsp;<b>Financiamento Habitacional</b> &nbsp;&nbsp;&nbsp;
+        <input type="radio" id="habitacionalSIM" name="fh" value="true">&nbsp;&nbsp;&nbsp;<b>SIM</b> &nbsp;&nbsp;&nbsp;
+        <input type="radio" id="habitacionalNAO" name="fh" value="false" checked>&nbsp;&nbsp;&nbsp;<b>NÃO</b></div>
       <div><input type="checkbox" name="p3"> Investimentos</div>
       <div><input type="checkbox" name="p4"> Cartão de Crédito</div>
       <div><input type="checkbox" name="p5"> Seguros/Previdência Privada/Capitalização/Consórcios</div>
@@ -104,13 +106,15 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
     <tr><td>UF</td><td colspan="3"><select name="ufDoc">${opcoes(['CE', 'SP'])}</select></td></tr>
     <tr><td>Data 1ª<br>Habilitação</td><td colspan="3"><input name="primeiraHab"></td></tr>
     <tr><td>Data de<br>Emissão</td><td><input name="emissao"></td><td>Data Fim<br>Validade</td><td><input name="validade"></td></tr>
-    <tr><td>Estado Civil</td><td colspan="3"><select name="civil">${opcoes(['SOLTEIRO (A)', 'CASADO (A) COM COMUNHÃO PARCIAL DE BENS', 'CASADO (A) COM COMUNHÃO UNIVERSAL DE BENS'], preenchido ? 'SOLTEIRO (A)' : '')}</select></td></tr>
-    <tr><td>Tipo de<br>Ocupação</td><td colspan="3"><select name="tipoOcup">${opcoes(['FORMAL', 'INFORMAL'])}</select></td></tr>
-    <tr><td>Ocupação</td><td colspan="3"><select name="ocup">${opcoes(['ELETRICISTA E ASSEMELHADOS', 'VENDEDOR'])}</select></td></tr>
+    <tr><td>Estado Civil</td><td colspan="3"><select name="civil" onchange="document.getElementsByName('cpfConjuge')[0].style.display = (this.value === '2' || this.value === '3') ? '' : 'none'">${opcoes(['SOLTEIRO (A)', 'CASADO (A) COM COMUNHÃO PARCIAL DE BENS', 'CASADO (A) COM COMUNHÃO UNIVERSAL DE BENS', 'DIVORCIADO (A)'], preenchido ? 'SOLTEIRO (A)' : '')}</select></td></tr>
+    <tr><td>Tipo de<br>Ocupação</td><td colspan="3"><select name="tipoOcup" onchange="var f = this.value === '1'; document.getElementById('divFormal').style.display = f ? 'inline' : 'none'; document.getElementById('divInformal').style.display = f ? 'none' : 'inline';">${opcoes(['FORMAL', 'INFORMAL'])}</select></td></tr>
+    <tr><td>Ocupação</td><td colspan="3">
+      <div id="divFormal" style="display:none"><select name="ocup">${opcoes(['ELETRICISTA E ASSEMELHADOS', 'VENDEDOR'])}</select></div>
+      <div id="divInformal" style="display:none"><select name="ocupInf">${opcoes(['AMBULANTE', 'OUTROS'])}</select></div></td></tr>
   </table>
   <table>
     <tr><th class="titulo" colspan="2">Dados do Cônjuge</th></tr>
-    <tr><td>CPF</td><td><input name="cpfConjuge"> <input type="button" value="Consultar" onclick="document.getElementById('nomeConjuge').value='CONJUGE EXEMPLO'"></td></tr>
+    <tr><td>CPF</td><td><input name="cpfConjuge" style="display:none"><input type="button" value="Consultar" onclick="document.getElementById('nomeConjuge').value='CONJUGE EXEMPLO'"></td></tr>
     <tr><td>Nome</td><td><input id="nomeConjuge" disabled></td></tr>
   </table>
   <table>
