@@ -232,7 +232,7 @@ async function runCadastro(
   const prefilledInfo = prefilled ? ' O CPF já tinha dados no CAIXA Aqui.' : '';
 
   // 2. Preenche cada parte do formulário até aparecer "Concluir Cadastro"
-  const filler = new Filler(page, data);
+  const filler = new Filler(page, data, dialogs);
 
   for (let part = 0; part < 8; part += 1) {
     console.log(`[${new Date().toLocaleString('pt-BR')}]   preenchendo a parte ${part + 1} do formulário`);
@@ -429,6 +429,8 @@ class Filler {
   constructor(
     private readonly page: Page,
     private readonly data: RegistrationData,
+    /** Mensagens (alert) que a Caixa mostrou; o robô aceita todas. */
+    private readonly dialogs: string[] = [],
   ) {}
 
   note(message: string): void {
@@ -670,6 +672,18 @@ class Filler {
    * recarregou.
    */
   private async typeAndLeave(locator: Locator, text: string): Promise<boolean> {
+    return this.settleIfReloaded(async () => {
+      await locator.fill('', { timeout: 10_000 });
+      await locator.pressSequentially(text, { delay: 10 });
+      await locator.blur().catch(() => undefined);
+    });
+  }
+
+  /**
+   * Faz a ação e só espera a página carregar se ela recarregou (postback).
+   * Esperar sempre custava ~2 s por campo. Devolve se recarregou.
+   */
+  private async settleIfReloaded(action: () => Promise<unknown>): Promise<boolean> {
     let reloaded = false;
     const onRequest = (request: Request) => {
       if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) {
@@ -680,10 +694,9 @@ class Filler {
     this.page.on('request', onRequest);
 
     try {
-      await locator.fill('', { timeout: 10_000 });
-      await locator.pressSequentially(text, { delay: 25 });
-      await locator.blur().catch(() => undefined);
-      await this.page.waitForTimeout(300);
+      await action();
+      // Tempo para o onchange/onblur da Caixa disparar o recarregamento.
+      await this.page.waitForTimeout(250);
     } finally {
       this.page.off('request', onRequest);
     }
@@ -853,10 +866,13 @@ class Filler {
       }
 
       if (match) {
-        const selected = await locator
-          .selectOption(match.value, { timeout: 5_000 })
-          .then(() => true)
-          .catch(() => false);
+        let selected = false;
+        const reloaded = await this.settleIfReloaded(async () => {
+          selected = await locator
+            .selectOption(match.value, { timeout: 5_000 })
+            .then(() => true)
+            .catch(() => false);
+        });
 
         if (!selected) {
           // A página recarregou entre ler e escolher: procura o campo de novo.
@@ -864,8 +880,9 @@ class Filler {
           continue;
         }
 
-        await settle(this.page);
-        await ensureLoggedIn(this.page);
+        if (reloaded) {
+          await ensureLoggedIn(this.page);
+        }
         this.done.add(field);
         return;
       }
@@ -960,7 +977,46 @@ class Filler {
     await this.text('Data de Admissão', { label: '^Data de Admiss[ãa]o$', after: section });
     await this.text('Renda Bruta', { label: '^Bruta$', after: section });
     await this.text('Renda Líquida', { label: '^L[íi]quida$', after: section });
+    await this.incomeProof();
     await this.saveFormalIncome(dryRun);
+  }
+
+  /**
+   * Renda COMPROVADA: a Caixa só salva com o documento e o mês/ano do comprovante
+   * (de no máximo 2 meses atrás). Sem esses dados na proposta, usa contracheque
+   * do mês passado e avisa na mensagem.
+   */
+  private async incomeProof(): Promise<void> {
+    const section = '^Renda Formal$';
+
+    if ((await markControls(this.page, 'comprovante-teste', { label: '^Documento de Comprovante de Renda$', after: section })) === 0) {
+      return;
+    }
+
+    if (!this.value('Documento de Comprovante de Renda')) {
+      this.data['Documento de Comprovante de Renda'] = 'CONTRACHEQUE/HOLLERITH';
+      this.note('"Documento de Comprovante de Renda": usei "CONTRACHEQUE/HOLLERITH"');
+    }
+
+    if (!this.value('Data do Comprovante de Renda')) {
+      const now = new Date();
+      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const reference = `${String(lastMonth.getMonth() + 1).padStart(2, '0')}/${lastMonth.getFullYear()}`;
+      this.data['Data do Comprovante de Renda'] = reference;
+      this.note(`"Data do Comprovante de Renda": usei ${reference} (mês passado)`);
+    }
+
+    await this.select('Documento de Comprovante de Renda', { label: '^Documento de Comprovante de Renda$', after: section });
+    await this.text('Data do Comprovante de Renda', { label: '^Data do Comprovante de Renda$', after: section });
+
+    // Contracheque: a Caixa exige um valor no Imposto de Renda Retido (0,00 serve).
+    if (await markControls(this.page, 'campo-ir-retido', { label: '^Imposto de Renda Retido$', after: section })) {
+      const ir = this.page.locator('[data-robo="campo-ir-retido#0"]');
+
+      if ((await ir.isEnabled().catch(() => false)) && !(await ir.inputValue().catch(() => '0,00')).trim()) {
+        await ir.fill('0,00').catch(() => undefined);
+      }
+    }
   }
 
   private async saveFormalIncome(dryRun: boolean): Promise<void> {
@@ -973,11 +1029,15 @@ class Filler {
       return;
     }
 
+    const dialogsBefore = this.dialogs.length;
     await clickAndWait(this.page, '[data-robo="salvar-renda-formal"]');
     await ensureLoggedIn(this.page);
 
     if (!/Lista de Rendas Formais[\s\S]*(Jur[ií]dica|F[ií]sica|Sem Renda)/i.test(await bodyText(this.page))) {
-      this.problem('cliquei em "Salvar" na Renda Formal, mas a renda não apareceu na lista');
+      const shown = this.dialogs.slice(dialogsBefore).join(' / ');
+      this.problem(
+        'cliquei em "Salvar" na Renda Formal, mas a renda não apareceu na lista' + (shown ? ` (a Caixa disse: ${shown})` : ''),
+      );
     }
   }
 
