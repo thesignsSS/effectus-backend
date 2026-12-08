@@ -27,13 +27,25 @@ export class GenerateCustomerRegistrationReportUseCase {
     private readonly dashboardPresenter?: DashboardPresenter,
   ) {}
 
-  async execute(session: RemittanceSession): Promise<string> {
+  /**
+   * Lê os documentos da remessa e devolve os campos do cadastro CAIXA já
+   * normalizados. Usado pelo relatório do WhatsApp e pelo robô CAIXA Aqui.
+   */
+  async extractRegistrationData(
+    session: RemittanceSession,
+  ): Promise<{ data: CustomerRegistrationData; extractionEngine: string }> {
     const localData = this.extractLocally(session);
     const openRouterData = await this.extractWithOpenRouter(session);
     const extractionEngine = openRouterData ? 'OpenRouter + Local' : 'Local';
     const data = this.normalizeData(
       openRouterData ? this.mergeData(openRouterData, localData) : localData,
     );
+
+    return { data, extractionEngine };
+  }
+
+  async execute(session: RemittanceSession): Promise<string> {
+    const { data, extractionEngine } = await this.extractRegistrationData(session);
     const report = this.buildReport(session, data, extractionEngine);
     const originalName = `cadastro_cliente_${session.clientName}.${FileExtension.TXT}`;
     const buffer = Buffer.from(report, 'utf-8');
@@ -106,6 +118,7 @@ export class GenerateCustomerRegistrationReportUseCase {
       'Telefone Celular DDD',
       'Telefone Celular Número',
       'CPF/CNPJ da Fonte Pagadora',
+      'CPF do Cônjuge',
     ] as const) {
       normalized[field] = onlyDigits(normalized[field]);
     }
@@ -139,6 +152,7 @@ export class GenerateCustomerRegistrationReportUseCase {
       'Agência de Relacionamento UF',
       'Agência de Relacionamento Município',
       'Código e Nome da Agência',
+      'Atividade da Renda Informal',
     ] as const) {
       normalized[field] = normalized[field].toUpperCase();
     }
@@ -325,6 +339,24 @@ export class GenerateCustomerRegistrationReportUseCase {
     const normalized = this.normalizeForExtraction(value);
 
     if (/\bCASAD[AO]\b|\bCASAMENTO\b/.test(normalized)) {
+      // Mantém o regime de bens quando o documento informa: o CAIXA Aqui tem
+      // uma opção de "CASADO (A)" para cada regime.
+      if (/COMUNHAO PARCIAL/.test(normalized)) {
+        return 'CASADO (A) COM COMUNHÃO PARCIAL DE BENS';
+      }
+
+      if (/COMUNHAO UNIVERSAL/.test(normalized)) {
+        return 'CASADO (A) COM COMUNHÃO UNIVERSAL DE BENS';
+      }
+
+      if (/SEPARACAO/.test(normalized)) {
+        return 'CASADO (A) COM SEPARAÇÃO DE BENS';
+      }
+
+      if (/PARTICIPACAO FINAL/.test(normalized)) {
+        return 'CASADO (A) COM PARTICIPAÇÃO FINAL NOS AQUESTOS';
+      }
+
       return 'CASADO (A)';
     }
 

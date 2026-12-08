@@ -1,0 +1,224 @@
+import type { BrowserContext } from 'playwright';
+
+/**
+ * Cópia simplificada das telas do CAIXA Aqui, montada a partir dos prints do
+ * operador (dezembro/2026), para testar o robô sem tocar no sistema real.
+ * Quando houver o HTML real das telas, ajuste esta cópia para ficar igual.
+ */
+export type Cenario = 'novo' | 'bloqueado' | 'ja_cadastrado' | 'sessao_cai_no_formulario';
+
+export interface Registro {
+  concluido: boolean;
+  rendaSalva: boolean;
+  campos: Record<string, string>;
+}
+
+const BASE = 'https://caixaaqui.caixa.gov.br/caixaaqui/CaixaAquiController';
+
+const rodape = `
+  <table><tr>
+    <td>Código do Convênio</td><td>00000000-0</td>
+    <td>Identificação do Operador</td><td>00000000</td>
+  </tr></table>`;
+
+const pagina = (corpo: string, logado = true) => `<!doctype html><html><head><meta charset="utf-8">
+  <style>td,th{border:1px solid #ccc;padding:4px} .titulo{background:#005ca9;color:#fff}</style></head>
+  <body>${corpo}${logado ? rodape : ''}</body></html>`;
+
+const menu = (itens: Array<[string, string]>) =>
+  pagina(`<div>${itens.map(([texto, href]) => `<p><a href="${href}">${texto}</a></p>`).join('')}<p><a href="${BASE}/sair">Sair</a></p></div>`);
+
+const opcoes = (lista: string[], selecionada = '') =>
+  `<option value=""></option>${lista
+    .map((item, index) => `<option value="${index + 1}"${item === selecionada ? ' selected' : ''}>${item}</option>`)
+    .join('')}`;
+
+function parte1(preenchido: boolean): string {
+  const v = (valor: string) => (preenchido ? valor : '');
+  return pagina(`
+  <form method="get" action="${BASE}/cadastro_cliente_parte2">
+  <table>
+    <tr><th class="titulo" colspan="4">Dados Cadastrais</th></tr>
+    <tr><td>CPF do Cliente</td><td colspan="3"><input name="cpf" value="52998224725" readonly></td></tr>
+    <tr><td>Nome do Cliente<br>(Completo - sem<br>abreviações)</td><td colspan="3"><input name="nome" value="${v('MARIA EXEMPLO DA SILVA')}"></td></tr>
+    <tr><td>Declaração de<br>Propósitos</td><td colspan="3">
+      <div><input type="checkbox" name="p1"> Movimentação de Conta de Depósito/Poupança</div>
+      <div><input type="checkbox" name="p2"> Empréstimos/Financiamentos</div>
+      <div>Financiamento Habitacional <input type="radio" name="fh" value="S"> SIM <input type="radio" name="fh" value="N"> NÃO</div>
+      <div><input type="checkbox" name="p3"> Investimentos</div>
+      <div><input type="checkbox" name="p4"> Cartão de Crédito</div>
+      <div><input type="checkbox" name="p5"> Seguros/Previdência Privada/Capitalização/Consórcios</div>
+      <div><input type="checkbox" name="p6"> Operações Internacionais/Câmbio</div>
+    </td></tr>
+    <tr><td>Nome do Cliente<br>(Formato<br>Reduzido)</td><td colspan="3"><input name="nomeReduzido"></td></tr>
+    <tr><td>Data de<br>Nascimento</td><td><input name="nascimento" maxlength="10"></td><td>Sexo:</td><td><select name="sexo">${opcoes(['FEMININO', 'MASCULINO'])}</select></td></tr>
+    <tr><td>Nacionalidade</td><td colspan="3"><select name="nacionalidade">${opcoes(['BRASILEIRA', 'ESTRANGEIRA'])}</select></td></tr>
+    <tr><td>Naturalidade</td><td><select name="natUf" onchange="carregaCidades(this, 'natCidade')">${opcoes(['CE', 'SP'])}</select></td>
+        <td colspan="2"><select name="natCidade" id="natCidade"><option value=""></option></select></td></tr>
+    <tr><td>Nome do Pai</td><td colspan="3"><input name="pai"></td></tr>
+    <tr><td>Nome da Mãe</td><td colspan="3"><input name="mae" value="${v('ANA EXEMPLO')}"></td></tr>
+    <tr><td>Grau de<br>Instrução</td><td colspan="3"><select name="instrucao">${opcoes(['ENSINO MEDIO COMPLETO', 'SUPERIOR COMPLETO'], preenchido ? 'SUPERIOR COMPLETO' : '')}</select></td></tr>
+    <tr><td>PIS/NIS</td><td colspan="3"><input name="pis" value="${v('12345678901')}"></td></tr>
+    <tr><td>Tipo de<br>Documento de<br>Identificação</td><td colspan="3"><select name="tipoDoc">${opcoes(['CNH - CARTEIRA NACIONAL DE HABILITAÇÃO', 'RG - REGISTRO GERAL'])}</select></td></tr>
+    <tr><td>Número da<br>Carteira<br>Nacional de<br>Habilitação</td><td colspan="3"><input name="numDoc"></td></tr>
+    <tr><td>Órgão Emissor</td><td colspan="3"><select name="orgao">${opcoes(['ÓRGÃO DE TRÂNSITO', 'SSP'])}</select></td></tr>
+    <tr><td>UF</td><td colspan="3"><select name="ufDoc">${opcoes(['CE', 'SP'])}</select></td></tr>
+    <tr><td>Data 1ª<br>Habilitação</td><td colspan="3"><input name="primeiraHab"></td></tr>
+    <tr><td>Data de<br>Emissão</td><td><input name="emissao"></td><td>Data Fim<br>Validade</td><td><input name="validade"></td></tr>
+    <tr><td>Estado Civil</td><td colspan="3"><select name="civil">${opcoes(['SOLTEIRO (A)', 'CASADO (A) COM COMUNHÃO PARCIAL DE BENS', 'CASADO (A) COM COMUNHÃO UNIVERSAL DE BENS'], preenchido ? 'SOLTEIRO (A)' : '')}</select></td></tr>
+    <tr><td>Tipo de<br>Ocupação</td><td colspan="3"><select name="tipoOcup">${opcoes(['FORMAL', 'INFORMAL'])}</select></td></tr>
+    <tr><td>Ocupação</td><td colspan="3"><select name="ocup">${opcoes(['ELETRICISTA E ASSEMELHADOS', 'VENDEDOR'])}</select></td></tr>
+  </table>
+  <table>
+    <tr><th class="titulo" colspan="2">Dados do Cônjuge</th></tr>
+    <tr><td>CPF</td><td><input name="cpfConjuge"> <input type="button" value="Consultar" onclick="document.getElementById('nomeConjuge').value='CONJUGE EXEMPLO'"></td></tr>
+    <tr><td>Nome</td><td><input id="nomeConjuge" disabled></td></tr>
+  </table>
+  <table>
+    <tr><th class="titulo" colspan="4">Endereço</th></tr>
+    <tr><td>CEP</td><td colspan="3"><input name="cep" value="${v('60000000')}"> <input type="button" value="Consultar" onclick="consultaCep()"> <input type="button" value="Localizar CEP - Correios"></td></tr>
+    <tr><td>Endereço</td><td><select name="tipoLog"><option></option><option>RUA</option></select></td><td colspan="2"><input name="logradouro" id="logradouro"></td></tr>
+    <tr><td>Número</td><td><input name="numero" value="${v('10')}"></td><td>Complemento</td><td><input name="complemento"></td></tr>
+    <tr><td>Bairro</td><td colspan="3"><input name="bairro" id="bairro"></td></tr>
+    <tr><td>UF</td><td><input id="ufEnd" disabled></td><td>Município</td><td><input id="munEnd" disabled></td></tr>
+    <tr><td>Tipo de<br>Imóvel</td><td colspan="3"><select name="tipoImovel">${opcoes(['CASA', 'APARTAMENTO'])}</select></td></tr>
+    <tr><td>Ocupação do<br>Imóvel</td><td colspan="3"><select name="ocupImovel">${opcoes(['PROPRIO', 'ALUGADO', 'OUTROS'])}</select></td></tr>
+    <tr><td>Comprovante<br>Residência</td><td colspan="3"><input name="mesComp" size="2"> / <input name="anoComp" size="4"></td></tr>
+  </table>
+  <table><tr><th class="titulo" colspan="2">Telefone</th></tr>
+    <tr><td>Telefone Celular</td><td><input name="ddd" size="2"> <input name="cel"></td></tr></table>
+  <table><tr><th class="titulo">E-mail</th></tr><tr><td><input name="email"></td></tr></table>
+  <a href="#" onclick="document.forms[0].submit(); return false;"><img alt="" src="${BASE}/img/seta_direita.png" width="20" height="30"></a>
+  </form>
+  <script>
+    function carregaCidades(uf, alvo) {
+      setTimeout(function () {
+        document.getElementById(alvo).innerHTML = uf.value === '1'
+          ? '<option value=""></option><option value="10">FORTALEZA</option><option value="11">CAUCAIA</option>'
+          : '<option value=""></option><option value="20">SAO PAULO</option>';
+      }, 300);
+    }
+    function consultaCep() {
+      document.getElementById('logradouro').value = 'RUA DOS CORREIOS';
+      document.getElementById('bairro').value = 'CENTRO';
+      document.getElementById('ufEnd').value = 'CE';
+      document.getElementById('munEnd').value = 'FORTALEZA';
+    }
+  </script>`);
+}
+
+function parte2(): string {
+  return pagina(`
+  <form method="get" action="${BASE}/concluir">
+  <table>
+    <tr><th class="titulo" colspan="4">Renda Formal</th></tr>
+    <tr><td>Característica da Renda</td><td colspan="3"><select name="caract">${opcoes(['COMPROVADA', 'SEM RENDA'])}</select></td></tr>
+    <tr><td>Tipo de Fonte</td><td colspan="3"><select name="tipoFonte">${opcoes(['FÍSICA', 'JURÍDICA'])}</select></td></tr>
+    <tr><td>CPF</td><td colspan="3"><input name="cnpjFonte"> <input type="button" value="Consultar" onclick="document.getElementById('nomeFonte').value='EMPRESA EXEMPLO LTDA'"></td></tr>
+    <tr><td>Nome da Fonte Pagadora</td><td colspan="3"><input id="nomeFonte" disabled></td></tr>
+    <tr><td>Ocupação</td><td colspan="3"><select name="ocupRenda">${opcoes(['ELETRICISTA E ASSEMELHADOS', 'VENDEDOR'])}</select></td></tr>
+    <tr><td>Data de Admissão</td><td colspan="3"><input name="admissao"></td></tr>
+    <tr><td>Bruta</td><td><input name="bruta"></td><td>Líquida</td><td><input name="liquida"></td></tr>
+  </table>
+  <input type="button" value="Salvar" onclick="salvarRenda()">
+  <table id="lista"><tr><th class="titulo" colspan="2">Lista de Rendas Formais</th></tr></table>
+  <table>
+    <tr><th class="titulo" colspan="2">Renda Informal</th></tr>
+    <tr><td>Nome da Atividade</td><td><select name="atividade">${opcoes(['VENDEDOR AUTONOMO'])}</select></td></tr>
+    <tr><td>Data de Início</td><td><input name="inicio"></td></tr>
+    <tr><td>Renda Líquida Mensal</td><td><input name="rendaInformal"></td></tr>
+  </table>
+  <input type="button" value="Salvar">
+  <table><tr><th class="titulo">Lista de Rendas Informais</th></tr></table>
+  <h2>Cadastro de Clientes</h2>
+  <table><tr><th class="titulo" colspan="2">Número de dependentes</th></tr>
+    <tr><td>Número de Dependentes</td><td><input name="dependentes" value="0"></td></tr></table>
+  <table><tr><th class="titulo" colspan="2">Valor Médio das Despesas Mensais do Grupo Familiar</th></tr>
+    <tr><td>Aluguel</td><td><input name="aluguel" value="0,00"></td></tr>
+    <tr><td>Condomínio</td><td><input name="condominio" value="0,00"></td></tr>
+    <tr><td>Pensão Alimentícia</td><td><input name="pensao" value="0,00"></td></tr></table>
+  <table><tr><th class="titulo" colspan="2">Agência de Relacionamento (Definida pelo Cliente)</th></tr>
+    <tr><td>UF</td><td><select name="agUf" onchange="carregaMun(this)">${opcoes(['CE', 'SP'])}</select></td></tr>
+    <tr><td>Município</td><td><select name="agMun" id="agMun" onchange="carregaAg(this)"><option value=""></option></select></td></tr>
+    <tr><td>Código e Nome das Agências</td><td><select name="agencia" id="agencia"><option value=""></option></select></td></tr>
+  </table>
+  <input type="submit" value="Concluir Cadastro">
+  </form>
+  <script>
+    function salvarRenda() {
+      var linha = document.createElement('tr');
+      linha.innerHTML = '<td>Jurídica</td><td>' + document.forms[0].cnpjFonte.value + '</td>';
+      document.getElementById('lista').appendChild(linha);
+    }
+    function carregaMun(uf) {
+      setTimeout(function () {
+        document.getElementById('agMun').innerHTML = '<option value=""></option><option value="1">FORTALEZA</option>';
+      }, 300);
+    }
+    function carregaAg() {
+      setTimeout(function () {
+        document.getElementById('agencia').innerHTML = '<option value=""></option><option value="9">0001 AGENCIA EXEMPLO, CE</option><option value="8">0002 OUTRA AGENCIA, CE</option>';
+      }, 300);
+    }
+  </script>`);
+}
+
+/** Intercepta o endereço do CAIXA Aqui e responde com as telas simuladas. */
+export async function instalarCaixaSimulado(context: BrowserContext, cenario: Cenario): Promise<Registro> {
+  const registro: Registro = { concluido: false, rendaSalva: false, campos: {} };
+  let logado = true;
+
+  await context.route('https://caixaaqui.caixa.gov.br/**', async (route) => {
+    const url = new URL(route.request().url());
+    const caminho = url.pathname.replace('/caixaaqui/CaixaAquiController', '') || '/';
+    const html = (corpo: string) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: corpo });
+
+    if (caminho.startsWith('/img/')) {
+      return route.fulfill({ contentType: 'image/png', body: Buffer.alloc(0) });
+    }
+
+    if (!logado) {
+      return html(pagina('<h1>Acesso ao CAIXA Aqui</h1><input name="usuario"> <input type="password">', false));
+    }
+
+    switch (caminho) {
+      case '/':
+        return html(menu([
+          ['Serviços ao Cliente', `${BASE}/menu_servicos`],
+          ['Cadastro de Operadores', '#'],
+        ]));
+      case '/menu_servicos':
+        return html(menu([['Negócios', `${BASE}/menu_negocios`], ['Voltar ao Menu Inicial', BASE]]));
+      case '/menu_negocios':
+        return html(menu([['Pesquisar Clientes', '#'], ['Cadastro de Clientes', `${BASE}/cadastro_cliente`]]));
+      case '/cadastro_cliente':
+        return html(pagina(`<h1>Cadastro de Clientes</h1>
+          <form method="get" action="${BASE}/consulta_cpf"><table>
+            <tr><th class="titulo" colspan="2">CPF do Cliente</th></tr>
+            <tr><td colspan="2"><input name="cpf"> <input type="submit" value="Consultar"></td></tr>
+          </table></form>`));
+      case '/consulta_cpf':
+        if (cenario === 'bloqueado') {
+          return html(pagina('<p>Cliente com restrição: CADASTRO BLOQUEADO. Procure a agência.</p>'));
+        }
+
+        if (cenario === 'sessao_cai_no_formulario') {
+          logado = false;
+        }
+
+        return html(parte1(cenario === 'ja_cadastrado'));
+      case '/cadastro_cliente_parte2':
+        Object.assign(registro.campos, Object.fromEntries(url.searchParams));
+        return html(parte2());
+      case '/concluir':
+        Object.assign(registro.campos, Object.fromEntries(url.searchParams));
+        registro.concluido = true;
+        registro.rendaSalva = url.searchParams.get('bruta') !== null;
+        return html(pagina('<p>Cadastro do cliente realizado com sucesso.</p>'));
+      default:
+        return html(pagina('<p>Página não encontrada</p>'));
+    }
+  });
+
+  return registro;
+}

@@ -23,9 +23,9 @@ O fluxo esperado é:
 
 No estado atual do código, o bot já conecta ao WhatsApp, recebe documentos,
 processa mensagens, usa OCR/IA para extrair dados e gera um relatório cadastral.
-A automação do site da Caixa e o envio de e-mail estão previstos na arquitetura,
-mas ainda não possuem uma implementação real: a automação atual usa
-`NoopAutomationClient`.
+Propostas do site entram na fila do **robô CAIXA Aqui** (seção abaixo), que
+preenche o cadastro usando a sessão aberta pelo operador. O fluxo do WhatsApp
+ainda só gera o relatório (`NoopAutomationClient`).
 
 ## Mensagem padrão para iniciar
 
@@ -356,12 +356,48 @@ npm start
 - `config`: leitura das variáveis de ambiente.
 - `frontend`: painel web local para QR Code e documentos recebidos.
 
+## Robô CAIXA Aqui (cadastro automático)
+
+Propostas enviadas pelo site viram um **pedido de cadastro** na tabela
+`caixa_registration_jobs` (SQL no repositório do site, `rafael-bot-app/supabase/migrations/20261208120000_caixa_registration_robot.sql`,
+aplicado pelo workflow de deploy do Supabase de lá).
+
+1. `ProcessFormSubmissionUseCase` chama `CaixaRegistrationService.startForProposal`
+   (só com `CAIXA_ROBOT_ENABLED=true`). A leitura roda em segundo plano, uma por vez,
+   reaproveitando `ExtractDocumentInfoUseCase` + `GenerateCustomerRegistrationReportUseCase.extractRegistrationData`
+   (o mesmo OCR/IA do fluxo do WhatsApp).
+2. CPF, e-mail e telefone digitados no site prevalecem sobre a leitura; campos que a Caixa pede e não vêm dos
+   documentos recebem padrão (`applyCaixaDefaults`: propósitos, dependentes 0, despesas 0,00, agência das variáveis
+   `CAIXA_DEFAULT_AGENCY_*`).
+3. `findMissingCaixaFields` (`src/app/domain/constants/caixa-registration-rules.ts`) decide se vai para a fila
+   (`queued`) ou espera o admin completar (`missing_data`). Casado sem regime de bens conta como faltando, porque
+   o CAIXA Aqui tem uma opção por regime.
+4. O robô (`robo-caixaaqui/`, roda num PC do escritório com a sessão aberta pelo operador) pega pedidos e devolve
+   o resultado com print. Instalação e funcionamento: [robo-caixaaqui/README.md](robo-caixaaqui/README.md).
+5. Admins recebem no sino `caixa_registration_completed`, `caixa_registration_attention` (faltam dados, bloqueado,
+   falhou, conferir, já tinha cadastro) e `caixa_robot_session_lost` (só na troca para sessão caída).
+
+Rotas (em `src/app/infra/http/caixa-registration-http.routes.ts`):
+
+| Rota | Quem usa | Autenticação |
+|------|----------|--------------|
+| `POST /api/caixa-robot/heartbeat` `{state: ready\|busy\|logged_out, message, robotVersion}` | robô | `x-robot-key: CAIXA_ROBOT_API_KEY` |
+| `POST /api/caixa-robot/claim` → `{job: {id, proposalId, clientCpf, clientName, attempts, data} \| null}` | robô | idem |
+| `POST /api/caixa-robot/jobs/:id/result` `{status, message, screenshotBase64?}` | robô | idem |
+| `GET /api/proposals/:id/caixa-registration?brokerUserId=` | site | chave do site; dados completos só para admin |
+| `PATCH /api/proposals/:id/caixa-registration` `{brokerUserId, data, sendToRobot}` | site (admin) | chave do site |
+| `POST /api/proposals/:id/caixa-registration/reextract` `{brokerUserId}` | site (admin) | chave do site; cria o pedido se não existir |
+| `POST /api/proposals/:id/caixa-registration/reviewed` `{brokerUserId}` | site (admin) | chave do site |
+| `GET /api/proposals/:id/caixa-registration/screenshot?brokerUserId=` | site (admin) | chave do site; PNG |
+| `GET /api/caixa-registrations/statuses?userId=&proposalIds=a,b` | site (admin) | chave do site; até 500 ids |
+| `GET /api/caixa-robot/status?userId=` | site (admin) | chave do site; `online` = sinal nos últimos 3 min |
+
+Proteções: o robô não recebe pedido enquanto a sessão está caída; pedido em `running` há mais de 20 min vira
+`needs_review` (pode ter sido concluído na Caixa; conferir antes de reenviar); `session_lost` devolve o pedido à fila
+sem contar tentativa; CPF que já tem cadastro nunca é alterado.
+
 ## Próximas implementações previstas
 
-- Implementar cliente de automação real para o site da Caixa.
-- Autenticar no portal da Caixa.
-- Navegar até o formulário correto.
-- Preencher o formulário usando o JSON cadastral extraído.
-- Enviar e-mail de sucesso para o corretor.
-- Enviar e-mail de falha quando login, navegação, leitura, storage ou cadastro
-  falharem.
+- Confirmar com o HTML real das telas do CAIXA Aqui: seta entre as partes do formulário, mensagem de bloqueio,
+  mensagem depois de "Concluir Cadastro" e o diálogo de comprovante de renda (ver `robo-caixaaqui/README.md`).
+- Enviar e-mail de sucesso/falha para o corretor.

@@ -1,0 +1,319 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import {
+  CaixaRegistrationJob,
+  CaixaRegistrationJobPatch,
+  CaixaRegistrationStore,
+  CaixaRobotState,
+  CaixaRobotStatus,
+} from '../../domain/interfaces/caixa-registration-store.interface.js';
+
+export interface SupabaseCaixaRegistrationStoreConfig {
+  url?: string;
+  serviceRoleKey?: string;
+}
+
+type JobRow = {
+  id: string;
+  proposal_id: string;
+  client_cpf: string;
+  client_name: string;
+  status: CaixaRegistrationJob['status'];
+  registration_data: CaixaRegistrationJob['registrationData'] | null;
+  missing_fields: string[] | null;
+  extraction_engine: string | null;
+  result_message: string | null;
+  screenshot_path: string | null;
+  attempts: number;
+  reviewed_at: string | null;
+  reviewed_by: string | null;
+  claimed_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type RobotStatusRow = {
+  state: CaixaRobotState;
+  message: string | null;
+  robot_version: string | null;
+  last_seen_at: string;
+  state_changed_at: string;
+};
+
+const JOBS_TABLE = 'caixa_registration_jobs';
+const ROBOT_TABLE = 'caixa_robot_status';
+const ROBOT_ROW_ID = 'default';
+
+export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
+  private readonly client: SupabaseClient;
+
+  constructor(config: SupabaseCaixaRegistrationStoreConfig) {
+    if (!config.url || !config.serviceRoleKey) {
+      throw new Error(
+        'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for the CAIXA robot queue',
+      );
+    }
+
+    this.client = createClient(config.url, config.serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+
+  async createForProposal(input: {
+    proposalId: string;
+    clientCpf: string;
+    clientName: string;
+  }): Promise<CaixaRegistrationJob> {
+    const existing = await this.getByProposalId(input.proposalId);
+
+    if (existing) {
+      return existing;
+    }
+
+    const { data, error } = await this.client
+      .from(JOBS_TABLE)
+      .insert({
+        proposal_id: input.proposalId,
+        client_cpf: input.clientCpf,
+        client_name: input.clientName,
+        status: 'extracting',
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      throw new Error(`Supabase caixa_registration_jobs insert failed: ${error.message}`);
+    }
+
+    return mapJob(data as JobRow);
+  }
+
+  async getByProposalId(proposalId: string): Promise<CaixaRegistrationJob | null> {
+    const { data, error } = await this.client
+      .from(JOBS_TABLE)
+      .select('*')
+      .eq('proposal_id', proposalId)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Supabase caixa_registration_jobs select failed: ${error.message}`);
+    }
+
+    return data ? mapJob(data as JobRow) : null;
+  }
+
+  async getById(id: string): Promise<CaixaRegistrationJob | null> {
+    const { data, error } = await this.client
+      .from(JOBS_TABLE)
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Supabase caixa_registration_jobs select failed: ${error.message}`);
+    }
+
+    return data ? mapJob(data as JobRow) : null;
+  }
+
+  async listStatusesByProposalIds(
+    proposalIds: string[],
+  ): Promise<Array<{ proposalId: string; status: CaixaRegistrationJob['status'] }>> {
+    if (proposalIds.length === 0) {
+      return [];
+    }
+
+    const { data, error } = await this.client
+      .from(JOBS_TABLE)
+      .select('proposal_id, status')
+      .in('proposal_id', proposalIds);
+
+    if (error) {
+      throw new Error(`Supabase caixa_registration_jobs select failed: ${error.message}`);
+    }
+
+    return ((data as Array<{ proposal_id: string; status: CaixaRegistrationJob['status'] }> | null) ?? []).map(
+      (row) => ({ proposalId: row.proposal_id, status: row.status }),
+    );
+  }
+
+  async update(id: string, patch: CaixaRegistrationJobPatch): Promise<CaixaRegistrationJob> {
+    const { data, error } = await this.client
+      .from(JOBS_TABLE)
+      .update({ ...toRow(patch), updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    if (error) {
+      throw new Error(`Supabase caixa_registration_jobs update failed: ${error.message}`);
+    }
+
+    return mapJob(data as JobRow);
+  }
+
+  async claimNextQueued(): Promise<CaixaRegistrationJob | null> {
+    // Poucas tentativas bastam: só existe um robô; o laço cobre a corrida rara
+    // em que outro processo pegou o mesmo pedido entre o select e o update.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { data: candidate, error: selectError } = await this.client
+        .from(JOBS_TABLE)
+        .select('id, attempts')
+        .eq('status', 'queued')
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
+      if (selectError) {
+        throw new Error(`Supabase caixa_registration_jobs claim failed: ${selectError.message}`);
+      }
+
+      if (!candidate) {
+        return null;
+      }
+
+      const now = new Date().toISOString();
+      const { data, error } = await this.client
+        .from(JOBS_TABLE)
+        .update({
+          status: 'running',
+          claimed_at: now,
+          updated_at: now,
+          attempts: ((candidate as { attempts: number }).attempts ?? 0) + 1,
+        })
+        .eq('id', (candidate as { id: string }).id)
+        .eq('status', 'queued')
+        .select('*')
+        .maybeSingle();
+
+      if (error) {
+        throw new Error(`Supabase caixa_registration_jobs claim failed: ${error.message}`);
+      }
+
+      if (data) {
+        return mapJob(data as JobRow);
+      }
+    }
+
+    return null;
+  }
+
+  async listStaleRunning(olderThan: Date): Promise<CaixaRegistrationJob[]> {
+    const { data, error } = await this.client
+      .from(JOBS_TABLE)
+      .select('*')
+      .eq('status', 'running')
+      .lt('claimed_at', olderThan.toISOString());
+
+    if (error) {
+      throw new Error(`Supabase caixa_registration_jobs select failed: ${error.message}`);
+    }
+
+    return ((data as JobRow[] | null) ?? []).map(mapJob);
+  }
+
+  async getRobotStatus(): Promise<CaixaRobotStatus | null> {
+    const { data, error } = await this.client
+      .from(ROBOT_TABLE)
+      .select('state, message, robot_version, last_seen_at, state_changed_at')
+      .eq('id', ROBOT_ROW_ID)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Supabase caixa_robot_status select failed: ${error.message}`);
+    }
+
+    return data ? mapRobotStatus(data as RobotStatusRow) : null;
+  }
+
+  async saveRobotStatus(input: {
+    state: CaixaRobotState;
+    message: string | null;
+    robotVersion: string | null;
+    stateChanged: boolean;
+  }): Promise<CaixaRobotStatus> {
+    const now = new Date().toISOString();
+    const row: Record<string, unknown> = {
+      id: ROBOT_ROW_ID,
+      state: input.state,
+      message: input.message,
+      robot_version: input.robotVersion,
+      last_seen_at: now,
+    };
+
+    if (input.stateChanged) {
+      row.state_changed_at = now;
+    }
+
+    const { data, error } = await this.client
+      .from(ROBOT_TABLE)
+      .upsert(row, { onConflict: 'id' })
+      .select('state, message, robot_version, last_seen_at, state_changed_at')
+      .single();
+
+    if (error) {
+      throw new Error(`Supabase caixa_robot_status upsert failed: ${error.message}`);
+    }
+
+    return mapRobotStatus(data as RobotStatusRow);
+  }
+}
+
+function mapJob(row: JobRow): CaixaRegistrationJob {
+  return {
+    id: row.id,
+    proposalId: row.proposal_id,
+    clientCpf: row.client_cpf,
+    clientName: row.client_name,
+    status: row.status,
+    registrationData: row.registration_data ?? {},
+    missingFields: row.missing_fields ?? [],
+    extractionEngine: row.extraction_engine,
+    resultMessage: row.result_message,
+    screenshotPath: row.screenshot_path,
+    attempts: row.attempts,
+    reviewedAt: row.reviewed_at,
+    reviewedBy: row.reviewed_by,
+    claimedAt: row.claimed_at,
+    finishedAt: row.finished_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapRobotStatus(row: RobotStatusRow): CaixaRobotStatus {
+  return {
+    state: row.state,
+    message: row.message,
+    robotVersion: row.robot_version,
+    lastSeenAt: row.last_seen_at,
+    stateChangedAt: row.state_changed_at,
+  };
+}
+
+function toRow(patch: CaixaRegistrationJobPatch): Record<string, unknown> {
+  const mapping: Array<[keyof CaixaRegistrationJobPatch, string]> = [
+    ['status', 'status'],
+    ['clientCpf', 'client_cpf'],
+    ['clientName', 'client_name'],
+    ['registrationData', 'registration_data'],
+    ['missingFields', 'missing_fields'],
+    ['extractionEngine', 'extraction_engine'],
+    ['resultMessage', 'result_message'],
+    ['screenshotPath', 'screenshot_path'],
+    ['attempts', 'attempts'],
+    ['reviewedAt', 'reviewed_at'],
+    ['reviewedBy', 'reviewed_by'],
+    ['claimedAt', 'claimed_at'],
+    ['finishedAt', 'finished_at'],
+  ];
+  const row: Record<string, unknown> = {};
+
+  for (const [key, column] of mapping) {
+    if (patch[key] !== undefined) {
+      row[column] = patch[key];
+    }
+  }
+
+  return row;
+}
