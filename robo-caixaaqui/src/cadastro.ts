@@ -1061,7 +1061,13 @@ class Filler {
     }
 
     const section = '^Renda Informal$';
-    await this.select('Atividade da Renda Informal', { label: '^Nome da Atividade$', after: section });
+    // Regra do escritório: atividade fora da lista vale qualquer uma (como na Ocupação),
+    // de preferência uma que comece igual (ex.: "VENDAS" → "VENDEDOR...").
+    const wanted = simplify(this.value('Atividade da Renda Informal')).slice(0, 4);
+    await this.select('Atividade da Renda Informal', { label: '^Nome da Atividade$', after: section }, 0, (options) =>
+      (wanted.length === 4 ? options.find((option) => simplify(option.text).startsWith(wanted)) : undefined) ??
+      anyOccupation(options),
+    );
     await this.text('Data de Início da Renda Informal', { label: '^Data de In[íi]cio$', after: section });
     await this.text('Renda Informal Líquida Mensal', { label: '^Renda L[íi]quida Mensal$', after: section });
     this.done.add('renda-informal');

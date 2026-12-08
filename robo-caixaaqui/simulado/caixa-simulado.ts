@@ -170,7 +170,7 @@ function parte2(): string {
   <table id="lista"><tr><th class="titulo" colspan="2">Lista de Rendas Formais</th></tr></table>
   <table>
     <tr><th class="titulo" colspan="2">Renda Informal</th></tr>
-    <tr><td>Nome da Atividade</td><td><select name="atividade">${opcoes(['VENDEDOR AUTONOMO'])}</select></td></tr>
+    <tr><td>Nome da Atividade</td><td><select name="atividade">${opcoes(['ACOUGUEIRO', 'ADVOGADO', 'VENDEDOR AUTONOMO'])}</select></td></tr>
     <tr><td>Data de Início</td><td><input name="inicio"></td></tr>
     <tr><td>Renda Líquida Mensal</td><td><input name="rendaInformal"></td></tr>
   </table>

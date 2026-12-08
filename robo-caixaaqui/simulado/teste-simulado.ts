@@ -225,6 +225,24 @@ const sexo = await rodar('novo', false, { ...dados, Sexo: 'OUTRO' });
 assert.equal(sexo.resultado.status, 'needs_review');
 assert.match(sexo.resultado.message, /opções na tela: FEMININO \/ MASCULINO/);
 
+// Atividade da renda informal fora da lista: uma que comece igual, senão qualquer uma.
+{
+  const informal = {
+    ...dados,
+    'Atividade da Renda Informal': 'VENDAS',
+    'Data de Início da Renda Informal': '01/01/2020',
+    'Renda Informal Líquida Mensal': '1500,00',
+  };
+  const vendas = await rodar('novo', false, informal);
+  assert.equal(vendas.resultado.status, 'completed', vendas.resultado.message);
+  assert.equal(vendas.registro.campos.atividade, '3', '"VENDAS" → "VENDEDOR AUTONOMO"');
+  assert.match(vendas.resultado.message, /"VENDAS" não existe em "Atividade da Renda Informal"; usei "VENDEDOR AUTONOMO"/);
+
+  const outra = await rodar('novo', false, { ...informal, 'Atividade da Renda Informal': 'PIPOQUEIRO' });
+  assert.equal(outra.resultado.status, 'completed', outra.resultado.message);
+  assert.equal(outra.registro.campos.atividade, '1', 'sem parecida: a primeira da lista');
+}
+
 // Data do comprovante: só os 2 últimos meses valem na Caixa.
 {
   const hoje = new Date(2026, 11, 8); // 08/12/2026
