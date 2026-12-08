@@ -120,14 +120,37 @@ assert.equal(teste.registro.concluido, false);
 
 assert.equal((await rodar('bloqueado', false)).resultado.status, 'blocked');
 
-const ja = await rodar('ja_cadastrado', false);
-assert.equal(ja.resultado.status, 'already_registered');
-assert.equal(ja.registro.concluido, false);
+// Formulário que já vem com dados: completa e atualiza; o que o site não tem fica.
+const ja = await rodar('ja_cadastrado', false, { ...dados, 'Grau de Instrução': 'ENSINO MEDIO COMPLETO', 'PIS/NIS': '' });
+assert.equal(ja.resultado.status, 'completed');
+assert.match(ja.resultado.message, /já tinha dados no CAIXA Aqui/);
+assert.equal(ja.registro.concluido, true);
+assert.equal(ja.registro.campos.instrucao, '1', 'grau de instrução do site substitui o da Caixa');
+assert.equal(ja.registro.campos.pis, '12345678901', 'PIS da Caixa fica quando o site não tem');
+assert.equal(ja.registro.campos.mae, 'ANA EXEMPLO');
+assert.equal(ja.registro.campos.pai, 'JOSE EXEMPLO', 'campo vazio na Caixa é completado');
 
 assert.equal((await rodar('sessao_cai_no_formulario', false)).resultado.status, 'session_lost');
 
 const ambiguo = await rodar('novo', false, { ...dados, 'Estado Civil': 'CASADO (A)' });
 assert.equal(ambiguo.resultado.status, 'needs_review');
 assert.equal(ambiguo.registro.concluido, false);
+
+const identificado = await rodar('identificacao_positiva', false);
+assert.equal(identificado.registro.campos.identificacao, 'JOSE|01234567890');
+assert.equal(identificado.resultado.status, 'completed');
+assert.equal(identificado.registro.concluido, true);
+
+const recusado = await rodar('identificacao_positiva', false, {
+  ...dados,
+  'Número da Carteira Nacional de Habilitação': '99999999999',
+});
+assert.equal(recusado.resultado.status, 'needs_review');
+assert.match(recusado.resultado.message, /não aceitou a Identificação Positiva/);
+assert.equal(recusado.registro.concluido, false);
+
+const semPai = await rodar('identificacao_positiva', false, { ...dados, 'Nome do Pai': '' });
+assert.equal(semPai.resultado.status, 'needs_review');
+assert.match(semPai.resultado.message, /primeiro nome do pai/);
 
 console.log('\nTodos os cenários simulados passaram.');

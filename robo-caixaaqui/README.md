@@ -46,11 +46,14 @@ não expirar por inatividade. Confirme com o convênio que esse uso é permitido
 
 1. Abre **Cadastro de Clientes** (direto pelo endereço; se não abrir, pelos
    menus Serviços ao Cliente → Negócios → Cadastro de Clientes).
-2. Digita o CPF e clica em **Consultar**.
+2. Digita o CPF e clica em **Consultar**. Se aparecer **Identificação Positiva**
+   (CPF que a Caixa já conhece), responde com o primeiro nome do pai e o número
+   da CNH do cadastro e clica em **Consultar**.
 3. Decide:
    - mensagem de bloqueio/restrição → **Bloqueado** (não preenche nada);
-   - formulário já preenchido → **Já tinha cadastro** (não altera nada);
-   - formulário vazio → preenche.
+   - formulário vazio → preenche;
+   - formulário que já vem com dados → completa o que falta e atualiza o que
+     difere do site; o que a Caixa tem e o site não tem fica como está.
 4. Preenche cada parte (Dados Cadastrais, Cônjuge, Endereço, Telefone, E-mail,
    Renda, Dependentes, Despesas, Agência), avançando pela seta **›**.
 5. Se **qualquer** campo não puder ser preenchido (opção não existe, campo não
