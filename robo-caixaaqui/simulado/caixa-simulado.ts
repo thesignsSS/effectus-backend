@@ -157,7 +157,7 @@ function parte2(): string {
     <tr><th class="titulo" colspan="4">Renda Formal</th></tr>
     <tr><td>Característica da Renda</td><td colspan="3"><select name="caract">${opcoes(['COMPROVADA', 'SEM RENDA'])}</select></td></tr>
     <tr><td>Tipo de Fonte</td><td colspan="3"><select name="tipoFonte">${opcoes(['FÍSICA', 'JURÍDICA'])}</select></td></tr>
-    <tr><td>CPF</td><td colspan="3"><input name="cnpjFonte"> <input type="button" value="Consultar" onclick="document.getElementById('nomeFonte').value='EMPRESA EXEMPLO LTDA'"></td></tr>
+    <tr><td>CNPJ</td><td colspan="3"><input name="cnpjFonte"> <input type="button" value="Consultar" onclick="document.getElementById('nomeFonte').value='EMPRESA EXEMPLO LTDA'"></td></tr>
     <tr><td>Nome da Fonte Pagadora</td><td colspan="3"><input id="nomeFonte" disabled></td></tr>
     <tr><td>Ocupação</td><td colspan="3"><select name="ocupRenda">${opcoes(['ELETRICISTA E ASSEMELHADOS', 'VENDEDOR'])}</select></td></tr>
     <tr><td>Data de Admissão</td><td colspan="3"><input name="admissao"></td></tr>
