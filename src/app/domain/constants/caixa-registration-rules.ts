@@ -103,6 +103,10 @@ export function findMissingCaixaFields(
     missing.push(MISSING_MARITAL_REGIME_LABEL);
   }
 
+  if (isWithoutIncome(data)) {
+    return missing;
+  }
+
   const hasFormal = FORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
   const hasInformal = INFORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
 
@@ -127,6 +131,82 @@ export interface CaixaRegistrationDefaults {
   agencyCode?: string;
 }
 
+/** Agência usada quando o servidor não define CAIXA_DEFAULT_AGENCY_*. */
+export const DEFAULT_AGENCY = {
+  uf: 'CE',
+  city: 'FORTALEZA',
+  code: '4551',
+} as const;
+
+/** Valores como aparecem nas listas do CAIXA Aqui. */
+export const CAIXA_OPTION = {
+  education: 'ENSINO MEDIO COMPLETO',
+  single: 'SOLTEIRO (A)',
+  house: 'CASA',
+  apartment: 'APARTAMENTO',
+  propertyOccupancyOther: 'OUTROS',
+  withoutIncome: 'SEM RENDA',
+  withoutIncomeOccupation: 'DO LAR',
+} as const;
+
+const WITHOUT_INCOME_PATTERN = /\bSEM\s+RENDA\b/i;
+const APARTMENT_PATTERN = /\b(APARTAMENTO|APTO?|BLOCO|BL)\b/i;
+const CIVIL_CERTIFICATE_PATTERN = /CERTID[AÃ]O\s+DE\s+(NASCIMENTO|CASAMENTO)/i;
+
+export function isWithoutIncome(data: Partial<CustomerRegistrationData>): boolean {
+  return WITHOUT_INCOME_PATTERN.test(data['Característica da Renda'] ?? '');
+}
+
+/** Algum documento da proposta é certidão de nascimento ou de casamento. */
+export function hasCivilCertificate(documents: Array<{ filename?: string; text?: string }>): boolean {
+  return documents.some((document) =>
+    CIVIL_CERTIFICATE_PATTERN.test(`${document.filename ?? ''}\n${document.text ?? ''}`),
+  );
+}
+
+/**
+ * Regras do escritório aplicadas a cada leitura dos documentos (não às edições
+ * do admin, que prevalecem):
+ * - nome reduzido sempre gerado do nome completo;
+ * - grau de instrução sempre ENSINO MEDIO COMPLETO;
+ * - sem certidão de nascimento/casamento, estado civil SOLTEIRO (A);
+ * - ocupação do imóvel sempre OUTROS;
+ * - "sem renda" nas informações da proposta: cadastra como SEM RENDA, ocupação DO LAR.
+ */
+export function applyCaixaExtractionRules(
+  data: Partial<CustomerRegistrationData>,
+  context: { additionalInfo?: string; hasCivilCertificate: boolean },
+): Partial<CustomerRegistrationData> {
+  const result = { ...data };
+
+  if (isFilled(result['Nome do Cliente Completo'])) {
+    result['Nome do Cliente Reduzido'] = buildReducedName(result['Nome do Cliente Completo'] ?? '');
+  }
+
+  result['Grau de Instrução'] = CAIXA_OPTION.education;
+  result['Ocupação do Imóvel'] = CAIXA_OPTION.propertyOccupancyOther;
+
+  if (!context.hasCivilCertificate) {
+    result['Estado Civil'] = CAIXA_OPTION.single;
+    result['CPF do Cônjuge'] = '';
+  }
+
+  if (WITHOUT_INCOME_PATTERN.test(context.additionalInfo ?? '')) {
+    for (const field of [...FORMAL_INCOME_FIELDS, ...INFORMAL_INCOME_FIELDS, 'Nome da Fonte Pagadora', 'Ocupação da Renda Formal'] as CustomerRegistrationField[]) {
+      result[field] = '';
+    }
+    result['Característica da Renda'] = CAIXA_OPTION.withoutIncome;
+    result['Ocupação'] = CAIXA_OPTION.withoutIncomeOccupation;
+  }
+
+  if (!isFilled(result['Tipo de Imóvel'])) {
+    const address = [result['Endereço'], result['Complemento'], context.additionalInfo].join(' ');
+    result['Tipo de Imóvel'] = APARTMENT_PATTERN.test(address) ? CAIXA_OPTION.apartment : CAIXA_OPTION.house;
+  }
+
+  return result;
+}
+
 /**
  * Completa o que a Caixa pede mas que não vem dos documentos.
  * Só preenche campos vazios: o que foi lido ou editado pelo admin prevalece.
@@ -142,6 +222,10 @@ export function applyCaixaDefaults(
     }
   };
 
+  setIfEmpty('Grau de Instrução', CAIXA_OPTION.education);
+  setIfEmpty('Ocupação do Imóvel', CAIXA_OPTION.propertyOccupancyOther);
+  setIfEmpty('Tipo de Imóvel', CAIXA_OPTION.house);
+
   // Declaração de propósitos de quem vai financiar imóvel.
   setIfEmpty('Movimentação de Conta de Depósito/Poupança', 'SIM');
   setIfEmpty('Empréstimos/Financiamentos', 'SIM');
@@ -156,9 +240,9 @@ export function applyCaixaDefaults(
   setIfEmpty('Despesa Mensal com Condomínio', '0,00');
   setIfEmpty('Despesa Mensal com Pensão Alimentícia', '0,00');
 
-  setIfEmpty('Agência de Relacionamento UF', defaults.agencyUf?.toUpperCase());
-  setIfEmpty('Agência de Relacionamento Município', defaults.agencyCity?.toUpperCase());
-  setIfEmpty('Código e Nome da Agência', defaults.agencyCode?.toUpperCase());
+  setIfEmpty('Agência de Relacionamento UF', (defaults.agencyUf?.trim() || DEFAULT_AGENCY.uf).toUpperCase());
+  setIfEmpty('Agência de Relacionamento Município', (defaults.agencyCity?.trim() || DEFAULT_AGENCY.city).toUpperCase());
+  setIfEmpty('Código e Nome da Agência', (defaults.agencyCode?.trim() || DEFAULT_AGENCY.code).toUpperCase());
 
   if (!isFilled(result['Nome do Cliente Reduzido']) && isFilled(result['Nome do Cliente Completo'])) {
     result['Nome do Cliente Reduzido'] = buildReducedName(result['Nome do Cliente Completo']);
