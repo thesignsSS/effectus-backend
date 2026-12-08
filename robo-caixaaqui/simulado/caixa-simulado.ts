@@ -10,7 +10,27 @@ export type Cenario =
   | 'bloqueado'
   | 'ja_cadastrado'
   | 'sessao_cai_no_formulario'
-  | 'identificacao_positiva';
+  | 'identificacao_positiva'
+  /** Sair do número do documento recarrega a página (postback), como na PROP-580. */
+  | 'postback_documento';
+
+/** Depois do postback, a página volta com os valores que o formulário enviou. */
+const restaurarValores = `<script>
+  (function () {
+    var params = new URLSearchParams(location.search);
+    var form = document.forms[0];
+    if (params.get('natUf') === '1') {
+      document.getElementById('natCidade').innerHTML =
+        '<option value=""></option><option value="10">FORTALEZA</option><option value="11">CAUCAIA</option>';
+    }
+    params.forEach(function (valor, nome) {
+      var campo = form.elements[nome];
+      if (!campo) return;
+      if (campo.type === 'checkbox') campo.checked = true;
+      else campo.value = valor;
+    });
+  })();
+</script>`;
 
 /** Tela pedida pela Caixa para CPF que ela já conhece (print de 08/12/2026). */
 function identificacaoPositiva(aviso = ''): string {
@@ -48,8 +68,12 @@ const opcoes = (lista: string[], selecionada = '') =>
     .map((item, index) => `<option value="${index + 1}"${item === selecionada ? ' selected' : ''}>${item}</option>`)
     .join('')}`;
 
-function parte1(preenchido: boolean): string {
+function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao'): string {
   const v = (valor: string) => (preenchido ? valor : '');
+  const aoSairDoDocumento =
+    postback === 'envia'
+      ? ` onchange="this.form.action='${BASE}/postback'; this.form.submit()"`
+      : '';
   return pagina(`
   <form method="get" action="${BASE}/cadastro_cliente_parte2">
   <table>
@@ -75,7 +99,7 @@ function parte1(preenchido: boolean): string {
     <tr><td>Grau de<br>Instrução</td><td colspan="3"><select name="instrucao">${opcoes(['ENSINO MEDIO COMPLETO', 'SUPERIOR COMPLETO'], preenchido ? 'SUPERIOR COMPLETO' : '')}</select></td></tr>
     <tr><td>PIS/NIS</td><td colspan="3"><input name="pis" value="${v('12345678901')}"></td></tr>
     <tr><td>Tipo de<br>Documento de<br>Identificação</td><td colspan="3"><select name="tipoDoc">${opcoes(['CNH - CARTEIRA NACIONAL DE HABILITAÇÃO', 'RG - REGISTRO GERAL'])}</select></td></tr>
-    <tr><td>Número da<br>Carteira<br>Nacional de<br>Habilitação</td><td colspan="3"><input name="numDoc"></td></tr>
+    <tr><td>Número da<br>Carteira<br>Nacional de<br>Habilitação</td><td colspan="3"><input name="numDoc"${aoSairDoDocumento}></td></tr>
     <tr><td>Órgão Emissor</td><td colspan="3"><select name="orgao">${opcoes(['ÓRGÃO DE TRÂNSITO', 'SSP'])}</select></td></tr>
     <tr><td>UF</td><td colspan="3"><select name="ufDoc">${opcoes(['CE', 'SP'])}</select></td></tr>
     <tr><td>Data 1ª<br>Habilitação</td><td colspan="3"><input name="primeiraHab"></td></tr>
@@ -119,7 +143,7 @@ function parte1(preenchido: boolean): string {
       document.getElementById('ufEnd').value = 'CE';
       document.getElementById('munEnd').value = 'FORTALEZA';
     }
-  </script>`);
+  </script>${postback === 'voltou' ? restaurarValores : ''}`);
 }
 
 function parte2(): string {
@@ -162,7 +186,8 @@ function parte2(): string {
   <script>
     function salvarRenda() {
       var linha = document.createElement('tr');
-      linha.innerHTML = '<td>Jurídica</td><td>' + document.forms[0].cnpjFonte.value + '</td>';
+      var semRenda = document.forms[0].caract.value === '2';
+      linha.innerHTML = semRenda ? '<td>Sem Renda</td><td></td>' : '<td>Jurídica</td><td>' + document.forms[0].cnpjFonte.value + '</td>';
       document.getElementById('lista').appendChild(linha);
     }
     function carregaMun(uf) {
@@ -225,7 +250,10 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(identificacaoPositiva());
         }
 
-        return html(parte1(cenario === 'ja_cadastrado'));
+        return html(parte1(cenario === 'ja_cadastrado', cenario === 'postback_documento' ? 'envia' : 'nao'));
+      case '/postback':
+        registro.campos.postbacks = String(Number(registro.campos.postbacks ?? 0) + 1);
+        return html(parte1(false, 'voltou'));
       case '/identificacao':
         registro.campos.identificacao = `${url.searchParams.get('pai')}|${url.searchParams.get('cnh')}`;
 

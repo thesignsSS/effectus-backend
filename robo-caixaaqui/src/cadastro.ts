@@ -1,4 +1,4 @@
-import type { Page } from 'playwright';
+import type { Locator, Page, Request } from 'playwright';
 import type { JobResultStatus, RegistrationData, RobotJob } from './api.js';
 import { CAIXA_BASE_URL, CAIXA_CADASTRO_URL } from './caixa-urls.js';
 import {
@@ -229,6 +229,7 @@ async function runCadastro(
   // Campo que a Caixa tem e o site não tem fica como está.
   const prefilled = await looksAlreadyRegistered(page);
   const prefilledNote = prefilled ? ' O CPF já tinha dados no CAIXA Aqui: o robô completou e atualizou.' : '';
+  const prefilledInfo = prefilled ? ' O CPF já tinha dados no CAIXA Aqui.' : '';
 
   // 2. Preenche cada parte do formulário até aparecer "Concluir Cadastro"
   const filler = new Filler(page, data);
@@ -254,14 +255,14 @@ async function runCadastro(
   if (filler.problems.length > 0) {
     return {
       status: 'needs_review',
-      message: `Não concluí o cadastro porque: ${filler.problems.join(' | ')}${prefilledNote}`,
+      message: `Não concluí o cadastro porque: ${filler.problems.join(' | ')}${prefilledInfo}${filler.notesText()}`,
     };
   }
 
   if (dryRun) {
     return {
       status: 'needs_review',
-      message: `Modo teste (DRY_RUN): formulário preenchido e NÃO concluído. Confira o print e a tela do robô.${prefilledNote}`,
+      message: `Modo teste (DRY_RUN): formulário preenchido e NÃO concluído. Confira o print e a tela do robô.${prefilledInfo}${filler.notesText()}`,
     };
   }
 
@@ -285,7 +286,7 @@ async function runCadastro(
     newDialogs.find((message) => /sucesso|conclu[ií]d|realizad/i.test(message));
 
   if (success) {
-    return { status: 'completed', message: `${success.trim()}${prefilledNote}` };
+    return { status: 'completed', message: `${success.trim()}${prefilledNote}${filler.notesText()}` };
   }
 
   const failure = findErrorMessage(newDialogs) ?? findLine(finalText, /erro|inv[aá]lid|obrigat[oó]ri|n[aã]o foi poss[ií]vel/i);
@@ -401,12 +402,24 @@ async function looksAlreadyRegistered(page: Page): Promise<boolean> {
 /** Preenche os campos que estiverem na parte atual do formulário. */
 class Filler {
   readonly problems: string[] = [];
+  /** Escolhas que o robô fez sozinho pelas regras do escritório (vão na mensagem). */
+  readonly notes: string[] = [];
   private readonly done = new Set<string>();
 
   constructor(
     private readonly page: Page,
     private readonly data: RegistrationData,
   ) {}
+
+  note(message: string): void {
+    if (!this.notes.includes(message)) {
+      this.notes.push(message);
+    }
+  }
+
+  notesText(): string {
+    return this.notes.length > 0 ? ` Atenção: ${this.notes.join('; ')}.` : '';
+  }
 
   problem(message: string): void {
     if (!this.problems.includes(message)) {
@@ -438,14 +451,20 @@ class Filler {
     await this.text('Número da Carteira Nacional de Habilitação', {
       label: '^N[úu]mero d[ao] (Carteira|Documento|RG|Registro|Identidade)',
     });
-    await this.select('Órgão Emissor', { label: '^[ÓO]rg[ãa]o Emissor$' });
+    // CNH é emitida pelo órgão de trânsito: se a leitura trouxe outro órgão, usa o de trânsito.
+    await this.select('Órgão Emissor', { label: '^[ÓO]rg[ãa]o Emissor$' }, 0, (options) =>
+      /CNH|HABILITA/i.test(d('Tipo de Documento de Identificação'))
+        ? options.find((option) => /TR[AÂ]NSITO|DETRAN/i.test(option.text))
+        : undefined,
+    );
     await this.select('UF do Documento', { label: '^UF$', after: '^[ÓO]rg[ãa]o Emissor$' });
     await this.text('Data da 1ª Habilitação', { label: '^Data 1[ªa°o]? ?Habilita' }, 0, false);
     await this.text('Data de Emissão', { label: '^Data de Emiss[ãa]o$' });
     await this.text('Data Fim Validade', { label: '^Data Fim Validade$' }, 0, false);
     await this.select('Estado Civil', { label: '^Estado Civil$' });
     await this.select('Tipo de Ocupação', { label: '^Tipo de Ocupa[çc][ãa]o$' });
-    await this.select('Ocupação', { label: '^Ocupa[çc][ãa]o$', after: '^Tipo de Ocupa[çc][ãa]o$' });
+    // Regra do escritório: se a ocupação não existir na lista, qualquer uma serve para seguir.
+    await this.select('Ocupação', { label: '^Ocupa[çc][ãa]o$', after: '^Tipo de Ocupa[çc][ãa]o$' }, 0, anyOccupation);
 
     // ---- Dados do Cônjuge ----
     if (d('CPF do Cônjuge')) {
@@ -469,7 +488,8 @@ class Filler {
     await this.text('E-mail', { label: '^E-?mail$', heading: true });
 
     // ---- Renda ----
-    if (d('Renda Bruta') || d('Renda Líquida')) {
+    // Sem renda também passa pela Renda Formal: a Caixa precisa de "Sem Renda" na lista.
+    if (d('Renda Bruta') || d('Renda Líquida') || isWithoutIncome(d('Característica da Renda'))) {
       await this.formalIncome(dryRun);
     }
 
@@ -526,17 +546,17 @@ class Filler {
     }
 
     const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
-
-    if ((await markControls(this.page, key, query)) <= index) {
-      return; // campo não está nesta parte do formulário
-    }
-
-    const locator = this.page.locator(`[data-robo="${key}#${index}"]`);
-    const state = await locator.evaluate((element) => ({
+    const found = await this.read(key, query, index, (element) => ({
       disabled: (element as HTMLInputElement).disabled || (element as HTMLInputElement).readOnly,
       current: (element as HTMLInputElement).value ?? '',
       isSelect: element instanceof HTMLSelectElement,
     }));
+
+    if (!found) {
+      return; // campo não está nesta parte do formulário
+    }
+
+    const { locator, result: state } = found;
 
     if (state.isSelect) {
       return this.select(field, query, index);
@@ -547,20 +567,20 @@ class Filler {
       return;
     }
 
-    await locator.fill('');
-    await locator.pressSequentially(value, { delay: 25 });
-    await locator.blur().catch(() => undefined);
+    const reloaded = await this.typeAndLeave(locator, value);
 
-    const typed = await locator.inputValue();
+    if (!reloaded) {
+      const typed = await locator.inputValue({ timeout: 5_000 }).catch(() => value);
 
-    if (onlyDigits(typed) !== onlyDigits(value) && simplify(typed) !== simplify(value)) {
-      // Campos com máscara: tenta só os dígitos.
-      await locator.fill('');
-      await locator.pressSequentially(onlyDigits(value) || value, { delay: 25 });
-      await locator.blur().catch(() => undefined);
+      if (onlyDigits(typed) !== onlyDigits(value) && simplify(typed) !== simplify(value)) {
+        // Campos com máscara: tenta só os dígitos.
+        await this.typeAndLeave(locator, onlyDigits(value) || value);
+      }
     }
 
-    const finalValue = await locator.inputValue();
+    const finalValue =
+      (await this.read(key, query, index, (element) => (element as HTMLInputElement).value ?? ''))?.result ??
+      value;
 
     if (!finalValue.trim() && requiredWhenPresent) {
       this.problem(`o campo "${field}" não aceitou o valor "${value}"`);
@@ -585,7 +605,72 @@ class Filler {
     }
   }
 
-  private async select(field: string, query: LabelQuery, index = 0): Promise<void> {
+  /**
+   * Digita e sai do campo. Alguns campos do CAIXA Aqui recarregam a página ao
+   * sair deles (postback): só nesse caso espera a página carregar. Devolve se
+   * recarregou.
+   */
+  private async typeAndLeave(locator: Locator, text: string): Promise<boolean> {
+    let reloaded = false;
+    const onRequest = (request: Request) => {
+      if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) {
+        reloaded = true;
+      }
+    };
+
+    this.page.on('request', onRequest);
+
+    try {
+      await locator.fill('');
+      await locator.pressSequentially(text, { delay: 25 });
+      await locator.blur().catch(() => undefined);
+      await this.page.waitForTimeout(300);
+    } finally {
+      this.page.off('request', onRequest);
+    }
+
+    if (reloaded) {
+      await settle(this.page);
+    }
+
+    return reloaded;
+  }
+
+  /**
+   * Marca o campo e lê algo dele. Se a página recarregar no meio (postback do
+   * CAIXA Aqui) e a marca sumir, espera a página assentar e marca de novo, em
+   * vez de ficar 30 s esperando um elemento que não existe mais.
+   */
+  private async read<T>(
+    key: string,
+    query: LabelQuery,
+    index: number,
+    fn: (element: Element) => T,
+  ): Promise<{ locator: Locator; result: T } | null> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if ((await markControls(this.page, key, query)) <= index) {
+        return null;
+      }
+
+      const locator = this.page.locator(`[data-robo="${key}#${index}"]`);
+
+      try {
+        return { locator, result: await locator.evaluate(fn, undefined, { timeout: 5_000 }) };
+      } catch {
+        await settle(this.page);
+      }
+    }
+
+    return null;
+  }
+
+  private async select(
+    field: string,
+    query: LabelQuery,
+    index = 0,
+    /** Opção a usar quando a pedida não existe na lista (regra do escritório). */
+    fallback?: (options: Array<{ value: string; text: string }>) => { value: string; text: string } | undefined,
+  ): Promise<void> {
     const value = this.value(field);
 
     if (this.done.has(field) || !value) {
@@ -593,27 +678,43 @@ class Filler {
     }
 
     const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
-
-    if ((await markControls(this.page, key, query)) <= index) {
-      return;
-    }
-
-    const locator = this.page.locator(`[data-robo="${key}#${index}"]`);
+    const readOptions = (element: Element) =>
+      element instanceof HTMLSelectElement
+        ? Array.from(element.options).map((option) => ({ value: option.value, text: option.text }))
+        : null;
 
     // Selects dependentes (cidade, agência) são carregados depois do anterior: espera até 15 s.
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      const options = await locator.evaluate((element) =>
-        element instanceof HTMLSelectElement
-          ? Array.from(element.options).map((option) => ({ value: option.value, text: option.text }))
-          : null,
-      );
+      const found = await this.read(key, query, index, readOptions);
+
+      if (!found) {
+        if (attempt === 0) {
+          return; // campo não está nesta parte do formulário
+        }
+
+        this.problem(`o campo "${field}" sumiu da tela enquanto o robô preenchia`);
+        return;
+      }
+
+      const { locator, result: options } = found;
 
       if (!options) {
         this.problem(`o campo "${field}" não é uma lista de opções como esperado`);
         return;
       }
 
-      const { match, ambiguous } = pickOption(options, value);
+      const picked = pickOption(options, value);
+      const { ambiguous } = picked;
+      let { match } = picked;
+
+      // Depois de 3 s (listas dependentes já carregaram), usa a opção alternativa.
+      if (!match && !ambiguous && fallback && attempt >= 6) {
+        match = fallback(options.filter((option) => option.value && option.text.trim()));
+
+        if (match) {
+          this.note(`"${value}" não existe em "${field}"; usei "${match.text.trim()}"`);
+        }
+      }
 
       if (ambiguous) {
         this.problem(`"${value}" serve para mais de uma opção em "${field}" (${ambiguous.slice(0, 4).join(' / ')}); escolha a exata no site`);
@@ -621,7 +722,17 @@ class Filler {
       }
 
       if (match) {
-        await locator.selectOption(match.value);
+        const selected = await locator
+          .selectOption(match.value, { timeout: 5_000 })
+          .then(() => true)
+          .catch(() => false);
+
+        if (!selected) {
+          // A página recarregou entre ler e escolher: procura o campo de novo.
+          await settle(this.page);
+          continue;
+        }
+
         await settle(this.page);
         await ensureLoggedIn(this.page);
         this.done.add(field);
@@ -631,7 +742,13 @@ class Filler {
       await this.page.waitForTimeout(500);
     }
 
-    this.problem(`não achei a opção "${value}" em "${field}"`);
+    const available = (await this.read(key, query, index, readOptions))?.result
+      ?.map((option) => option.text.trim())
+      .filter(Boolean);
+    const list = available?.length
+      ? ` (opções na tela: ${available.slice(0, 12).join(' / ')}${available.length > 12 ? ' …' : ''})`
+      : '';
+    this.problem(`não achei a opção "${value}" em "${field}"${list}`);
   }
 
   private async purposes(): Promise<void> {
@@ -657,17 +774,29 @@ class Filler {
       }
 
       found += 1;
-      await this.page.locator(`[data-robo="${key}"]`).setChecked(isYes(this.value(field)));
+      const checked = field === 'Empréstimos/Financiamentos' || isYes(this.value(field));
+      await this.page.locator(`[data-robo="${key}"]`).setChecked(checked);
     }
 
     if (found === 0) {
       return; // seção não está nesta parte
     }
 
-    if (isYes(this.value('Empréstimos/Financiamentos'))) {
-      const option = isYes(this.value('Financiamento Habitacional') || 'SIM') ? 'SIM' : 'NÃO';
+    // Regra do escritório: Empréstimos/Financiamentos marcado e Financiamento Habitacional SIM, sempre.
+    {
+      const option = 'SIM';
+      let found = false;
 
-      if (await markRadio(this.page, 'financiamento-habitacional', 'Financiamento Habitacional', option)) {
+      // O SIM/NÃO pode aparecer só depois de marcar "Empréstimos/Financiamentos": espera até 3 s.
+      for (let attempt = 0; attempt < 6 && !found; attempt += 1) {
+        found = await markRadio(this.page, 'financiamento-habitacional', 'Financiamento Habitacional', option);
+
+        if (!found) {
+          await this.page.waitForTimeout(500);
+        }
+      }
+
+      if (found) {
         await this.page.locator('[data-robo="financiamento-habitacional"]').check();
       } else {
         this.problem('não encontrei a opção SIM/NÃO de "Financiamento Habitacional"');
@@ -688,12 +817,22 @@ class Filler {
 
     const section = '^Renda Formal$';
     await this.select('Característica da Renda', { label: '^Caracter[íi]stica da Renda$', after: section });
+
+    if (isWithoutIncome(this.value('Característica da Renda'))) {
+      // Sem renda: a Caixa só pede a característica; os outros campos ficam vazios.
+      return this.saveFormalIncome(dryRun);
+    }
+
     await this.select('Tipo de Fonte', { label: '^Tipo de Fonte$', after: section });
     await this.textWithConsult('CPF/CNPJ da Fonte Pagadora', { label: '^CPF$', after: section });
-    await this.select('Ocupação da Renda Formal', { label: '^Ocupa[çc][ãa]o$', after: section });
+    await this.select('Ocupação da Renda Formal', { label: '^Ocupa[çc][ãa]o$', after: section }, 0, anyOccupation);
     await this.text('Data de Admissão', { label: '^Data de Admiss[ãa]o$', after: section });
     await this.text('Renda Bruta', { label: '^Bruta$', after: section });
     await this.text('Renda Líquida', { label: '^L[íi]quida$', after: section });
+    await this.saveFormalIncome(dryRun);
+  }
+
+  private async saveFormalIncome(dryRun: boolean): Promise<void> {
     this.done.add('renda-formal');
 
     if (dryRun) {
@@ -736,6 +875,19 @@ class Filler {
     await clickAndWait(this.page, '[data-robo="salvar-renda-informal"]');
     await ensureLoggedIn(this.page);
   }
+}
+
+/** Ocupação parecida com "do lar"/"outros", senão a primeira da lista. */
+function anyOccupation(options: Array<{ value: string; text: string }>) {
+  return (
+    options.find((option) => /DO LAR|DONA DE CASA/i.test(option.text)) ??
+    options.find((option) => /^OUTR[AO]S?\b/i.test(option.text.trim())) ??
+    options[0]
+  );
+}
+
+function isWithoutIncome(value: string): boolean {
+  return simplify(value) === 'SEM RENDA';
 }
 
 function isYes(value: string): boolean {
