@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyCaixaDefaults,
+  applyProposalFormOverrides,
+  buildReducedName,
+  findMissingCaixaFields,
+  MISSING_INCOME_LABEL,
+  MISSING_MARITAL_REGIME_LABEL,
+  sanitizeRegistrationData,
+  splitBrazilianPhone,
+} from '../../src/app/domain/constants/caixa-registration-rules.js';
+import { CustomerRegistrationData } from '../../src/app/domain/constants/customer-registration-fields.constants.js';
+
+function completeData(): Partial<CustomerRegistrationData> {
+  return {
+    'CPF do Cliente': '52998224725',
+    'Nome do Cliente Completo': 'MARIA EXEMPLO DA SILVA',
+    'Nome do Cliente Reduzido': 'MARIA E DA SILVA',
+    'Data de Nascimento': '10/04/1985',
+    Sexo: 'FEMININO',
+    Nacionalidade: 'BRASILEIRA',
+    'Naturalidade UF': 'CE',
+    'Naturalidade Município': 'FORTALEZA',
+    'Nome da Mãe': 'ANA EXEMPLO',
+    'Grau de Instrução': 'SUPERIOR COMPLETO',
+    'Tipo de Documento de Identificação': 'CNH - CARTEIRA NACIONAL DE HABILITAÇÃO',
+    'Número da Carteira Nacional de Habilitação': '12345678900',
+    'Órgão Emissor': 'ÓRGÃO DE TRÂNSITO',
+    'UF do Documento': 'CE',
+    'Data da 1ª Habilitação': '01/01/2010',
+    'Data de Emissão': '01/01/2023',
+    'Data Fim Validade': '01/01/2033',
+    'Estado Civil': 'SOLTEIRO (A)',
+    'Tipo de Ocupação': 'FORMAL',
+    Ocupação: 'ELETRICISTA E ASSEMELHADOS',
+    CEP: '60000000',
+    Endereço: 'RUA EXEMPLO',
+    Número: '100',
+    Bairro: 'CENTRO',
+    'Tipo de Imóvel': 'CASA',
+    'Ocupação do Imóvel': 'OUTROS',
+    'Mês do Comprovante de Residência': '11',
+    'Ano do Comprovante de Residência': '2026',
+    'Telefone Celular DDD': '85',
+    'Telefone Celular Número': '999999999',
+    'E-mail': 'MARIA@EXEMPLO.COM',
+    'Característica da Renda': 'COMPROVADA',
+    'Tipo de Fonte': 'JURÍDICA',
+    'CPF/CNPJ da Fonte Pagadora': '11222333000181',
+    'Data de Admissão': '06/10/2025',
+    'Renda Bruta': '2969,39',
+    'Renda Líquida': '2025,37',
+    'Agência de Relacionamento UF': 'CE',
+    'Agência de Relacionamento Município': 'FORTALEZA',
+    'Código e Nome da Agência': '0001 AGENCIA EXEMPLO, CE',
+  };
+}
+
+describe('findMissingCaixaFields', () => {
+  it('aceita um cadastro completo com renda formal', () => {
+    expect(findMissingCaixaFields(completeData())).toEqual([]);
+  });
+
+  it('pede o regime de bens quando o estado civil é só "CASADO (A)"', () => {
+    const data = { ...completeData(), 'Estado Civil': 'CASADO (A)', 'CPF do Cônjuge': '11144477735' };
+    expect(findMissingCaixaFields(data)).toEqual([MISSING_MARITAL_REGIME_LABEL]);
+  });
+
+  it('pede CPF do cônjuge para casados', () => {
+    const data = { ...completeData(), 'Estado Civil': 'CASADO (A) COM COMUNHÃO PARCIAL DE BENS' };
+    expect(findMissingCaixaFields(data)).toEqual(['CPF do Cônjuge']);
+  });
+
+  it('pede renda quando não há nenhuma', () => {
+    const data = completeData();
+    for (const field of [
+      'Característica da Renda',
+      'Tipo de Fonte',
+      'CPF/CNPJ da Fonte Pagadora',
+      'Data de Admissão',
+      'Renda Bruta',
+      'Renda Líquida',
+    ] as const) {
+      data[field] = '';
+    }
+    expect(findMissingCaixaFields(data)).toEqual([MISSING_INCOME_LABEL]);
+  });
+
+  it('aceita renda informal completa no lugar da formal', () => {
+    const data = {
+      ...completeData(),
+      'Característica da Renda': '',
+      'Tipo de Fonte': '',
+      'CPF/CNPJ da Fonte Pagadora': '',
+      'Data de Admissão': '',
+      'Renda Bruta': '',
+      'Renda Líquida': '',
+      'Atividade da Renda Informal': 'VENDEDOR AUTONOMO',
+      'Data de Início da Renda Informal': '01/01/2020',
+      'Renda Informal Líquida Mensal': '3000,00',
+    };
+    expect(findMissingCaixaFields(data)).toEqual([]);
+  });
+
+  it('só exige datas da CNH quando o documento é CNH', () => {
+    const data = {
+      ...completeData(),
+      'Tipo de Documento de Identificação': 'RG - CARTEIRA DE IDENTIDADE',
+      'Data da 1ª Habilitação': '',
+      'Data Fim Validade': '',
+    };
+    expect(findMissingCaixaFields(data)).toEqual([]);
+  });
+});
+
+describe('applyCaixaDefaults', () => {
+  it('completa propósitos, despesas e agência padrão sem sobrescrever valores lidos', () => {
+    const result = applyCaixaDefaults(
+      { 'Cartão de Crédito': 'SIM', 'Número de Dependentes': '2' },
+      { agencyUf: 'ce', agencyCity: 'Fortaleza', agencyCode: '0001 Agencia, CE' },
+    );
+
+    expect(result['Financiamento Habitacional']).toBe('SIM');
+    expect(result['Cartão de Crédito']).toBe('SIM');
+    expect(result['Investimentos']).toBe('NÃO');
+    expect(result['Número de Dependentes']).toBe('2');
+    expect(result['Despesa Mensal com Aluguel']).toBe('0,00');
+    expect(result['Agência de Relacionamento UF']).toBe('CE');
+    expect(result['Código e Nome da Agência']).toBe('0001 AGENCIA, CE');
+  });
+});
+
+describe('applyProposalFormOverrides', () => {
+  it('usa CPF, e-mail e telefone digitados no site', () => {
+    const result = applyProposalFormOverrides(
+      { 'CPF do Cliente': '11111111111', 'Nome do Cliente Completo': 'NOME DO DOCUMENTO' },
+      { cpf: '529.982.247-25', email: 'x@y.com', phone: '+55 (85) 98210-0000', name: 'Nome do site' },
+    );
+
+    expect(result['CPF do Cliente']).toBe('52998224725');
+    expect(result['E-mail']).toBe('X@Y.COM');
+    expect(result['Telefone Celular DDD']).toBe('85');
+    expect(result['Telefone Celular Número']).toBe('982100000');
+    expect(result['Nome do Cliente Completo']).toBe('NOME DO DOCUMENTO');
+  });
+});
+
+describe('helpers', () => {
+  it('monta o nome reduzido no formato da Caixa', () => {
+    expect(buildReducedName('Maria Braga Marcelino de Brito')).toBe('MARIA B M DE BRITO');
+    expect(buildReducedName('João Silva')).toBe('JOÃO SILVA');
+  });
+
+  it('separa DDD e número', () => {
+    expect(splitBrazilianPhone('85982106960')).toEqual({ ddd: '85', number: '982106960' });
+    expect(splitBrazilianPhone('123')).toBeUndefined();
+  });
+
+  it('descarta chaves desconhecidas e valores que não são texto', () => {
+    expect(sanitizeRegistrationData({ CEP: ' 60000000 ', hack: 'x', Número: 10 })).toEqual({
+      CEP: '60000000',
+    });
+  });
+});

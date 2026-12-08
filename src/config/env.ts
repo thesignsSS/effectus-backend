@@ -36,6 +36,11 @@ export interface Env {
   openRouterApiKey?: string;
   openRouterModel: string;
   openRouterBaseUrl: string;
+  caixaRobotEnabled: boolean;
+  caixaRobotApiKey?: string;
+  caixaDefaultAgencyUf?: string;
+  caixaDefaultAgencyCity?: string;
+  caixaDefaultAgencyCode?: string;
   gmailSmtpUser?: string;
   gmailSmtpAppPassword?: string;
   tempDir: string;
@@ -82,6 +87,12 @@ export const env: Env = {
     process.env.OPENROUTER_MODEL ?? 'google/gemini-2.5-flash',
   openRouterBaseUrl:
     process.env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1',
+  caixaRobotEnabled:
+    (process.env.CAIXA_ROBOT_ENABLED ?? 'false').toLowerCase() === 'true',
+  caixaRobotApiKey: process.env.CAIXA_ROBOT_API_KEY,
+  caixaDefaultAgencyUf: process.env.CAIXA_DEFAULT_AGENCY_UF,
+  caixaDefaultAgencyCity: process.env.CAIXA_DEFAULT_AGENCY_CITY,
+  caixaDefaultAgencyCode: process.env.CAIXA_DEFAULT_AGENCY_CODE,
   gmailSmtpUser: process.env.GMAIL_SMTP_USER,
   gmailSmtpAppPassword: process.env.GMAIL_SMTP_APP_PASSWORD,
   tempDir: process.env.TEMP_DIR ?? 'tmp/uploads',

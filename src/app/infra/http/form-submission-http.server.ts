@@ -26,6 +26,7 @@ import { buildProposalEmailHistory } from '../../utils/proposal-email-history.js
 import { WhatsAppService } from '../../services/whatsapp.service.js';
 import { ChatRealtimeGateway } from './chat-realtime.gateway.js';
 import { WebQrCodePresenter } from '../qrcode/web-qr-code.presenter.js';
+import { CaixaRegistrationHttpRoutes } from './caixa-registration-http.routes.js';
 import {
   FormSubmissionDocument,
   FormSubmissionInput,
@@ -92,6 +93,7 @@ export class FormSubmissionHttpServer {
     private readonly gmailSmtpEmailService: GmailSmtpEmailService,
     private readonly proposalEmailReplySyncService: ProposalEmailReplySyncService,
     private readonly logger: Logger,
+    private readonly caixaRegistrationRoutes?: CaixaRegistrationHttpRoutes,
   ) {}
 
   start(): void {
@@ -128,6 +130,17 @@ export class FormSubmissionHttpServer {
 
     if (request.method === 'GET' && requestUrl.pathname === '/api/elias') {
       this.sendJson(response, 200, { message: 'Elias Lindo' });
+      return;
+    }
+
+    // Rotas do cadastro CAIXA: as do robô usam chave própria, então ficam antes
+    // da checagem da chave do site.
+    if (
+      this.caixaRegistrationRoutes &&
+      (await this.caixaRegistrationRoutes.handle(request, requestUrl, response, () =>
+        this.isAuthorized(request),
+      ))
+    ) {
       return;
     }
 

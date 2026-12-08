@@ -1,0 +1,126 @@
+import { chromium, type BrowserContext, type Page } from 'playwright';
+import path from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { claimJob, reportResult, sendHeartbeat, type RobotState } from './api.js';
+import { isLoggedIn, keepAlive, registerClient } from './cadastro.js';
+import { CAIXA_BASE_URL, config, ROBOT_VERSION } from './config.js';
+
+const LOGIN_MESSAGE =
+  'Sessão do CAIXA Aqui fechada. Entre no CAIXA Aqui na janela do robô (computador do escritório).';
+
+function log(message: string, extra?: unknown): void {
+  const time = new Date().toLocaleString('pt-BR');
+  console.log(`[${time}] ${message}`, extra ?? '');
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function openBrowser(): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await chromium.launchPersistentContext(path.resolve(config.profileDir), {
+    channel: config.browserChannel,
+    headless: false,
+    viewport: null,
+    args: ['--start-maximized'],
+  });
+  // A primeira aba é do robô. Para usar o CAIXA Aqui você mesmo, abra outra aba nesta janela.
+  const page = context.pages()[0] ?? (await context.newPage());
+  await page.goto(CAIXA_BASE_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => undefined);
+  return { context, page };
+}
+
+async function screenshotBase64(page: Page, jobId: string): Promise<string | undefined> {
+  try {
+    const buffer = await page.screenshot({ fullPage: true });
+    // Cópia local para conferência no próprio PC.
+    await mkdir('prints', { recursive: true });
+    await writeFile(path.join('prints', `${new Date().toISOString().replace(/[:.]/g, '-')}_${jobId}.png`), buffer);
+    return buffer.toString('base64');
+  } catch (error) {
+    log('Não consegui tirar o print da tela', error instanceof Error ? error.message : error);
+    return undefined;
+  }
+}
+
+async function main(): Promise<void> {
+  log(`Robô CAIXA Aqui ${ROBOT_VERSION} iniciando${config.dryRun ? ' em MODO TESTE (não conclui cadastros)' : ''}.`);
+  const { context, page } = await openBrowser();
+  let lastActivity = Date.now();
+  let lastState: RobotState | null = null;
+  let stopping = false;
+
+  const reportState = async (state: RobotState, message: string | null) => {
+    try {
+      await sendHeartbeat(state, message);
+    } catch (error) {
+      log('Servidor do bot não respondeu ao sinal de vida', error instanceof Error ? error.message : error);
+    }
+
+    if (state !== lastState) {
+      log(state === 'logged_out' ? LOGIN_MESSAGE : `Situação: ${state}`);
+      lastState = state;
+    }
+  };
+
+  const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
+    log('Encerrando o robô...');
+    await reportState('logged_out', 'Robô desligado no computador do escritório.');
+    await context.close().catch(() => undefined);
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown());
+  context.on('close', () => void shutdown());
+
+  while (!stopping) {
+    try {
+      // Sem sessão: não mexe na aba (o operador pode estar digitando a senha), só espera.
+      if (!(await isLoggedIn(page))) {
+        await reportState('logged_out', LOGIN_MESSAGE);
+        await sleep(config.pollMs);
+        continue;
+      }
+
+      await reportState('ready', null);
+      const job = await claimJob();
+
+      if (!job) {
+        if (Date.now() - lastActivity > config.keepAliveMs) {
+          const stillLogged = await keepAlive(page);
+          lastActivity = Date.now();
+          log(stillLogged ? 'Sessão mantida (menu recarregado).' : 'A sessão caiu no keep-alive.');
+        }
+
+        await sleep(config.pollMs);
+        continue;
+      }
+
+      log(`Cadastrando ${job.clientName} (pedido ${job.id}, tentativa ${job.attempts}).`);
+      await reportState('busy', `Cadastrando ${job.clientName}`);
+      const result = await registerClient(page, job, config.dryRun);
+      const screenshot = await screenshotBase64(page, job.id);
+      lastActivity = Date.now();
+
+      await reportResult({
+        jobId: job.id,
+        status: result.status,
+        message: result.message,
+        screenshotBase64: screenshot,
+      });
+      log(`Resultado: ${result.status} — ${result.message}`);
+
+      // Volta ao menu para a próxima volta (e confirma se a sessão segue aberta).
+      await keepAlive(page).catch(() => false);
+    } catch (error) {
+      log('Erro no ciclo do robô', error instanceof Error ? error.message : error);
+      await sleep(config.pollMs);
+    }
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -6,6 +6,9 @@ export type NotificationType =
   | 'proposal_collaborator_added'
   | 'proposal_invitation_received'
   | 'proposal_email_reply_received'
+  | 'caixa_registration_completed'
+  | 'caixa_registration_attention'
+  | 'caixa_robot_session_lost'
   | 'chat_message';
 
 export interface NotificationItem {

@@ -1,0 +1,633 @@
+import type { Page } from 'playwright';
+import type { JobResultStatus, RegistrationData, RobotJob } from './api.js';
+import { CAIXA_BASE_URL, CAIXA_CADASTRO_URL } from './caixa-urls.js';
+import {
+  LabelQuery,
+  markButton,
+  markButtonNear,
+  markCheckbox,
+  markControls,
+  markNextArrow,
+  markRadio,
+  pickOption,
+  simplify,
+} from './caixa-form.js';
+
+export interface CadastroResult {
+  status: JobResultStatus;
+  message: string;
+}
+
+/** Sinal de que a página é do CAIXA Aqui logado (rodapé com convênio/operador). */
+export async function isLoggedIn(page: Page): Promise<boolean> {
+  try {
+    const text = await page.locator('body').innerText({ timeout: 5_000 });
+    return /C[oó]digo do Conv[eê]nio/i.test(text) && /Identifica[cç][aã]o do Operador/i.test(text);
+  } catch {
+    return false;
+  }
+}
+
+/** Ação leve para a sessão não cair por inatividade: abre o menu inicial. */
+export async function keepAlive(page: Page): Promise<boolean> {
+  await page.goto(CAIXA_BASE_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  return isLoggedIn(page);
+}
+
+class SessionLostError extends Error {}
+
+const CPF_CONSULTA: LabelQuery = { label: '^CPF do Cliente$', heading: true };
+
+/**
+ * Cadastra um cliente seguindo as telas do CAIXA Aqui:
+ * Cadastro de Clientes → CPF → Consultar → formulário (várias partes) → Concluir Cadastro.
+ *
+ * Regras de segurança:
+ * - CPF que já tem cadastro: não altera nada (`already_registered`).
+ * - Qualquer campo que não conseguiu preencher: não conclui (`needs_review`).
+ * - DRY_RUN: preenche e para antes de concluir (e não salva rendas).
+ */
+export async function registerClient(page: Page, job: RobotJob, dryRun: boolean): Promise<CadastroResult> {
+  const dialogs: string[] = [];
+  const onDialog = (dialog: { message(): string; accept(): Promise<void> }) => {
+    dialogs.push(dialog.message());
+    void dialog.accept().catch(() => undefined);
+  };
+  page.on('dialog', onDialog);
+
+  try {
+    return await runCadastro(page, job, dryRun, dialogs);
+  } catch (error) {
+    if (error instanceof SessionLostError) {
+      return { status: 'session_lost', message: 'A sessão do CAIXA Aqui caiu durante o cadastro.' };
+    }
+
+    const message = error instanceof Error ? error.message : String(error);
+    return { status: 'needs_review', message: `Erro inesperado do robô: ${message.slice(0, 500)}` };
+  } finally {
+    page.off('dialog', onDialog);
+  }
+}
+
+async function runCadastro(
+  page: Page,
+  job: RobotJob,
+  dryRun: boolean,
+  dialogs: string[],
+): Promise<CadastroResult> {
+  const data = job.data;
+  const cpf = (data['CPF do Cliente'] || job.clientCpf).replace(/\D/g, '');
+
+  await openCadastroScreen(page);
+
+  // 1. Consulta do CPF
+  // Na tela de consulta "CPF do Cliente" é a faixa azul acima do campo.
+  if ((await markControls(page, 'cpf-consulta', CPF_CONSULTA)) === 0) {
+    return { status: 'needs_review', message: 'Não encontrei o campo "CPF do Cliente" na tela de cadastro.' };
+  }
+
+  await page.locator('[data-robo="cpf-consulta#0"]').fill(cpf);
+  await clickAndWait(page, (await markButtonNear(page, 'cpf-consulta#0', /^Consultar$/i))
+    ? '[data-robo="cpf-consulta#0-botao"]'
+    : 'text=Consultar');
+  await ensureLoggedIn(page);
+
+  const afterConsult = await bodyText(page);
+  const blocked = findBlockedMessage(afterConsult, dialogs);
+
+  if (blocked) {
+    return { status: 'blocked', message: blocked };
+  }
+
+  const error = findErrorMessage(dialogs);
+
+  if (error && !(await hasFormField(page))) {
+    return { status: 'failed', message: `O CAIXA Aqui recusou o CPF: ${error}` };
+  }
+
+  if (!(await hasFormField(page))) {
+    return { status: 'needs_review', message: 'Depois de consultar o CPF a tela não mostrou o formulário de cadastro.' };
+  }
+
+  if (await looksAlreadyRegistered(page)) {
+    return {
+      status: 'already_registered',
+      message: 'O CPF já tem cadastro no CAIXA Aqui (formulário veio preenchido). Nada foi alterado.',
+    };
+  }
+
+  // 2. Preenche cada parte do formulário até aparecer "Concluir Cadastro"
+  const filler = new Filler(page, data);
+
+  for (let part = 0; part < 8; part += 1) {
+    await filler.fillVisibleFields(dryRun);
+
+    if (await markButton(page, 'concluir', /^Concluir Cadastro$/i)) {
+      break;
+    }
+
+    if (!(await markNextArrow(page))) {
+      filler.problem('Não encontrei a seta ">" para a próxima parte do formulário nem o botão "Concluir Cadastro".');
+      break;
+    }
+
+    await clickAndWait(page, '[data-robo="proxima-parte"]');
+    await ensureLoggedIn(page);
+  }
+
+  filler.checkRequiredWereFilled();
+
+  if (filler.problems.length > 0) {
+    return {
+      status: 'needs_review',
+      message: `Não concluí o cadastro porque: ${filler.problems.join(' | ')}`,
+    };
+  }
+
+  if (dryRun) {
+    return {
+      status: 'needs_review',
+      message: 'Modo teste (DRY_RUN): formulário preenchido e NÃO concluído. Confira o print e a tela do robô.',
+    };
+  }
+
+  if (!(await markButton(page, 'concluir', /^Concluir Cadastro$/i))) {
+    return { status: 'needs_review', message: 'Formulário preenchido, mas o botão "Concluir Cadastro" não apareceu.' };
+  }
+
+  const dialogsBefore = dialogs.length;
+  await clickAndWait(page, '[data-robo="concluir"]');
+  await ensureLoggedIn(page);
+
+  const finalText = await bodyText(page);
+  const newDialogs = dialogs.slice(dialogsBefore);
+  const finalBlocked = findBlockedMessage(finalText, newDialogs);
+
+  if (finalBlocked) {
+    return { status: 'blocked', message: finalBlocked };
+  }
+
+  const success = findLine(finalText, /sucesso|cadastrad[oa] com|conclu[ií]d[oa]|realizad[oa]/i) ??
+    newDialogs.find((message) => /sucesso|conclu[ií]d|realizad/i.test(message));
+
+  if (success) {
+    return { status: 'completed', message: success.trim() };
+  }
+
+  const failure = findErrorMessage(newDialogs) ?? findLine(finalText, /erro|inv[aá]lid|obrigat[oó]ri|n[aã]o foi poss[ií]vel/i);
+
+  if (failure) {
+    return { status: 'failed', message: failure.trim() };
+  }
+
+  return {
+    status: 'needs_review',
+    message: 'Cliquei em "Concluir Cadastro", mas não reconheci a mensagem da tela. Confira o print.',
+  };
+}
+
+async function openCadastroScreen(page: Page): Promise<void> {
+  await page.goto(CAIXA_CADASTRO_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await ensureLoggedIn(page);
+
+  if ((await markControls(page, 'cpf-consulta', CPF_CONSULTA)) > 0) {
+    return;
+  }
+
+  // O endereço direto não abriu a tela: segue pelos menus, como o operador faz.
+  await page.goto(CAIXA_BASE_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await ensureLoggedIn(page);
+
+  for (const item of ['Serviços ao Cliente', 'Negócios', 'Cadastro de Clientes']) {
+    await clickAndWait(page, `text="${item}"`);
+    await ensureLoggedIn(page);
+  }
+}
+
+async function ensureLoggedIn(page: Page): Promise<void> {
+  if (!(await isLoggedIn(page))) {
+    throw new SessionLostError();
+  }
+}
+
+async function clickAndWait(page: Page, selector: string): Promise<void> {
+  await page.locator(selector).first().click({ timeout: 15_000 });
+  await settle(page);
+}
+
+async function settle(page: Page): Promise<void> {
+  await page.waitForLoadState('domcontentloaded', { timeout: 60_000 }).catch(() => undefined);
+  await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
+  await page.waitForTimeout(500);
+}
+
+async function bodyText(page: Page): Promise<string> {
+  return page.locator('body').innerText({ timeout: 10_000 }).catch(() => '');
+}
+
+function findLine(text: string, regex: RegExp): string | undefined {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length > 3 && line.length < 400 && regex.test(line));
+}
+
+function findBlockedMessage(text: string, dialogs: string[]): string | undefined {
+  const regex = /bloquead|impedid|impedimento|restri[cç][aã]o cadastral|suspens/i;
+  return dialogs.find((message) => regex.test(message)) ?? findLine(text, regex);
+}
+
+function findErrorMessage(dialogs: string[]): string | undefined {
+  return dialogs.find((message) => /erro|inv[aá]lid|n[aã]o|obrigat/i.test(message));
+}
+
+async function hasFormField(page: Page): Promise<boolean> {
+  return (await markControls(page, 'nome-completo', { label: '^Nome do Cliente \\(Completo' })) > 0;
+}
+
+/**
+ * Cliente novo: o formulário abre vazio (no máximo com o nome vindo da Receita).
+ * Cliente já cadastrado: vem com filiação, escolaridade, endereço etc.
+ */
+async function looksAlreadyRegistered(page: Page): Promise<boolean> {
+  const probes: Array<[string, LabelQuery]> = [
+    ['probe-mae', { label: '^Nome da M[ãa]e$' }],
+    ['probe-instrucao', { label: '^Grau de Instru[çc][ãa]o$' }],
+    ['probe-civil', { label: '^Estado Civil$' }],
+    ['probe-cep', { label: '^CEP$' }],
+    ['probe-pis', { label: '^PIS/NIS$' }],
+    ['probe-numero', { label: '^N[úu]mero$' }],
+  ];
+  let filled = 0;
+
+  for (const [key, query] of probes) {
+    if ((await markControls(page, key, query)) === 0) {
+      continue;
+    }
+
+    const value = await page
+      .locator(`[data-robo="${key}#0"]`)
+      .evaluate((element) => {
+        if (element instanceof HTMLSelectElement) {
+          return element.selectedIndex > 0 ? element.value : '';
+        }
+
+        return (element as HTMLInputElement).value;
+      })
+      .catch(() => '');
+
+    if (value.trim()) {
+      filled += 1;
+    }
+  }
+
+  return filled >= 3;
+}
+
+/** Preenche os campos que estiverem na parte atual do formulário. */
+class Filler {
+  readonly problems: string[] = [];
+  private readonly done = new Set<string>();
+
+  constructor(
+    private readonly page: Page,
+    private readonly data: RegistrationData,
+  ) {}
+
+  problem(message: string): void {
+    if (!this.problems.includes(message)) {
+      this.problems.push(message);
+    }
+  }
+
+  private value(field: string): string {
+    return (this.data[field] ?? '').trim();
+  }
+
+  async fillVisibleFields(dryRun: boolean): Promise<void> {
+    const d = (field: string) => this.value(field);
+
+    // ---- Dados Cadastrais ----
+    await this.text('Nome do Cliente Completo', { label: '^Nome do Cliente \\(Completo' });
+    await this.purposes();
+    await this.text('Nome do Cliente Reduzido', { label: '^Nome do Cliente \\(Formato Reduzido' });
+    await this.text('Data de Nascimento', { label: '^Data de Nascimento$' });
+    await this.select('Sexo', { label: '^Sexo:?$' });
+    await this.select('Nacionalidade', { label: '^Nacionalidade$' });
+    await this.select('Naturalidade UF', { label: '^Naturalidade$' }, 0);
+    await this.select('Naturalidade Município', { label: '^Naturalidade$' }, 1);
+    await this.text('Nome do Pai', { label: '^Nome do Pai$' }, 0, false);
+    await this.text('Nome da Mãe', { label: '^Nome da M[ãa]e$' });
+    await this.select('Grau de Instrução', { label: '^Grau de Instru[çc][ãa]o$' });
+    await this.text('PIS/NIS', { label: '^PIS/NIS$' }, 0, false);
+    await this.select('Tipo de Documento de Identificação', { label: '^Tipo de Documento de Identifica' });
+    await this.text('Número da Carteira Nacional de Habilitação', {
+      label: '^N[úu]mero d[ao] (Carteira|Documento|RG|Registro|Identidade)',
+    });
+    await this.select('Órgão Emissor', { label: '^[ÓO]rg[ãa]o Emissor$' });
+    await this.select('UF do Documento', { label: '^UF$', after: '^[ÓO]rg[ãa]o Emissor$' });
+    await this.text('Data da 1ª Habilitação', { label: '^Data 1[ªa°o]? ?Habilita' }, 0, false);
+    await this.text('Data de Emissão', { label: '^Data de Emiss[ãa]o$' });
+    await this.text('Data Fim Validade', { label: '^Data Fim Validade$' }, 0, false);
+    await this.select('Estado Civil', { label: '^Estado Civil$' });
+    await this.select('Tipo de Ocupação', { label: '^Tipo de Ocupa[çc][ãa]o$' });
+    await this.select('Ocupação', { label: '^Ocupa[çc][ãa]o$', after: '^Tipo de Ocupa[çc][ãa]o$' });
+
+    // ---- Dados do Cônjuge ----
+    if (d('CPF do Cônjuge')) {
+      await this.textWithConsult('CPF do Cônjuge', { label: '^CPF$', after: '^Dados do C[ôo]njuge$' });
+    }
+
+    // ---- Endereço ----
+    await this.textWithConsult('CEP', { label: '^CEP$' });
+    await this.text('Endereço', { label: '^Endere[çc]o$', after: '^CEP$' }, 1, true, true);
+    await this.text('Número', { label: '^N[úu]mero$', after: '^CEP$' });
+    await this.text('Complemento', { label: '^Complemento$' }, 0, false);
+    await this.text('Bairro', { label: '^Bairro$' }, 0, true, true);
+    await this.select('Tipo de Imóvel', { label: '^Tipo de Im[óo]vel$' });
+    await this.select('Ocupação do Imóvel', { label: '^Ocupa[çc][ãa]o do Im[óo]vel$' });
+    await this.text('Mês do Comprovante de Residência', { label: '^Comprovante Resid' }, 0);
+    await this.text('Ano do Comprovante de Residência', { label: '^Comprovante Resid' }, 1);
+
+    // ---- Telefone e e-mail ----
+    await this.text('Telefone Celular DDD', { label: '^Telefone Celular$' }, 0);
+    await this.text('Telefone Celular Número', { label: '^Telefone Celular$' }, 1);
+    await this.text('E-mail', { label: '^E-?mail$', heading: true });
+
+    // ---- Renda ----
+    if (d('Renda Bruta') || d('Renda Líquida')) {
+      await this.formalIncome(dryRun);
+    }
+
+    if (d('Renda Informal Líquida Mensal')) {
+      await this.informalIncome(dryRun);
+    }
+
+    // ---- Dependentes e despesas ----
+    await this.text('Número de Dependentes', { label: '^N[úu]mero de Dependentes$' });
+    await this.text('Despesa Mensal com Aluguel', { label: '^Aluguel$' });
+    await this.text('Despesa Mensal com Condomínio', { label: '^Condom[íi]nio$' });
+    await this.text('Despesa Mensal com Pensão Alimentícia', { label: '^Pens[ãa]o Aliment' });
+
+    // ---- Agência de relacionamento ----
+    await this.select('Agência de Relacionamento UF', { label: '^UF$', after: '^Ag[êe]ncia de Relacionamento' });
+    await this.select('Agência de Relacionamento Município', {
+      label: '^Munic[íi]pio$',
+      after: '^Ag[êe]ncia de Relacionamento',
+    });
+    await this.select('Código e Nome da Agência', { label: '^C[óo]digo e Nome das Ag[êe]ncias$' });
+  }
+
+  /** Campos obrigatórios que nenhuma parte do formulário recebeu. */
+  checkRequiredWereFilled(): void {
+    const required = [
+      'Nome do Cliente Completo',
+      'Data de Nascimento',
+      'Nome da Mãe',
+      'CEP',
+      'Número',
+      'Telefone Celular Número',
+      'E-mail',
+      'Código e Nome da Agência',
+    ];
+
+    for (const field of required) {
+      if (this.value(field) && !this.done.has(field)) {
+        this.problem(`não encontrei na tela o campo "${field}"`);
+      }
+    }
+  }
+
+  private async text(
+    field: string,
+    query: LabelQuery,
+    index = 0,
+    requiredWhenPresent = true,
+    onlyIfEmpty = false,
+  ): Promise<void> {
+    const value = this.value(field);
+
+    if (this.done.has(field) || !value) {
+      return;
+    }
+
+    const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
+
+    if ((await markControls(this.page, key, query)) <= index) {
+      return; // campo não está nesta parte do formulário
+    }
+
+    const locator = this.page.locator(`[data-robo="${key}#${index}"]`);
+    const state = await locator.evaluate((element) => ({
+      disabled: (element as HTMLInputElement).disabled || (element as HTMLInputElement).readOnly,
+      current: (element as HTMLInputElement).value ?? '',
+      isSelect: element instanceof HTMLSelectElement,
+    }));
+
+    if (state.isSelect) {
+      return this.select(field, query, index);
+    }
+
+    if (state.disabled || (onlyIfEmpty && state.current.trim())) {
+      this.done.add(field);
+      return;
+    }
+
+    await locator.fill('');
+    await locator.pressSequentially(value, { delay: 25 });
+    await locator.blur().catch(() => undefined);
+
+    const typed = await locator.inputValue();
+
+    if (onlyDigits(typed) !== onlyDigits(value) && simplify(typed) !== simplify(value)) {
+      // Campos com máscara: tenta só os dígitos.
+      await locator.fill('');
+      await locator.pressSequentially(onlyDigits(value) || value, { delay: 25 });
+      await locator.blur().catch(() => undefined);
+    }
+
+    const finalValue = await locator.inputValue();
+
+    if (!finalValue.trim() && requiredWhenPresent) {
+      this.problem(`o campo "${field}" não aceitou o valor "${value}"`);
+      return;
+    }
+
+    this.done.add(field);
+  }
+
+  private async textWithConsult(field: string, query: LabelQuery): Promise<void> {
+    const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
+    const wasDone = this.done.has(field);
+    await this.text(field, query);
+
+    if (wasDone || !this.done.has(field)) {
+      return;
+    }
+
+    if (await markButtonNear(this.page, `${key}#0`, /^Consultar$/i)) {
+      await clickAndWait(this.page, `[data-robo="${key}#0-botao"]`);
+      await ensureLoggedIn(this.page);
+    }
+  }
+
+  private async select(field: string, query: LabelQuery, index = 0): Promise<void> {
+    const value = this.value(field);
+
+    if (this.done.has(field) || !value) {
+      return;
+    }
+
+    const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
+
+    if ((await markControls(this.page, key, query)) <= index) {
+      return;
+    }
+
+    const locator = this.page.locator(`[data-robo="${key}#${index}"]`);
+
+    // Selects dependentes (cidade, agência) são carregados depois do anterior: espera até 15 s.
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const options = await locator.evaluate((element) =>
+        element instanceof HTMLSelectElement
+          ? Array.from(element.options).map((option) => ({ value: option.value, text: option.text }))
+          : null,
+      );
+
+      if (!options) {
+        this.problem(`o campo "${field}" não é uma lista de opções como esperado`);
+        return;
+      }
+
+      const { match, ambiguous } = pickOption(options, value);
+
+      if (ambiguous) {
+        this.problem(`"${value}" serve para mais de uma opção em "${field}" (${ambiguous.slice(0, 4).join(' / ')}); escolha a exata no site`);
+        return;
+      }
+
+      if (match) {
+        await locator.selectOption(match.value);
+        await settle(this.page);
+        await ensureLoggedIn(this.page);
+        this.done.add(field);
+        return;
+      }
+
+      await this.page.waitForTimeout(500);
+    }
+
+    this.problem(`não achei a opção "${value}" em "${field}"`);
+  }
+
+  private async purposes(): Promise<void> {
+    if (this.done.has('Declaração de Propósitos')) {
+      return;
+    }
+
+    const checkboxes: Array<[string, string]> = [
+      ['Movimentação de Conta de Depósito/Poupança', 'Movimentação de Conta'],
+      ['Empréstimos/Financiamentos', 'Empréstimos/Financiamentos'],
+      ['Investimentos', 'Investimentos'],
+      ['Cartão de Crédito', 'Cartão de Crédito'],
+      ['Seguros/Previdência Privada/Capitalização/Consórcios', 'Seguros/Previdência'],
+      ['Operações Internacionais/Câmbio', 'Operações Internacionais'],
+    ];
+    let found = 0;
+
+    for (const [field, label] of checkboxes) {
+      const key = `proposito-${found}`;
+
+      if (!(await markCheckbox(this.page, key, label))) {
+        continue;
+      }
+
+      found += 1;
+      await this.page.locator(`[data-robo="${key}"]`).setChecked(isYes(this.value(field)));
+    }
+
+    if (found === 0) {
+      return; // seção não está nesta parte
+    }
+
+    if (isYes(this.value('Empréstimos/Financiamentos'))) {
+      const option = isYes(this.value('Financiamento Habitacional') || 'SIM') ? 'SIM' : 'NÃO';
+
+      if (await markRadio(this.page, 'financiamento-habitacional', 'Financiamento Habitacional', option)) {
+        await this.page.locator('[data-robo="financiamento-habitacional"]').check();
+      } else {
+        this.problem('não encontrei a opção SIM/NÃO de "Financiamento Habitacional"');
+      }
+    }
+
+    if (found < checkboxes.length) {
+      this.problem(`encontrei só ${found} de ${checkboxes.length} opções da Declaração de Propósitos`);
+    }
+
+    this.done.add('Declaração de Propósitos');
+  }
+
+  private async formalIncome(dryRun: boolean): Promise<void> {
+    if (this.done.has('renda-formal') || (await markControls(this.page, 'renda-formal-teste', { label: '^Caracter[íi]stica da Renda$' })) === 0) {
+      return;
+    }
+
+    const section = '^Renda Formal$';
+    await this.select('Característica da Renda', { label: '^Caracter[íi]stica da Renda$', after: section });
+    await this.select('Tipo de Fonte', { label: '^Tipo de Fonte$', after: section });
+    await this.textWithConsult('CPF/CNPJ da Fonte Pagadora', { label: '^CPF$', after: section });
+    await this.select('Ocupação da Renda Formal', { label: '^Ocupa[çc][ãa]o$', after: section });
+    await this.text('Data de Admissão', { label: '^Data de Admiss[ãa]o$', after: section });
+    await this.text('Renda Bruta', { label: '^Bruta$', after: section });
+    await this.text('Renda Líquida', { label: '^L[íi]quida$', after: section });
+    this.done.add('renda-formal');
+
+    if (dryRun) {
+      return; // no teste não grava a renda na Caixa
+    }
+
+    if (!(await markButton(this.page, 'salvar-renda-formal', /^Salvar$/i, /^Renda Formal$/i))) {
+      this.problem('não encontrei o botão "Salvar" da Renda Formal');
+      return;
+    }
+
+    await clickAndWait(this.page, '[data-robo="salvar-renda-formal"]');
+    await ensureLoggedIn(this.page);
+
+    if (!/Lista de Rendas Formais[\s\S]*(Jur[ií]dica|F[ií]sica)/i.test(await bodyText(this.page))) {
+      this.problem('cliquei em "Salvar" na Renda Formal, mas a renda não apareceu na lista');
+    }
+  }
+
+  private async informalIncome(dryRun: boolean): Promise<void> {
+    if (this.done.has('renda-informal') || (await markControls(this.page, 'renda-informal-teste', { label: '^Nome da Atividade$' })) === 0) {
+      return;
+    }
+
+    const section = '^Renda Informal$';
+    await this.select('Atividade da Renda Informal', { label: '^Nome da Atividade$', after: section });
+    await this.text('Data de Início da Renda Informal', { label: '^Data de In[íi]cio$', after: section });
+    await this.text('Renda Informal Líquida Mensal', { label: '^Renda L[íi]quida Mensal$', after: section });
+    this.done.add('renda-informal');
+
+    if (dryRun) {
+      return;
+    }
+
+    if (!(await markButton(this.page, 'salvar-renda-informal', /^Salvar$/i, /^Renda Informal$/i))) {
+      this.problem('não encontrei o botão "Salvar" da Renda Informal');
+      return;
+    }
+
+    await clickAndWait(this.page, '[data-robo="salvar-renda-informal"]');
+    await ensureLoggedIn(this.page);
+  }
+}
+
+function isYes(value: string): boolean {
+  return /^(SIM|S|TRUE|X|1)$/i.test(value.trim());
+}
+
+function onlyDigits(value: string): string {
+  return value.replace(/\D/g, '');
+}

@@ -113,6 +113,40 @@ export class NotificationService {
     );
   }
 
+  async notifyAdminsAboutCaixaRegistration(input: {
+    proposalId: string;
+    type: 'caixa_registration_completed' | 'caixa_registration_attention';
+    title: string;
+    message: string;
+  }): Promise<NotificationItem[]> {
+    const adminIds = await this.store.listUserIdsByRole('admin');
+
+    return this.store.createMany(
+      adminIds.map((userId) => ({
+        userId,
+        proposalId: input.proposalId,
+        type: input.type,
+        title: input.title,
+        message: input.message,
+      })),
+    );
+  }
+
+  async notifyAdminsAboutCaixaRobotSessionLost(
+    message: string,
+  ): Promise<NotificationItem[]> {
+    const adminIds = await this.store.listUserIdsByRole('admin');
+
+    return this.store.createMany(
+      adminIds.map((userId) => ({
+        userId,
+        type: 'caixa_robot_session_lost' as const,
+        title: 'Sessão do CAIXA Aqui caiu',
+        message,
+      })),
+    );
+  }
+
   async notifyUserAboutChatMessage(input: {
     userId: string;
     conversationId: string;

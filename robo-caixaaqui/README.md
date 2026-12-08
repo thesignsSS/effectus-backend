@@ -1,0 +1,93 @@
+# Robô CAIXA Aqui
+
+Cadastra no CAIXA Aqui os clientes das propostas enviadas pelo site Effectus,
+usando a sessão que o operador abre à mão. O robô **nunca digita senha**.
+
+```
+Site (nova proposta) → servidor do bot lê os documentos → fila → ESTE ROBÔ → CAIXA Aqui
+                                                              ↓
+                                   resultado + print → site (aba "Cadastro CAIXA") + sino dos admins
+```
+
+## Onde roda
+
+Num computador do escritório (Windows), ligado durante o expediente. Não roda na
+nuvem: o CAIXA Aqui pode derrubar a sessão se o mesmo login aparecer em outro
+lugar.
+
+## Instalar (uma vez)
+
+1. Instale o [Node.js LTS](https://nodejs.org) (22 ou mais novo) e o Google Chrome.
+2. Copie esta pasta `robo-caixaaqui` para o computador (ex.: `C:\robo-caixaaqui`).
+3. Copie `.env.example` para `.env` e preencha:
+   - `EFFECTUS_API_URL`: endereço do servidor do bot terminando em `/api`
+     (o mesmo do site, sem `/form-submissions`).
+   - `CAIXA_ROBOT_API_KEY`: a mesma chave configurada no servidor
+     (`CAIXA_ROBOT_API_KEY`). É uma chave só do robô, diferente da do site.
+   - Deixe `DRY_RUN=true` até conferir os primeiros cadastros.
+4. Dê dois cliques em `iniciar-robo.bat`. Na primeira vez ele instala o que
+   precisa.
+
+## Uso no dia a dia
+
+1. Abra o `iniciar-robo.bat`. Abre uma janela do Chrome só do robô.
+2. **Nessa janela**, entre no CAIXA Aqui como sempre. Quando o menu aparecer,
+   o robô começa a trabalhar sozinho.
+3. Para usar o CAIXA Aqui você mesmo, abra **outra aba nessa mesma janela**
+   (a primeira aba é do robô). Não feche a janela.
+4. Se a sessão cair, os admins recebem no sino **"Sessão do CAIXA Aqui caiu"**.
+   Entre de novo na janela do robô; os cadastros esperam na fila.
+5. Para desligar, feche a janela preta (ou aperte Ctrl+C nela).
+
+O robô recarrega o menu a cada `KEEPALIVE_MINUTES` minutos parado para a sessão
+não expirar por inatividade. Confirme com o convênio que esse uso é permitido.
+
+## O que o robô faz em cada cadastro
+
+1. Abre **Cadastro de Clientes** (direto pelo endereço; se não abrir, pelos
+   menus Serviços ao Cliente → Negócios → Cadastro de Clientes).
+2. Digita o CPF e clica em **Consultar**.
+3. Decide:
+   - mensagem de bloqueio/restrição → **Bloqueado** (não preenche nada);
+   - formulário já preenchido → **Já tinha cadastro** (não altera nada);
+   - formulário vazio → preenche.
+4. Preenche cada parte (Dados Cadastrais, Cônjuge, Endereço, Telefone, E-mail,
+   Renda, Dependentes, Despesas, Agência), avançando pela seta **›**.
+5. Se **qualquer** campo não puder ser preenchido (opção não existe, campo não
+   encontrado, estado civil sem regime de bens…), **não conclui** e devolve
+   **Conferir tela** com o motivo.
+6. Clica em **Concluir Cadastro**, lê a mensagem, tira o print da página e
+   devolve tudo ao servidor. O print também fica na pasta `prints/`.
+
+Com `DRY_RUN=true` ele faz tudo até o passo 5, **não salva rendas e não clica
+em Concluir**. Use para conferir na tela se os campos foram parar no lugar certo.
+
+## Como o robô acha os campos
+
+Pelo texto que aparece ao lado de cada campo na tela (ex.: "Nome da Mãe"),
+igual ao operador. As regras ficam em `src/cadastro.ts` (`fillVisibleFields`).
+Se a Caixa mudar um texto, ajuste a regex correspondente.
+
+O que ainda foi deduzido só pelos prints e precisa ser confirmado com as telas
+reais (ver `simulado/caixa-simulado.ts`):
+
+- a seta **›** entre as partes do formulário (o robô procura um link/imagem com
+  cara de "avançar");
+- o texto exato da mensagem de **cadastro bloqueado** e da mensagem depois de
+  **Concluir Cadastro**;
+- como a tela mostra um CPF **já cadastrado** (hoje: 3 ou mais destes campos
+  vêm preenchidos: Nome da Mãe, Grau de Instrução, Estado Civil, CEP, PIS/NIS,
+  Número);
+- se "Salvar" da renda abre alguma janela pedindo comprovante de renda.
+
+## Teste sem a Caixa
+
+`simulado/` tem uma cópia das telas feita a partir dos prints. Para rodar
+(não acessa a Caixa):
+
+```bash
+npm run simulado
+```
+
+Quando tiver o HTML real (Ctrl+S nas telas), ajuste a cópia simulada e rode de
+novo antes de mexer no robô.

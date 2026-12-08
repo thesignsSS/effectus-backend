@@ -15,6 +15,9 @@ import { SupabaseEngineeringRequestStore } from './app/infra/supabase/supabase-e
 import { SupabaseProfileStore } from './app/infra/supabase/supabase-profile.store.js';
 import { SupabaseProposalStore } from './app/infra/supabase/supabase-proposal.store.js';
 import { SupabaseNotificationStore } from './app/infra/supabase/supabase-notification.store.js';
+import { SupabaseCaixaRegistrationStore } from './app/infra/supabase/supabase-caixa-registration.store.js';
+import { CaixaRegistrationHttpRoutes } from './app/infra/http/caixa-registration-http.routes.js';
+import { CaixaRegistrationService } from './app/services/caixa-registration.service.js';
 import { SupabaseChatStore } from './app/infra/supabase/supabase-chat.store.js';
 import { SupabaseStorageClient } from './app/infra/supabase/supabase-storage.client.js';
 import { SupabaseWhatsAppSessionStore } from './app/infra/supabase/supabase-whatsapp-session.store.js';
@@ -147,12 +150,62 @@ export function buildApp(): WhatsAppController {
     },
     logger,
   );
+  const customerRegistrationExtractor = new OpenRouterCustomerRegistrationClient(
+    {
+      apiKey: env.openRouterApiKey,
+      model: env.openRouterModel,
+      baseUrl: env.openRouterBaseUrl,
+    },
+    logger,
+  );
+  const generateCustomerRegistrationReport =
+    new GenerateCustomerRegistrationReportUseCase(
+      fileService,
+      oneDriveService,
+      documentDataExtractor,
+      logger,
+      customerRegistrationExtractor,
+      webQrCodePresenter,
+    );
+  const caixaRegistrationService = new CaixaRegistrationService(
+    {
+      enabled: env.caixaRobotEnabled,
+      defaults: {
+        agencyUf: env.caixaDefaultAgencyUf,
+        agencyCity: env.caixaDefaultAgencyCity,
+        agencyCode: env.caixaDefaultAgencyCode,
+      },
+      robotOfflineAfterMs: 3 * 60 * 1000,
+      runningTimeoutMs: 20 * 60 * 1000,
+    },
+    new SupabaseCaixaRegistrationStore({
+      url: env.supabaseUrl,
+      serviceRoleKey: env.supabaseServiceRoleKey,
+    }),
+    proposalStore,
+    oneDriveService,
+    extractDocumentInfo,
+    generateCustomerRegistrationReport,
+    notificationService,
+    logger,
+  );
+  const caixaRegistrationRoutes = new CaixaRegistrationHttpRoutes(
+    {
+      robotApiKey: env.caixaRobotApiKey,
+      maxBodyBytes: 15 * 1024 * 1024,
+    },
+    caixaRegistrationService,
+    profileStore,
+    proposalStore,
+    logger,
+  );
   const processFormSubmission = new ProcessFormSubmissionUseCase(
     oneDriveService,
     brokerClientStore,
     proposalStore,
     whatsAppService,
     logger,
+    caixaRegistrationService,
   );
   const processEngineeringRequest = new ProcessEngineeringRequestUseCase(
     oneDriveService,
@@ -191,25 +244,9 @@ export function buildApp(): WhatsAppController {
     gmailSmtpEmailService,
     proposalEmailReplySyncService,
     logger,
+    caixaRegistrationRoutes,
   ).start();
   const remittanceSessionService = new RemittanceSessionService();
-  const customerRegistrationExtractor = new OpenRouterCustomerRegistrationClient(
-    {
-      apiKey: env.openRouterApiKey,
-      model: env.openRouterModel,
-      baseUrl: env.openRouterBaseUrl,
-    },
-    logger,
-  );
-  const generateCustomerRegistrationReport =
-    new GenerateCustomerRegistrationReportUseCase(
-      fileService,
-      oneDriveService,
-      documentDataExtractor,
-      logger,
-      customerRegistrationExtractor,
-      webQrCodePresenter,
-    );
   const processIncomingDocument = new ProcessIncomingDocumentUseCase(
     fileService,
     oneDriveService,

@@ -1,0 +1,418 @@
+import { IncomingMessage, ServerResponse } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import {
+  CAIXA_ROBOT_RESULT_STATUSES,
+  CaixaRegistrationJob,
+  CaixaRobotResultStatus,
+  CaixaRobotState,
+} from '../../domain/interfaces/caixa-registration-store.interface.js';
+import { Logger } from '../../domain/interfaces/logger.interface.js';
+import { ProfileStore } from '../../domain/interfaces/profile-store.interface.js';
+import { ProposalStore } from '../../domain/interfaces/proposal-store.interface.js';
+import {
+  CaixaRegistrationService,
+  caixaStatusLabel,
+} from '../../services/caixa-registration.service.js';
+
+export interface CaixaRegistrationRoutesConfig {
+  /** Chave própria do robô (CAIXA_ROBOT_API_KEY); não é a chave do site. */
+  robotApiKey?: string;
+  maxBodyBytes: number;
+}
+
+type JsonObject = Record<string, unknown>;
+
+class HttpError extends Error {
+  constructor(
+    readonly statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|screenshot))?$/;
+const ROBOT_RESULT_ROUTE = /^\/api\/caixa-robot\/jobs\/([^/]+)\/result$/;
+const ROBOT_STATES: CaixaRobotState[] = ['ready', 'busy', 'logged_out'];
+
+/**
+ * Rotas do cadastro automático no CAIXA Aqui.
+ *
+ * - `/api/caixa-robot/heartbeat|claim|jobs/:id/result`: usadas só pelo robô,
+ *   autenticadas com `CAIXA_ROBOT_API_KEY`.
+ * - `/api/proposals/:id/caixa-registration…`, `/api/caixa-registrations/statuses`
+ *   e `/api/caixa-robot/status`: usadas pelo site, com a chave normal do site.
+ */
+export class CaixaRegistrationHttpRoutes {
+  constructor(
+    private readonly config: CaixaRegistrationRoutesConfig,
+    private readonly service: CaixaRegistrationService,
+    private readonly profileStore: ProfileStore,
+    private readonly proposalStore: ProposalStore,
+    private readonly logger: Logger,
+  ) {}
+
+  /** Devolve `true` quando a rota é desta área (respondida ou recusada). */
+  async handle(
+    request: IncomingMessage,
+    requestUrl: URL,
+    response: ServerResponse,
+    isSiteAuthorized: () => boolean,
+  ): Promise<boolean> {
+    const { pathname } = requestUrl;
+    const method = request.method ?? 'GET';
+    const isRobotRoute =
+      (method === 'POST' && (pathname === '/api/caixa-robot/heartbeat' || pathname === '/api/caixa-robot/claim')) ||
+      (method === 'POST' && ROBOT_RESULT_ROUTE.test(pathname));
+    const isSiteRoute =
+      PROPOSAL_ROUTE.test(pathname) ||
+      (method === 'GET' && pathname === '/api/caixa-robot/status') ||
+      (method === 'GET' && pathname === '/api/caixa-registrations/statuses');
+
+    if (!isRobotRoute && !isSiteRoute) {
+      return false;
+    }
+
+    try {
+      if (isRobotRoute) {
+        if (!this.isRobotAuthorized(request)) {
+          throw new HttpError(401, 'Não autorizado');
+        }
+
+        await this.handleRobotRoute(request, requestUrl, response);
+        return true;
+      }
+
+      if (!isSiteAuthorized()) {
+        throw new HttpError(401, 'Não autorizado');
+      }
+
+      await this.handleSiteRoute(request, requestUrl, response);
+    } catch (error) {
+      const statusCode = error instanceof HttpError ? error.statusCode : statusFromMessage(error);
+      const message = error instanceof Error ? error.message : String(error);
+
+      if (statusCode >= 500) {
+        this.logger.error('Cadastro CAIXA: erro na rota', { pathname, error: message });
+      }
+
+      sendJson(response, statusCode, { ok: false, error: message });
+    }
+
+    return true;
+  }
+
+  // ---- Robô -------------------------------------------------------------
+
+  private async handleRobotRoute(
+    request: IncomingMessage,
+    requestUrl: URL,
+    response: ServerResponse,
+  ): Promise<void> {
+    const body = await this.readJsonBody(request);
+
+    if (requestUrl.pathname === '/api/caixa-robot/heartbeat') {
+      const state = body.state;
+
+      if (typeof state !== 'string' || !ROBOT_STATES.includes(state as CaixaRobotState)) {
+        throw new HttpError(400, 'Campo inválido: state');
+      }
+
+      const status = await this.service.robotHeartbeat({
+        state: state as CaixaRobotState,
+        message: optionalString(body.message),
+        robotVersion: optionalString(body.robotVersion),
+      });
+      sendJson(response, 200, { ok: true, status });
+      return;
+    }
+
+    if (requestUrl.pathname === '/api/caixa-robot/claim') {
+      const job = await this.service.claimNextForRobot();
+      sendJson(response, 200, {
+        ok: true,
+        job: job
+          ? {
+              id: job.id,
+              proposalId: job.proposalId,
+              clientCpf: job.clientCpf,
+              clientName: job.clientName,
+              attempts: job.attempts,
+              data: job.registrationData,
+            }
+          : null,
+      });
+      return;
+    }
+
+    const jobId = requestUrl.pathname.match(ROBOT_RESULT_ROUTE)?.[1] ?? '';
+    const status = body.status;
+
+    if (
+      typeof status !== 'string' ||
+      !CAIXA_ROBOT_RESULT_STATUSES.includes(status as CaixaRobotResultStatus)
+    ) {
+      throw new HttpError(400, 'Campo inválido: status');
+    }
+
+    const job = await this.service.reportRobotResult({
+      jobId,
+      status: status as CaixaRobotResultStatus,
+      message: optionalString(body.message) ?? '',
+      screenshotBase64: optionalString(body.screenshotBase64) ?? undefined,
+    });
+    sendJson(response, 200, { ok: true, status: job.status });
+  }
+
+  // ---- Site -------------------------------------------------------------
+
+  private async handleSiteRoute(
+    request: IncomingMessage,
+    requestUrl: URL,
+    response: ServerResponse,
+  ): Promise<void> {
+    const method = request.method ?? 'GET';
+    const { pathname } = requestUrl;
+
+    if (pathname === '/api/caixa-robot/status') {
+      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      sendJson(response, 200, { ok: true, robot: await this.service.getRobotStatusForSite() });
+      return;
+    }
+
+    if (pathname === '/api/caixa-registrations/statuses') {
+      // Selo do quadro: só a situação, sem dados pessoais. Somente admin.
+      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      const proposalIds = (requestUrl.searchParams.get('proposalIds') ?? '')
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+        .slice(0, 500);
+      const items = await this.service.listStatuses(proposalIds);
+      sendJson(response, 200, {
+        ok: true,
+        items: items.map((item) => ({ ...item, statusLabel: caixaStatusLabel(item.status) })),
+      });
+      return;
+    }
+
+    const [, proposalId, action] = pathname.match(PROPOSAL_ROUTE) ?? [];
+
+    if (method === 'GET' && !action) {
+      const userId = requiredParam(requestUrl, 'brokerUserId');
+      const isAdmin = await this.canSeeProposal(userId, proposalId);
+      const job = await this.service.getForProposal(proposalId);
+      sendJson(response, 200, {
+        ok: true,
+        enabled: this.service.enabled,
+        registration: job ? serializeJob(job, isAdmin) : null,
+      });
+      return;
+    }
+
+    if (method === 'GET' && action === 'screenshot') {
+      await this.requireAdmin(requiredParam(requestUrl, 'brokerUserId'));
+      const screenshot = await this.service.getScreenshot(proposalId);
+
+      if (!screenshot) {
+        throw new HttpError(404, 'Print não encontrado');
+      }
+
+      response.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Cache-Control': 'private, max-age=60',
+      });
+      response.end(screenshot);
+      return;
+    }
+
+    const body = await this.readJsonBody(request);
+    const adminUserId = await this.requireAdmin(requiredBodyString(body, 'brokerUserId'));
+
+    if (method === 'PATCH' && !action) {
+      const data = body.data;
+
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new HttpError(400, 'Campo obrigatório ausente: data');
+      }
+
+      const job = await this.service.updateData({
+        proposalId,
+        data: data as JsonObject,
+        sendToRobot: body.sendToRobot === true,
+      });
+      sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
+      return;
+    }
+
+    if (method === 'POST' && action === 'reextract') {
+      const job = await this.service.reextract({ proposalId, adminUserId });
+      sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
+      return;
+    }
+
+    if (method === 'POST' && action === 'reviewed') {
+      const job = await this.service.markReviewed({ proposalId, adminUserId });
+      sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
+      return;
+    }
+
+    throw new HttpError(405, 'Método não permitido');
+  }
+
+  /** Confere acesso à proposta; devolve se o usuário é admin. */
+  private async canSeeProposal(userId: string, proposalId: string): Promise<boolean> {
+    const profile = await this.profileStore.getById(userId);
+
+    if (!profile || !profile.isActive) {
+      throw new HttpError(403, 'Sem permissão');
+    }
+
+    if (profile.isAdmin) {
+      return true;
+    }
+
+    const proposal = await this.proposalStore.getById({ brokerUserId: userId, proposalId });
+
+    if (!proposal) {
+      throw new HttpError(404, 'Proposta não encontrada');
+    }
+
+    return false;
+  }
+
+  private async requireAdmin(userId: string): Promise<string> {
+    const profile = await this.profileStore.getById(userId);
+
+    if (!profile?.isAdmin || !profile.isActive) {
+      throw new HttpError(403, 'Apenas administradores podem usar o cadastro CAIXA');
+    }
+
+    return userId;
+  }
+
+  private isRobotAuthorized(request: IncomingMessage): boolean {
+    if (!this.config.robotApiKey) {
+      this.logger.error('CAIXA_ROBOT_API_KEY não configurada; rotas do robô recusadas');
+      return false;
+    }
+
+    const header = request.headers['x-robot-key'];
+    const bearer = request.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    const token = (Array.isArray(header) ? header[0] : header) ?? bearer;
+
+    return Boolean(token) && safeCompare(token as string, this.config.robotApiKey);
+  }
+
+  private async readJsonBody(request: IncomingMessage): Promise<JsonObject> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+
+    for await (const chunk of request) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buffer.length;
+
+      if (size > this.config.maxBodyBytes) {
+        throw new HttpError(413, 'Corpo da requisição acima do limite');
+      }
+
+      chunks.push(buffer);
+    }
+
+    if (size === 0) {
+      return {};
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('not an object');
+      }
+
+      return parsed as JsonObject;
+    } catch {
+      throw new HttpError(400, 'JSON inválido');
+    }
+  }
+}
+
+function serializeJob(job: CaixaRegistrationJob, isAdmin: boolean) {
+  const base = {
+    status: job.status,
+    statusLabel: caixaStatusLabel(job.status),
+    updatedAt: job.updatedAt,
+    finishedAt: job.finishedAt,
+    reviewedAt: job.reviewedAt,
+  };
+
+  if (!isAdmin) {
+    return base;
+  }
+
+  return {
+    ...base,
+    id: job.id,
+    clientCpf: job.clientCpf,
+    clientName: job.clientName,
+    registrationData: job.registrationData,
+    missingFields: job.missingFields,
+    extractionEngine: job.extractionEngine,
+    resultMessage: job.resultMessage,
+    hasScreenshot: Boolean(job.screenshotPath),
+    attempts: job.attempts,
+    reviewedBy: job.reviewedBy,
+    claimedAt: job.claimedAt,
+    createdAt: job.createdAt,
+  };
+}
+
+function sendJson(response: ServerResponse, statusCode: number, payload: unknown): void {
+  response.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify(payload));
+}
+
+function statusFromMessage(error: unknown): number {
+  const message = error instanceof Error ? error.message : String(error);
+
+  if (message.includes('não encontrad')) {
+    return 404;
+  }
+
+  if (message.includes('inválido') || message.includes('obrigatório')) {
+    return 400;
+  }
+
+  return 500;
+}
+
+function requiredParam(requestUrl: URL, key: string): string {
+  const value = requestUrl.searchParams.get(key)?.trim();
+
+  if (!value) {
+    throw new HttpError(400, `Campo obrigatório ausente: ${key}`);
+  }
+
+  return value;
+}
+
+function requiredBodyString(body: JsonObject, key: string): string {
+  const value = body[key];
+
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new HttpError(400, `Campo obrigatório ausente: ${key}`);
+  }
+
+  return value.trim();
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function safeCompare(received: string, expected: string): boolean {
+  const a = Buffer.from(received);
+  const b = Buffer.from(expected);
+
+  return a.length === b.length && timingSafeEqual(a, b);
+}

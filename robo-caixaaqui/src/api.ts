@@ -1,0 +1,64 @@
+import { config, ROBOT_VERSION } from './config.js';
+
+export type RobotState = 'ready' | 'busy' | 'logged_out';
+export type JobResultStatus =
+  | 'completed'
+  | 'already_registered'
+  | 'blocked'
+  | 'failed'
+  | 'needs_review'
+  | 'session_lost';
+
+export type RegistrationData = Record<string, string>;
+
+export interface RobotJob {
+  id: string;
+  proposalId: string;
+  clientCpf: string;
+  clientName: string;
+  attempts: number;
+  data: RegistrationData;
+}
+
+async function call<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${config.apiUrl}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-robot-key': config.robotKey,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | (T & { ok?: boolean; error?: string })
+    | null;
+
+  if (!response.ok || !payload) {
+    throw new Error(`Servidor respondeu ${response.status}: ${payload?.error ?? 'sem detalhes'}`);
+  }
+
+  return payload;
+}
+
+export async function sendHeartbeat(state: RobotState, message: string | null): Promise<void> {
+  await call('/caixa-robot/heartbeat', { state, message, robotVersion: ROBOT_VERSION });
+}
+
+export async function claimJob(): Promise<RobotJob | null> {
+  const payload = await call<{ job: RobotJob | null }>('/caixa-robot/claim', {});
+  return payload.job;
+}
+
+export async function reportResult(input: {
+  jobId: string;
+  status: JobResultStatus;
+  message: string;
+  screenshotBase64?: string;
+}): Promise<void> {
+  await call(`/caixa-robot/jobs/${encodeURIComponent(input.jobId)}/result`, {
+    status: input.status,
+    message: input.message.slice(0, 2000),
+    screenshotBase64: input.screenshotBase64,
+  });
+}

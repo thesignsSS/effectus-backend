@@ -7,6 +7,7 @@ import {
 import { FileExtension } from '../domain/constants/file.constants.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import { OneDriveService } from '../services/onedrive.service.js';
+import { CaixaRegistrationService } from '../services/caixa-registration.service.js';
 import { WhatsAppService } from '../services/whatsapp.service.js';
 import {
   generateDocumentFileName,
@@ -45,6 +46,7 @@ export class ProcessFormSubmissionUseCase {
     private readonly proposalStore: ProposalStore,
     private readonly whatsAppService: WhatsAppService,
     private readonly logger: Logger,
+    private readonly caixaRegistrationService?: CaixaRegistrationService,
   ) {}
 
   async execute(input: FormSubmissionInput): Promise<FormSubmissionResult> {
@@ -121,6 +123,34 @@ export class ProcessFormSubmissionUseCase {
 
     const savedClient = await this.saveBrokerClientIfPossible(input);
     const savedProposal = await this.saveProposalIfPossible(input, proposalDocuments);
+
+    if (savedProposal && this.caixaRegistrationService?.enabled) {
+      // Cadastro automático no CAIXA Aqui: lê os documentos em segundo plano;
+      // falha aqui nunca derruba o envio da proposta.
+      this.caixaRegistrationService
+        .startForProposal({
+          proposalId: savedProposal.id,
+          proposalCode: savedProposal.proposalCode,
+          clientName: input.clientName,
+          brokerName: input.brokerName,
+          form: {
+            cpf: findFirstString(input.formData, ['CPF do Cliente', 'cpf', 'cpfCliente']),
+            email: findFirstString(input.formData, ['E-mail do Cliente', 'E-mail', 'email']),
+            phone: findFirstString(input.formData, ['Telefone do Cliente', 'telefone']),
+            additionalInfo: findFirstString(input.formData, ['Informações Adicionais']),
+          },
+          documents: input.documents.map((document) => ({
+            filename: document.filename,
+            buffer: Buffer.from(document.contentBase64, 'base64'),
+          })),
+        })
+        .catch((error) => {
+          this.logger.error('Cadastro CAIXA não foi iniciado para a proposta', {
+            proposalId: savedProposal.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+    }
 
     try {
       await this.whatsAppService.sendTextToConfiguredChat(
