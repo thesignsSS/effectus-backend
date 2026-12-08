@@ -112,6 +112,7 @@ assert.equal(c.ddd, '85');
 assert.equal(c.email, 'MARIA@EXEMPLO.COM');
 assert.equal(c.ocupRenda, '1');
 assert.equal(c.bruta, '2969,39');
+assert.equal(c.cnpjFonte, '11222333000181', 'CNPJ da fonte pagadora no campo "CNPJ"');
 assert.equal(c.agencia, '9');
 
 const teste = await rodar('novo', true);
@@ -205,6 +206,12 @@ assert.match(prop580.resultado.message, /"DO LAR" não existe em "Ocupação"; u
 const divorciada = await rodar('novo', false, { ...dados, 'Estado Civil': 'DIVORCIADO (A)' });
 assert.equal(divorciada.resultado.status, 'completed', divorciada.resultado.message);
 assert.equal(divorciada.registro.campos.cpfConjuge, '');
+
+// PROP-581: "VENDEDOR(A)" vale como "VENDEDOR" nas listas de ocupação.
+const vendedora = await rodar('novo', false, { ...dados, Ocupação: 'VENDEDOR(A)', 'Ocupação da Renda Formal': 'VENDEDOR(A)' });
+assert.equal(vendedora.resultado.status, 'completed', vendedora.resultado.message);
+assert.equal(vendedora.registro.campos.ocup, '2');
+assert.equal(vendedora.registro.campos.ocupRenda, '2');
 
 // Opção que não existe e sem alternativa: a mensagem mostra as opções da tela.
 const sexo = await rodar('novo', false, { ...dados, Sexo: 'OUTRO' });

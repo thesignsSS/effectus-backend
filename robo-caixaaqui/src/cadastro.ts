@@ -256,8 +256,7 @@ async function runCadastro(
     if ((await bodyText(page)) === before) {
       const reason = dialogs.slice(dialogsBefore).join(' / ');
       filler.problem(
-        `cliquei na seta ">", mas o CAIXA Aqui não avançou${reason ? `: ${reason}` : ''}` +
-          (dryRun ? ' (no modo teste a renda não é salva; a Caixa pode exigir a renda salva para avançar)' : ''),
+        `cliquei na seta ">", mas o CAIXA Aqui não avançou${reason ? `: ${reason}` : ''}`,
       );
       break;
     }
@@ -339,14 +338,22 @@ async function ensureLoggedIn(page: Page): Promise<void> {
 }
 
 async function clickAndWait(page: Page, selector: string): Promise<void> {
+  // Se o clique abre outra página, espera a navegação começar (até 3 s) antes de seguir.
+  const navigation = page
+    .waitForEvent('framenavigated', { predicate: (frame) => frame === page.mainFrame(), timeout: 3_000 })
+    .catch(() => null);
   await page.locator(selector).first().click({ timeout: 15_000 });
+  await navigation;
   await settle(page);
 }
 
 async function settle(page: Page): Promise<void> {
   await page.waitForLoadState('domcontentloaded', { timeout: 60_000 }).catch(() => undefined);
-  await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
-  await page.waitForTimeout(500);
+  // As páginas do CAIXA Aqui quase nunca ficam "quietas" na rede: esperar por
+  // isso custava 15 s em cada lista. Espera no máximo 2 s; listas dependentes
+  // (cidade, agência) já esperam as opções aparecerem em select().
+  await page.waitForLoadState('networkidle', { timeout: 2_000 }).catch(() => undefined);
+  await page.waitForTimeout(300);
 }
 
 async function bodyText(page: Page): Promise<string> {
@@ -576,6 +583,8 @@ class Filler {
     }
 
     const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
+    // Ex.: "CPF" (pessoa física, escondido) e "CNPJ" (jurídica) na Renda Formal: usa o visível.
+    index = await this.visibleIndex(key, query, index);
     const found = await this.read(key, query, index, (element) => ({
       disabled: (element as HTMLInputElement).disabled || (element as HTMLInputElement).readOnly,
       current: (element as HTMLInputElement).value ?? '',
@@ -809,8 +818,25 @@ class Filler {
       }
 
       const picked = pickOption(options, value);
-      const { ambiguous } = picked;
-      let { match } = picked;
+      let { ambiguous, match } = picked;
+      const byText = (text: string) => options.find((option) => option.text.trim() === text);
+
+      if (fallback && !match) {
+        // Campo em que qualquer opção serve (ex.: Ocupação): "PROFESSOR(A)" vale
+        // como "PROFESSOR" e, se várias opções servirem, usa a primeira.
+        const base = value.replace(/\s*\((A|O|AS|OS)\)/gi, '').trim();
+        const loose = ambiguous ? picked : base !== value ? pickOption(options, base) : {};
+        const close = loose.match ?? (loose.ambiguous ? byText(loose.ambiguous[0]) : undefined);
+
+        if (close) {
+          match = close;
+          ambiguous = undefined;
+
+          if (simplify(close.text) !== simplify(value)) {
+            this.note(`"${value}" em "${field}": usei "${close.text.trim()}"`);
+          }
+        }
+      }
 
       // Depois de 3 s (listas dependentes já carregaram), usa a opção alternativa.
       if (!match && !ambiguous && fallback && attempt >= 6) {
@@ -929,7 +955,7 @@ class Filler {
     }
 
     await this.select('Tipo de Fonte', { label: '^Tipo de Fonte$', after: section });
-    await this.textWithConsult('CPF/CNPJ da Fonte Pagadora', { label: '^CPF$', after: section });
+    await this.textWithConsult('CPF/CNPJ da Fonte Pagadora', { label: '^(CPF|CNPJ)$', after: section });
     await this.select('Ocupação da Renda Formal', { label: '^Ocupa[çc][ãa]o$', after: section }, 0, anyOccupation);
     await this.text('Data de Admissão', { label: '^Data de Admiss[ãa]o$', after: section });
     await this.text('Renda Bruta', { label: '^Bruta$', after: section });
@@ -940,10 +966,8 @@ class Filler {
   private async saveFormalIncome(dryRun: boolean): Promise<void> {
     this.done.add('renda-formal');
 
-    if (dryRun) {
-      return; // no teste não grava a renda na Caixa
-    }
-
+    // Salva também no modo teste: sem a renda na lista a Caixa não deixa avançar.
+    // O cadastro continua sem ser concluído.
     if (!(await markButton(this.page, 'salvar-renda-formal', /^Salvar$/i, /^Renda Formal$/i))) {
       this.problem('não encontrei o botão "Salvar" da Renda Formal');
       return;
@@ -967,10 +991,6 @@ class Filler {
     await this.text('Data de Início da Renda Informal', { label: '^Data de In[íi]cio$', after: section });
     await this.text('Renda Informal Líquida Mensal', { label: '^Renda L[íi]quida Mensal$', after: section });
     this.done.add('renda-informal');
-
-    if (dryRun) {
-      return;
-    }
 
     if (!(await markButton(this.page, 'salvar-renda-informal', /^Salvar$/i, /^Renda Informal$/i))) {
       this.problem('não encontrei o botão "Salvar" da Renda Informal');

@@ -62,7 +62,7 @@ não expirar por inatividade. Confirme com o convênio que esse uso é permitido
 6. Clica em **Concluir Cadastro**, lê a mensagem, tira o print da página e
    devolve tudo ao servidor. O print também fica na pasta `prints/`.
 
-Com `DRY_RUN=true` ele faz tudo até o passo 5, **não salva rendas e não clica
+Com `DRY_RUN=true` ele faz tudo até o passo 5, **salva as rendas (a Caixa exige para avançar), mas não clica
 em Concluir**. Use para conferir na tela se os campos foram parar no lugar certo.
 
 ## Como o robô acha os campos
