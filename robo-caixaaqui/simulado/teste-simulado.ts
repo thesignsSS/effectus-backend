@@ -4,7 +4,7 @@
  */
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { incomeProofMonth, registerClient } from '../src/cadastro.js';
+import { incomeProofMonth, registerClient, toMoney } from '../src/cadastro.js';
 import type { RobotJob } from '../src/api.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
@@ -241,6 +241,24 @@ assert.match(sexo.resultado.message, /opções na tela: FEMININO \/ MASCULINO/);
   const outra = await rodar('novo', false, { ...informal, 'Atividade da Renda Informal': 'PIPOQUEIRO' });
   assert.equal(outra.resultado.status, 'completed', outra.resultado.message);
   assert.equal(outra.registro.campos.atividade, '1', 'sem parecida: a primeira da lista');
+}
+
+// Valores em reais: a Caixa lê o digitado como centavos; o robô manda sempre com ",00".
+assert.equal(toMoney("4000"), "4000,00");
+assert.equal(toMoney("4.000"), "4000,00");
+assert.equal(toMoney("R$ 4.000,5"), "4000,50");
+assert.equal(toMoney("2969.39"), "2969,39");
+assert.equal(toMoney("2.969,39"), "2969,39");
+assert.equal(toMoney("0,00"), "0,00");
+{
+  const renda = await rodar("novo", false, {
+    ...dados,
+    "Atividade da Renda Informal": "VENDEDOR AUTONOMO",
+    "Data de Início da Renda Informal": "15/08/2023",
+    "Renda Informal Líquida Mensal": "4000",
+  });
+  assert.equal(renda.resultado.status, "completed", renda.resultado.message);
+  assert.equal(renda.registro.campos.rendaInformal, "4000,00", "PROP-582: 4000 não pode virar 40,00");
 }
 
 // Data do comprovante: só os 2 últimos meses valem na Caixa.

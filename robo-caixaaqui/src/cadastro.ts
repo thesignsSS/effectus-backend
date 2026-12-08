@@ -294,8 +294,11 @@ async function runCadastro(
     return { status: 'blocked', message: finalBlocked };
   }
 
+  // O CAIXA Aqui real não mostra "sucesso": abre o formulário para imprimir, com o protocolo.
+  const protocol = finalText.match(/Protocolo\s*(\d{5,})/i);
   const success = findLine(finalText, /sucesso|cadastrad[oa] com|conclu[ií]d[oa]|realizad[oa]/i) ??
-    newDialogs.find((message) => /sucesso|conclu[ií]d|realizad/i.test(message));
+    newDialogs.find((message) => /sucesso|conclu[ií]d|realizad/i.test(message)) ??
+    (protocol && /Imprimir Formul[aá]rio/i.test(finalText) ? `Cadastro concluído no CAIXA Aqui. Protocolo ${protocol[1]}.` : undefined);
 
   if (success) {
     return { status: 'completed', message: `${success.trim()}${prefilledNote}${filler.notesText()}` };
@@ -578,7 +581,9 @@ class Filler {
     requiredWhenPresent: boolean,
     onlyIfEmpty: boolean,
   ): Promise<void> {
-    const value = this.value(field);
+    // Campos em reais da Caixa leem o que se digita como centavos ("4000" vira 40,00):
+    // manda sempre com os centavos ("4000,00").
+    const value = MONEY_FIELDS.has(field) ? toMoney(this.value(field)) : this.value(field);
 
     if (this.done.has(field) || !value) {
       return;
@@ -1120,6 +1125,34 @@ export function incomeProofMonth(value: string, today = new Date()): string {
   }
 
   return `${String(month).padStart(2, '0')}/${year}`;
+}
+
+const MONEY_FIELDS = new Set([
+  'Renda Bruta',
+  'Renda Líquida',
+  'Renda Informal Líquida Mensal',
+  'Despesa Mensal com Aluguel',
+  'Despesa Mensal com Condomínio',
+  'Despesa Mensal com Pensão Alimentícia',
+]);
+
+/**
+ * Valor em reais no formato da Caixa, sempre com centavos: "4000" → "4000,00",
+ * "R$ 4.000,5" → "4000,50", "2969.39" → "2969,39". Texto sem número fica como está.
+ */
+export function toMoney(value: string): string {
+  let text = value.replace(/[^\d.,]/g, '');
+
+  if (!/\d/.test(text)) {
+    return value;
+  }
+
+  // Último separador seguido de 1 ou 2 dígitos é o dos centavos; os outros são de milhar.
+  const decimal = text.match(/[.,](\d{1,2})$/);
+  const cents = decimal ? decimal[1].padEnd(2, '0') : '00';
+  const reais = (decimal ? text.slice(0, decimal.index) : text).replace(/[.,]/g, '') || '0';
+  text = `${Number(reais)},${cents}`;
+  return text;
 }
 
 function isWithoutIncome(value: string): boolean {
