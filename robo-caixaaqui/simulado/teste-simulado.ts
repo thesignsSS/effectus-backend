@@ -4,7 +4,7 @@
  */
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { registerClient } from '../src/cadastro.js';
+import { incomeProofMonth, registerClient } from '../src/cadastro.js';
 import type { RobotJob } from '../src/api.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
@@ -224,5 +224,31 @@ assert.equal(vendedora.registro.campos.ocupRenda, '2');
 const sexo = await rodar('novo', false, { ...dados, Sexo: 'OUTRO' });
 assert.equal(sexo.resultado.status, 'needs_review');
 assert.match(sexo.resultado.message, /opções na tela: FEMININO \/ MASCULINO/);
+
+// Data do comprovante: só os 2 últimos meses valem na Caixa.
+{
+  const hoje = new Date(2026, 11, 8); // 08/12/2026
+  assert.equal(incomeProofMonth('11/2026', hoje), '11/2026');
+  assert.equal(incomeProofMonth('15/10/2026', hoje), '10/2026');
+  assert.equal(incomeProofMonth('12/26', hoje), '12/2026');
+  assert.equal(incomeProofMonth('09/2026', hoje), '', 'mais de 2 meses atrás');
+  assert.equal(incomeProofMonth('01/2027', hoje), '', 'mês futuro');
+  assert.equal(incomeProofMonth('', hoje), '');
+}
+
+// Documento e data do comprovante informados na proposta: o robô usa esses.
+{
+  const agora = new Date();
+  const mesAtual = `${String(agora.getMonth() + 1).padStart(2, '0')}/${agora.getFullYear()}`;
+  const comprovante = await rodar('novo', false, {
+    ...dados,
+    'Documento de Comprovante de Renda': 'DECORE',
+    'Data do Comprovante de Renda': mesAtual,
+  });
+  assert.equal(comprovante.resultado.status, 'completed', comprovante.resultado.message);
+  assert.equal(comprovante.registro.campos.comprovante, '2');
+  assert.equal(comprovante.registro.campos.dtRefCompr, mesAtual);
+  assert.doesNotMatch(comprovante.resultado.message, /Comprovante de Renda/);
+}
 
 console.log('\nTodos os cenários simulados passaram.');
