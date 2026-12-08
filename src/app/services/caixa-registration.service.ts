@@ -206,6 +206,45 @@ export class CaixaRegistrationService {
     });
   }
 
+  /**
+   * Admin pede para o robô tentar o cadastro de novo com os dados salvos,
+   * qualquer que tenha sido o resultado anterior. Só não vale enquanto os
+   * documentos estão sendo lidos ou o robô está no meio do cadastro.
+   */
+  async retry(input: { proposalId: string; adminUserId: string }): Promise<CaixaRegistrationJob> {
+    const job = await this.requireJob(input.proposalId);
+    this.assertStatusIn(job, [...REQUEUEABLE_STATUSES, 'completed', 'already_registered']);
+
+    const registrationData = applyCaixaDefaults(job.registrationData, this.config.defaults);
+    const missingFields = findMissingCaixaFields(registrationData);
+
+    if (missingFields.length > 0) {
+      return this.store.update(job.id, {
+        registrationData,
+        missingFields,
+        status: 'missing_data',
+        resultMessage: 'Complete os campos que faltam para o robô tentar de novo.',
+      });
+    }
+
+    this.logger.info('Cadastro CAIXA: admin pediu nova tentativa', {
+      proposalId: input.proposalId,
+      previousStatus: job.status,
+      adminUserId: input.adminUserId,
+    });
+
+    return this.store.update(job.id, {
+      registrationData,
+      missingFields,
+      status: 'queued',
+      resultMessage: null,
+      claimedAt: null,
+      finishedAt: null,
+      reviewedAt: null,
+      reviewedBy: null,
+    });
+  }
+
   async markReviewed(input: { proposalId: string; adminUserId: string }): Promise<CaixaRegistrationJob> {
     const job = await this.requireJob(input.proposalId);
     this.assertStatusIn(job, ['completed', 'already_registered']);
