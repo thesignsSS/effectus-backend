@@ -84,7 +84,7 @@ export const env: Env = {
   ocrLanguage: process.env.OCR_LANGUAGE ?? 'por',
   openRouterApiKey: process.env.OPENROUTER_API_KEY,
   openRouterModel:
-    process.env.OPENROUTER_MODEL ?? 'google/gemini-2.5-flash',
+    process.env.OPENROUTER_MODEL ?? 'google/gemini-3.8-flash',
   openRouterBaseUrl:
     process.env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1',
   caixaRobotEnabled:

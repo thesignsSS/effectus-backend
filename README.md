@@ -129,7 +129,7 @@ O projeto combina extração local com IA:
 
 - OCR local opcional com Tesseract, habilitado por `OCR_PROVIDER=tesseract`.
 - Extração por IA via OpenRouter, usando por padrão o modelo
-  `google/gemini-2.5-flash`.
+  `google/gemini-3.8-flash`.
 - Se `OPENROUTER_API_KEY` não estiver configurado, o sistema registra aviso e
   usa apenas a extração local.
 
@@ -308,12 +308,12 @@ Para habilitar a extração com IA pelo OpenRouter:
 
 ```env
 OPENROUTER_API_KEY=sua-chave
-OPENROUTER_MODEL=google/gemini-2.5-flash
+OPENROUTER_MODEL=google/gemini-3.8-flash
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 ```
 
 Com `OPENROUTER_API_KEY` configurado, o sistema usa OpenRouter com o modelo
-`google/gemini-2.5-flash` para ajudar a ler documentos e preencher o JSON
+`google/gemini-3.8-flash` para ajudar a ler documentos e preencher o JSON
 cadastral.
 
 ## Configuração do Supabase Storage
