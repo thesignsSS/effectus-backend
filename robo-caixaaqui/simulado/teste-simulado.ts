@@ -113,6 +113,13 @@ assert.equal(c.email, 'MARIA@EXEMPLO.COM');
 assert.equal(c.ocupRenda, '1');
 assert.equal(c.bruta, '2969,39');
 assert.equal(c.cnpjFonte, '11222333000181', 'CNPJ da fonte pagadora no campo "CNPJ"');
+{
+  const mesPassado = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
+  const referencia = `${String(mesPassado.getMonth() + 1).padStart(2, '0')}/${mesPassado.getFullYear()}`;
+  assert.equal(c.comprovante, '1', 'sem comprovante na proposta: contracheque');
+  assert.equal(c.dtRefCompr, referencia, 'sem data do comprovante na proposta: mês passado');
+  assert.equal(c.irRetido, '0,00');
+}
 assert.equal(c.agencia, '9');
 
 const teste = await rodar('novo', true);

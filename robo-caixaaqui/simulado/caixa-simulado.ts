@@ -162,6 +162,9 @@ function parte2(): string {
     <tr><td>Ocupação</td><td colspan="3"><select name="ocupRenda">${opcoes(['ELETRICISTA E ASSEMELHADOS', 'VENDEDOR'])}</select></td></tr>
     <tr><td>Data de Admissão</td><td colspan="3"><input name="admissao"></td></tr>
     <tr><td>Bruta</td><td><input name="bruta"></td><td>Líquida</td><td><input name="liquida"></td></tr>
+    <tr><td>Documento de Comprovante de Renda</td><td colspan="3"><select name="comprovante">${opcoes(['CONTRACHEQUE/HOLLERITH', 'DECORE'])}</select></td></tr>
+    <tr><td>Data do Comprovante de Renda</td><td colspan="3"><input name="dtRefCompr" maxlength="7" onkeypress="if (this.value.length == 2) this.value += '/'; return /[0-9]/.test(event.key);"></td></tr>
+    <tr><td>Imposto de Renda Retido</td><td colspan="3"><input name="irRetido" value="0,00"></td></tr>
   </table>
   <input type="button" value="Salvar" onclick="salvarRenda()">
   <table id="lista"><tr><th class="titulo" colspan="2">Lista de Rendas Formais</th></tr></table>
@@ -191,6 +194,9 @@ function parte2(): string {
     function salvarRenda() {
       var linha = document.createElement('tr');
       var semRenda = document.forms[0].caract.value === '2';
+      // Como na Caixa: renda COMPROVADA só salva com o comprovante e a data MM/AAAA.
+      if (!semRenda && !document.forms[0].comprovante.value) { alert('Selecione um comprovante de renda.'); return; }
+      if (!semRenda && !/^\\d{2}\\/\\d{4}$/.test(document.forms[0].dtRefCompr.value)) { alert('Preencha a data de referencia do comprovante.'); return; }
       linha.innerHTML = semRenda ? '<td>Sem Renda</td><td></td>' : '<td>Jurídica</td><td>' + document.forms[0].cnpjFonte.value + '</td>';
       document.getElementById('lista').appendChild(linha);
     }

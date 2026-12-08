@@ -100,6 +100,7 @@ async function main(): Promise<void> {
         continue;
       }
 
+      const startedAt = Date.now();
       log(`Cadastrando ${job.clientName} (pedido ${job.id}, tentativa ${job.attempts}).`);
       await reportState('busy', `Cadastrando ${job.clientName}`);
       const result = await registerClient(page, job, config.dryRun);
@@ -112,7 +113,7 @@ async function main(): Promise<void> {
         message: result.message,
         screenshotBase64: screenshot,
       });
-      log(`Resultado: ${result.status} — ${result.message}`);
+      log(`Resultado (em ${Math.round((Date.now() - startedAt) / 1000)} s): ${result.status} — ${result.message}`);
 
       // Volta ao menu para a próxima volta (e confirma se a sessão segue aberta).
       await keepAlive(page).catch(() => false);
