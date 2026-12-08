@@ -153,4 +153,56 @@ const semPai = await rodar('identificacao_positiva', false, { ...dados, 'Nome do
 assert.equal(semPai.resultado.status, 'needs_review');
 assert.match(semPai.resultado.message, /primeiro nome do pai/);
 
+// PROP-580: sair do número do documento recarrega a página antes do Órgão Emissor.
+const postback = await rodar('postback_documento', false);
+assert.equal(postback.registro.campos.postbacks, '1');
+assert.equal(postback.resultado.status, 'completed', postback.resultado.message);
+assert.equal(postback.registro.campos.numDoc, '01234567890');
+assert.equal(postback.registro.campos.orgao, '1');
+assert.equal(postback.registro.campos.ufDoc, '1');
+assert.equal(postback.registro.campos.nome, 'MARIA EXEMPLO DA SILVA');
+
+// Sem renda: passa pela Renda Formal só com "SEM RENDA" e salva na lista.
+const semRenda = await rodar('novo', false, {
+  ...dados,
+  'Característica da Renda': 'SEM RENDA',
+  'Tipo de Fonte': '',
+  'CPF/CNPJ da Fonte Pagadora': '',
+  'Ocupação da Renda Formal': '',
+  'Data de Admissão': '',
+  'Renda Bruta': '',
+  'Renda Líquida': '',
+});
+assert.equal(semRenda.resultado.status, 'completed', semRenda.resultado.message);
+assert.equal(semRenda.registro.campos.caract, '2');
+assert.equal(semRenda.registro.campos.agencia, '9');
+
+// PROP-580: sem renda, informal, "DO LAR" fora da lista e órgão errado para CNH.
+const prop580 = await rodar('novo', false, {
+  ...dados,
+  'Característica da Renda': 'SEM RENDA',
+  'Tipo de Fonte': '',
+  'CPF/CNPJ da Fonte Pagadora': '',
+  'Ocupação da Renda Formal': '',
+  'Data de Admissão': '',
+  'Renda Bruta': '',
+  'Renda Líquida': '',
+  'Tipo de Ocupação': 'INFORMAL',
+  Ocupação: 'DO LAR',
+  'Órgão Emissor': 'POLICIA FEDERAL',
+  'Empréstimos/Financiamentos': 'NÃO',
+  'Financiamento Habitacional': 'NÃO',
+});
+assert.equal(prop580.resultado.status, 'completed', prop580.resultado.message);
+assert.equal(prop580.registro.campos.ocup, '1', 'ocupação fora da lista: usa uma da lista');
+assert.equal(prop580.registro.campos.orgao, '1', 'CNH: órgão de trânsito');
+assert.equal(prop580.registro.campos.p2, 'on', 'Empréstimos/Financiamentos sempre marcado');
+assert.equal(prop580.registro.campos.fh, 'S', 'Financiamento Habitacional sempre SIM');
+assert.match(prop580.resultado.message, /"DO LAR" não existe em "Ocupação"; usei "ELETRICISTA E ASSEMELHADOS"/);
+
+// Opção que não existe e sem alternativa: a mensagem mostra as opções da tela.
+const sexo = await rodar('novo', false, { ...dados, Sexo: 'OUTRO' });
+assert.equal(sexo.resultado.status, 'needs_review');
+assert.match(sexo.resultado.message, /opções na tela: FEMININO \/ MASCULINO/);
+
 console.log('\nTodos os cenários simulados passaram.');

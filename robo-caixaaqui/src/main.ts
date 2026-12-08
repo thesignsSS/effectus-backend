@@ -33,9 +33,12 @@ async function openBrowser(): Promise<{ context: BrowserContext; page: Page }> {
 async function screenshotBase64(page: Page, jobId: string): Promise<string | undefined> {
   try {
     const buffer = await page.screenshot({ fullPage: true });
-    // Cópia local para conferência no próprio PC.
+    // Cópia local para conferência no próprio PC (print e o HTML da tela, que
+    // mostra as opções das listas). Fica só neste computador.
+    const name = path.join('prints', `${new Date().toISOString().replace(/[:.]/g, '-')}_${jobId}`);
     await mkdir('prints', { recursive: true });
-    await writeFile(path.join('prints', `${new Date().toISOString().replace(/[:.]/g, '-')}_${jobId}.png`), buffer);
+    await writeFile(`${name}.png`, buffer);
+    await writeFile(`${name}.html`, await page.content()).catch(() => undefined);
     return buffer.toString('base64');
   } catch (error) {
     log('Não consegui tirar o print da tela', error instanceof Error ? error.message : error);
