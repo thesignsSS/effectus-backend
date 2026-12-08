@@ -532,7 +532,7 @@ class Filler {
       label: '^Munic[íi]pio$',
       after: '^Ag[êe]ncia de Relacionamento',
     });
-    await this.select('Código e Nome da Agência', { label: '^C[óo]digo e Nome das Ag[êe]ncias$' });
+    await this.select('Código e Nome da Agência', { label: '^C[óo]digo e Nome das? Ag[êe]ncias?$' });
   }
 
   /** Campos obrigatórios que nenhuma parte do formulário recebeu. */
@@ -998,15 +998,29 @@ class Filler {
       this.note('"Documento de Comprovante de Renda": usei "CONTRACHEQUE/HOLLERITH"');
     }
 
-    if (!this.value('Data do Comprovante de Renda')) {
+    const informed = this.value('Data do Comprovante de Renda');
+    const reference = incomeProofMonth(informed);
+
+    if (reference) {
+      this.data['Data do Comprovante de Renda'] = reference;
+    } else {
       const now = new Date();
       const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      const reference = `${String(lastMonth.getMonth() + 1).padStart(2, '0')}/${lastMonth.getFullYear()}`;
-      this.data['Data do Comprovante de Renda'] = reference;
-      this.note(`"Data do Comprovante de Renda": usei ${reference} (mês passado)`);
+      const fallback = `${String(lastMonth.getMonth() + 1).padStart(2, '0')}/${lastMonth.getFullYear()}`;
+      this.data['Data do Comprovante de Renda'] = fallback;
+      this.note(
+        informed
+          ? `"Data do Comprovante de Renda" ${informed} fora dos 2 últimos meses que a Caixa aceita: usei ${fallback} (mês passado)`
+          : `"Data do Comprovante de Renda": usei ${fallback} (mês passado)`,
+      );
     }
 
-    await this.select('Documento de Comprovante de Renda', { label: '^Documento de Comprovante de Renda$', after: section });
+    await this.select(
+      'Documento de Comprovante de Renda',
+      { label: '^Documento de Comprovante de Renda$', after: section },
+      0,
+      (options) => options.find((option) => /^CONTRACHEQUE/i.test(simplify(option.text))),
+    );
     await this.text('Data do Comprovante de Renda', { label: '^Data do Comprovante de Renda$', after: section });
 
     // Contracheque: a Caixa exige um valor no Imposto de Renda Retido (0,00 serve).
@@ -1047,7 +1061,13 @@ class Filler {
     }
 
     const section = '^Renda Informal$';
-    await this.select('Atividade da Renda Informal', { label: '^Nome da Atividade$', after: section });
+    // Regra do escritório: atividade fora da lista vale qualquer uma (como na Ocupação),
+    // de preferência uma que comece igual (ex.: "VENDAS" → "VENDEDOR...").
+    const wanted = simplify(this.value('Atividade da Renda Informal')).slice(0, 4);
+    await this.select('Atividade da Renda Informal', { label: '^Nome da Atividade$', after: section }, 0, (options) =>
+      (wanted.length === 4 ? options.find((option) => simplify(option.text).startsWith(wanted)) : undefined) ??
+      anyOccupation(options),
+    );
     await this.text('Data de Início da Renda Informal', { label: '^Data de In[íi]cio$', after: section });
     await this.text('Renda Informal Líquida Mensal', { label: '^Renda L[íi]quida Mensal$', after: section });
     this.done.add('renda-informal');
@@ -1078,6 +1098,28 @@ function anyOccupation(options: Array<{ value: string; text: string }>) {
     options.find((option) => /^OUTR[AO]S?$|^OUTRAS OCUPA/i.test(simplify(option.text))) ??
     options[0]
   );
+}
+
+/**
+ * Mês/ano do comprovante como a Caixa aceita: MM/AAAA, do mês atual até 2
+ * meses atrás. Aceita "11/2026", "11/26" ou "15/11/2026". Fora disso, vazio.
+ */
+export function incomeProofMonth(value: string, today = new Date()): string {
+  const match = value.trim().match(/^(?:\d{1,2}\/)?(\d{1,2})\/(\d{2}|\d{4})$/);
+
+  if (!match) {
+    return '';
+  }
+
+  const month = Number(match[1]);
+  const year = match[2].length === 2 ? 2000 + Number(match[2]) : Number(match[2]);
+  const monthsAgo = (today.getFullYear() - year) * 12 + (today.getMonth() + 1 - month);
+
+  if (month < 1 || month > 12 || monthsAgo < 0 || monthsAgo > 2) {
+    return '';
+  }
+
+  return `${String(month).padStart(2, '0')}/${year}`;
 }
 
 function isWithoutIncome(value: string): boolean {
