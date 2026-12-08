@@ -38,12 +38,121 @@ class SessionLostError extends Error {}
 
 const CPF_CONSULTA: LabelQuery = { label: '^CPF do Cliente$', heading: true };
 
+const POSITIVE_IDENTIFICATION_TITLE = /Identifica[çc][ãa]o Positiva/i;
+
+/** Botão final: "Concluir Cadastro" no cliente novo; pode vir como alterar/atualizar no existente. */
+const FINISH_BUTTON = /^(Concluir|Alterar|Atualizar) Cadastro$/i;
+
+/** Perguntas da tela "Identificação Positiva" e de onde vem cada resposta. */
+const POSITIVE_IDENTIFICATION_QUESTIONS: Array<{
+  key: string;
+  query: LabelQuery;
+  name: string;
+  answer: (data: RegistrationData) => string;
+}> = [
+  {
+    key: 'id-pai',
+    query: { label: '^Primeiro Nome do Pai:?$' },
+    name: 'primeiro nome do pai',
+    answer: (data) => firstName(data['Nome do Pai']),
+  },
+  {
+    key: 'id-mae',
+    query: { label: '^Primeiro Nome da M[ãa]e:?$' },
+    name: 'primeiro nome da mãe',
+    answer: (data) => firstName(data['Nome da Mãe']),
+  },
+  {
+    key: 'id-cnh',
+    query: { label: '^N[úu]mero da Carteira Nacional de Habilita[çc][ãa]o:?$' },
+    name: 'número da CNH',
+    answer: (data) => (data['Número da Carteira Nacional de Habilitação'] ?? '').replace(/\D/g, ''),
+  },
+  {
+    key: 'id-nascimento',
+    query: { label: '^Data de Nascimento:?$' },
+    name: 'data de nascimento',
+    answer: (data) => (data['Data de Nascimento'] ?? '').trim(),
+  },
+];
+
+function firstName(value: string | undefined): string {
+  return (value ?? '').trim().toUpperCase().split(/\s+/)[0] ?? '';
+}
+
+/**
+ * CPF que a Caixa já conhece abre antes a tela "Identificação Positiva"
+ * (ex.: primeiro nome do pai e número da CNH). O robô responde com os dados
+ * do cadastro e clica em Consultar. Só consulta: não grava nada na Caixa.
+ * Devolve um resultado quando não dá para seguir; `null` para continuar.
+ */
+async function passPositiveIdentification(
+  page: Page,
+  data: RegistrationData,
+  dialogs: string[],
+): Promise<CadastroResult | null> {
+  if (!POSITIVE_IDENTIFICATION_TITLE.test(await bodyText(page)) || (await hasFormField(page))) {
+    return null;
+  }
+
+  let answered = 0;
+
+  for (const question of POSITIVE_IDENTIFICATION_QUESTIONS) {
+    if ((await markControls(page, question.key, question.query)) === 0) {
+      continue;
+    }
+
+    const answer = question.answer(data);
+
+    if (!answer) {
+      return {
+        status: 'needs_review',
+        message: `A Caixa pediu a Identificação Positiva (${question.name}), mas esse dado está vazio no cadastro. Preencha no site e envie de novo.`,
+      };
+    }
+
+    await page.locator(`[data-robo="${question.key}#0"]`).fill(answer);
+    answered += 1;
+  }
+
+  const unknown = await page
+    .locator('input[type=text]:visible:not([data-robo]), input:not([type]):visible:not([data-robo])')
+    .count();
+
+  if (answered === 0 || unknown > 0) {
+    return {
+      status: 'needs_review',
+      message: 'A Caixa pediu a Identificação Positiva com uma pergunta que o robô não conhece. Responda no CAIXA Aqui.',
+    };
+  }
+
+  const dialogsBefore = dialogs.length;
+
+  if (!(await markButton(page, 'id-consultar', /^Consultar$/i))) {
+    return { status: 'needs_review', message: 'Não encontrei o botão "Consultar" da Identificação Positiva.' };
+  }
+
+  await clickAndWait(page, '[data-robo="id-consultar"]');
+  await ensureLoggedIn(page);
+
+  if (POSITIVE_IDENTIFICATION_TITLE.test(await bodyText(page)) && !(await hasFormField(page))) {
+    const reason = findErrorMessage(dialogs.slice(dialogsBefore));
+    return {
+      status: 'needs_review',
+      message: `A Caixa não aceitou a Identificação Positiva (pai/CNH do cadastro)${reason ? `: ${reason}` : ''}. Confira os dados no site.`,
+    };
+  }
+
+  return null;
+}
+
 /**
  * Cadastra um cliente seguindo as telas do CAIXA Aqui:
  * Cadastro de Clientes → CPF → Consultar → formulário (várias partes) → Concluir Cadastro.
  *
  * Regras de segurança:
- * - CPF que já tem cadastro: não altera nada (`already_registered`).
+ * - CPF que já tem dados na Caixa: completa o que falta e atualiza o que difere;
+ *   campo que a Caixa tem e o site não tem fica como está.
  * - Qualquer campo que não conseguiu preencher: não conclui (`needs_review`).
  * - DRY_RUN: preenche e para antes de concluir (e não salva rendas).
  */
@@ -99,6 +208,12 @@ async function runCadastro(
     return { status: 'blocked', message: blocked };
   }
 
+  const identification = await passPositiveIdentification(page, data, dialogs);
+
+  if (identification) {
+    return identification;
+  }
+
   const error = findErrorMessage(dialogs);
 
   if (error && !(await hasFormField(page))) {
@@ -109,12 +224,11 @@ async function runCadastro(
     return { status: 'needs_review', message: 'Depois de consultar o CPF a tela não mostrou o formulário de cadastro.' };
   }
 
-  if (await looksAlreadyRegistered(page)) {
-    return {
-      status: 'already_registered',
-      message: 'O CPF já tem cadastro no CAIXA Aqui (formulário veio preenchido). Nada foi alterado.',
-    };
-  }
+  // Formulário que já vem com dados (a Caixa conhece o CPF, mas o cadastro
+  // está incompleto): o robô completa o que falta e atualiza o que difere.
+  // Campo que a Caixa tem e o site não tem fica como está.
+  const prefilled = await looksAlreadyRegistered(page);
+  const prefilledNote = prefilled ? ' O CPF já tinha dados no CAIXA Aqui: o robô completou e atualizou.' : '';
 
   // 2. Preenche cada parte do formulário até aparecer "Concluir Cadastro"
   const filler = new Filler(page, data);
@@ -122,7 +236,7 @@ async function runCadastro(
   for (let part = 0; part < 8; part += 1) {
     await filler.fillVisibleFields(dryRun);
 
-    if (await markButton(page, 'concluir', /^Concluir Cadastro$/i)) {
+    if (await markButton(page, 'concluir', FINISH_BUTTON)) {
       break;
     }
 
@@ -140,18 +254,18 @@ async function runCadastro(
   if (filler.problems.length > 0) {
     return {
       status: 'needs_review',
-      message: `Não concluí o cadastro porque: ${filler.problems.join(' | ')}`,
+      message: `Não concluí o cadastro porque: ${filler.problems.join(' | ')}${prefilledNote}`,
     };
   }
 
   if (dryRun) {
     return {
       status: 'needs_review',
-      message: 'Modo teste (DRY_RUN): formulário preenchido e NÃO concluído. Confira o print e a tela do robô.',
+      message: `Modo teste (DRY_RUN): formulário preenchido e NÃO concluído. Confira o print e a tela do robô.${prefilledNote}`,
     };
   }
 
-  if (!(await markButton(page, 'concluir', /^Concluir Cadastro$/i))) {
+  if (!(await markButton(page, 'concluir', FINISH_BUTTON))) {
     return { status: 'needs_review', message: 'Formulário preenchido, mas o botão "Concluir Cadastro" não apareceu.' };
   }
 
@@ -171,7 +285,7 @@ async function runCadastro(
     newDialogs.find((message) => /sucesso|conclu[ií]d|realizad/i.test(message));
 
   if (success) {
-    return { status: 'completed', message: success.trim() };
+    return { status: 'completed', message: `${success.trim()}${prefilledNote}` };
   }
 
   const failure = findErrorMessage(newDialogs) ?? findLine(finalText, /erro|inv[aá]lid|obrigat[oó]ri|n[aã]o foi poss[ií]vel/i);

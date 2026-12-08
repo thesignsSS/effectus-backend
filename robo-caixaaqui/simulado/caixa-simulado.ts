@@ -5,7 +5,22 @@ import type { BrowserContext } from 'playwright';
  * operador (dezembro/2026), para testar o robô sem tocar no sistema real.
  * Quando houver o HTML real das telas, ajuste esta cópia para ficar igual.
  */
-export type Cenario = 'novo' | 'bloqueado' | 'ja_cadastrado' | 'sessao_cai_no_formulario';
+export type Cenario =
+  | 'novo'
+  | 'bloqueado'
+  | 'ja_cadastrado'
+  | 'sessao_cai_no_formulario'
+  | 'identificacao_positiva';
+
+/** Tela pedida pela Caixa para CPF que ela já conhece (print de 08/12/2026). */
+function identificacaoPositiva(aviso = ''): string {
+  return pagina(`<h1>Cadastro de Clientes</h1>${aviso ? `<p>${aviso}</p>` : ''}
+  <form method="get" action="${BASE}/identificacao"><table>
+    <tr><th class="titulo" colspan="2">Identificação Positiva</th></tr>
+    <tr><td>Primeiro Nome do Pai</td><td><input name="pai"></td></tr>
+    <tr><td>Número da Carteira Nacional de Habilitação:</td><td><input name="cnh"></td></tr>
+  </table><input type="submit" value="Consultar"></form>`);
+}
 
 export interface Registro {
   concluido: boolean;
@@ -206,7 +221,19 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           logado = false;
         }
 
+        if (cenario === 'identificacao_positiva') {
+          return html(identificacaoPositiva());
+        }
+
         return html(parte1(cenario === 'ja_cadastrado'));
+      case '/identificacao':
+        registro.campos.identificacao = `${url.searchParams.get('pai')}|${url.searchParams.get('cnh')}`;
+
+        if (url.searchParams.get('pai') !== 'JOSE' || url.searchParams.get('cnh') !== '01234567890') {
+          return html(identificacaoPositiva('Dados da Identificação Positiva não conferem.'));
+        }
+
+        return html(parte1(false));
       case '/cadastro_cliente_parte2':
         Object.assign(registro.campos, Object.fromEntries(url.searchParams));
         return html(parte2());
