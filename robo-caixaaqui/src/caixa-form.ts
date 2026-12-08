@@ -250,15 +250,51 @@ export async function markRadio(page: Page, key: string, lineText: string, optio
       const wantedLine = simplify(lineText);
       const wantedOption = simplify(option);
 
+      // A linha pode estar no pai ou alguns níveis acima (span, div, td) do botão.
+      const nearLine = (radio: Element) => {
+        let node: Element | null = radio.parentElement;
+
+        for (let level = 0; node && level < 4; level += 1, node = node.parentElement) {
+          if (simplify(node.textContent ?? '').includes(wantedLine)) {
+            return true;
+          }
+        }
+
+        return false;
+      };
+
+      // Texto logo depois do botão até o próximo campo (" SIM", <label>SIM</label>...).
+      const textAfter = (radio: Element) => {
+        const id = (radio as HTMLInputElement).id;
+        const label = id ? document.querySelector(`label[for="${id}"]`)?.textContent ?? '' : '';
+        let text = '';
+        let node = radio.nextSibling;
+
+        while (node && !(node instanceof HTMLInputElement) && text.length < 30) {
+          text += ` ${node.textContent ?? ''}`;
+          node = node.nextSibling;
+        }
+
+        return simplify(`${label} ${text}`);
+      };
+
       for (const radio of Array.from(document.querySelectorAll('input[type=radio]'))) {
-        if (!simplify(radio.parentElement?.textContent ?? '').includes(wantedLine)) {
+        if (!nearLine(radio)) {
           continue;
         }
 
-        const after = simplify(radio.nextSibling?.textContent ?? '');
+        const after = textAfter(radio);
         const value = simplify((radio as HTMLInputElement).value);
 
-        if (after.startsWith(wantedOption) || value === wantedOption || value === wantedOption[0]) {
+        // A Caixa usa value="true"/"false" no SIM/NÃO do Financiamento Habitacional.
+        const boolValue = value === 'TRUE' ? 'SIM' : value === 'FALSE' ? 'NAO' : '';
+
+        if (
+          after.startsWith(wantedOption) ||
+          value === wantedOption ||
+          value === wantedOption[0] ||
+          boolValue === wantedOption
+        ) {
           radio.setAttribute('data-robo', key);
           return true;
         }

@@ -235,6 +235,7 @@ async function runCadastro(
   const filler = new Filler(page, data);
 
   for (let part = 0; part < 8; part += 1) {
+    console.log(`[${new Date().toLocaleString('pt-BR')}]   preenchendo a parte ${part + 1} do formulário`);
     await filler.fillVisibleFields(dryRun);
 
     if (await markButton(page, 'concluir', FINISH_BUTTON)) {
@@ -246,8 +247,20 @@ async function runCadastro(
       break;
     }
 
+    const before = await bodyText(page);
+    const dialogsBefore = dialogs.length;
     await clickAndWait(page, '[data-robo="proxima-parte"]');
     await ensureLoggedIn(page);
+
+    // A Caixa não deixou avançar (falta algo nesta parte): para em vez de repetir a mesma tela.
+    if ((await bodyText(page)) === before) {
+      const reason = dialogs.slice(dialogsBefore).join(' / ');
+      filler.problem(
+        `cliquei na seta ">", mas o CAIXA Aqui não avançou${reason ? `: ${reason}` : ''}` +
+          (dryRun ? ' (no modo teste a renda não é salva; a Caixa pode exigir a renda salva para avançar)' : ''),
+      );
+      break;
+    }
   }
 
   filler.checkRequiredWereFilled();
@@ -467,7 +480,8 @@ class Filler {
     await this.select('Ocupação', { label: '^Ocupa[çc][ãa]o$', after: '^Tipo de Ocupa[çc][ãa]o$' }, 0, anyOccupation);
 
     // ---- Dados do Cônjuge ----
-    if (d('CPF do Cônjuge')) {
+    // Só casado/união estável tem cônjuge (divorciado pode vir com o CPF do ex lido da certidão).
+    if (d('CPF do Cônjuge') && /^(CASAD|UNI[AÃ]O)/i.test(d('Estado Civil'))) {
       await this.textWithConsult('CPF do Cônjuge', { label: '^CPF$', after: '^Dados do C[ôo]njuge$' });
     }
 
@@ -539,6 +553,22 @@ class Filler {
     requiredWhenPresent = true,
     onlyIfEmpty = false,
   ): Promise<void> {
+    const started = Date.now();
+
+    try {
+      await this.textNow(field, query, index, requiredWhenPresent, onlyIfEmpty);
+    } finally {
+      logIfSlow(field, started);
+    }
+  }
+
+  private async textNow(
+    field: string,
+    query: LabelQuery,
+    index: number,
+    requiredWhenPresent: boolean,
+    onlyIfEmpty: boolean,
+  ): Promise<void> {
     const value = this.value(field);
 
     if (this.done.has(field) || !value) {
@@ -559,11 +589,31 @@ class Filler {
     const { locator, result: state } = found;
 
     if (state.isSelect) {
-      return this.select(field, query, index);
+      return this.selectNow(field, query, index);
     }
 
     if (state.disabled || (onlyIfEmpty && state.current.trim())) {
       this.done.add(field);
+      return;
+    }
+
+    // Campo escondido (ex.: CPF do Cônjuge, que a Caixa só mostra para alguns
+    // estados civis): espera até 3 s e, se continuar escondido, avisa em vez de travar.
+    let visible = await locator.isVisible().catch(() => false);
+
+    for (let attempt = 0; !visible && attempt < 6; attempt += 1) {
+      await this.page.waitForTimeout(500);
+      visible = await locator.isVisible().catch(() => false);
+    }
+
+    if (!visible) {
+      if (requiredWhenPresent) {
+        this.problem(
+          `o campo "${field}" está escondido na tela do CAIXA Aqui` +
+            (field === 'CPF do Cônjuge' ? ` (confira o Estado Civil: "${this.value('Estado Civil')}")` : ''),
+        );
+      }
+
       return;
     }
 
@@ -621,7 +671,7 @@ class Filler {
     this.page.on('request', onRequest);
 
     try {
-      await locator.fill('');
+      await locator.fill('', { timeout: 10_000 });
       await locator.pressSequentially(text, { delay: 25 });
       await locator.blur().catch(() => undefined);
       await this.page.waitForTimeout(300);
@@ -634,6 +684,25 @@ class Filler {
     }
 
     return reloaded;
+  }
+
+  /** Se o campo na posição pedida está escondido, devolve a posição de um campo visível depois dele. */
+  private async visibleIndex(key: string, query: LabelQuery, index: number): Promise<number> {
+    const count = await markControls(this.page, key, query);
+    const isVisible = (position: number) =>
+      this.page.locator(`[data-robo="${key}#${position}"]`).isVisible().catch(() => false);
+
+    if (count <= index || (await isVisible(index))) {
+      return index;
+    }
+
+    for (let position = index + 1; position < count; position += 1) {
+      if (await isVisible(position)) {
+        return position;
+      }
+    }
+
+    return index;
   }
 
   /**
@@ -671,6 +740,21 @@ class Filler {
     /** Opção a usar quando a pedida não existe na lista (regra do escritório). */
     fallback?: (options: Array<{ value: string; text: string }>) => { value: string; text: string } | undefined,
   ): Promise<void> {
+    const started = Date.now();
+
+    try {
+      await this.selectNow(field, query, index, fallback);
+    } finally {
+      logIfSlow(field, started);
+    }
+  }
+
+  private async selectNow(
+    field: string,
+    query: LabelQuery,
+    index: number,
+    fallback?: (options: Array<{ value: string; text: string }>) => { value: string; text: string } | undefined,
+  ): Promise<void> {
     const value = this.value(field);
 
     if (this.done.has(field) || !value) {
@@ -682,6 +766,27 @@ class Filler {
       element instanceof HTMLSelectElement
         ? Array.from(element.options).map((option) => ({ value: option.value, text: option.text }))
         : null;
+
+    // A Caixa tem listas alternativas escondidas (ex.: Ocupação FORMAL e INFORMAL);
+    // usa a que está visível.
+    index = await this.visibleIndex(key, query, index);
+
+    if (await this.page.locator(`[data-robo="${key}#${index}"]`).count()) {
+      let visible = false;
+
+      for (let attempt = 0; attempt < 7 && !visible; attempt += 1) {
+        visible = await this.page.locator(`[data-robo="${key}#${index}"]`).isVisible().catch(() => false);
+
+        if (!visible) {
+          await this.page.waitForTimeout(500);
+        }
+      }
+
+      if (!visible) {
+        this.problem(`a lista "${field}" está escondida na tela do CAIXA Aqui`);
+        return;
+      }
+    }
 
     // Selects dependentes (cidade, agência) são carregados depois do anterior: espera até 15 s.
     for (let attempt = 0; attempt < 30; attempt += 1) {
@@ -877,11 +982,20 @@ class Filler {
   }
 }
 
+/** Mostra no terminal do robô o campo que demorou (para achar o que deixa o cadastro lento). */
+function logIfSlow(field: string, started: number): void {
+  const seconds = (Date.now() - started) / 1000;
+
+  if (seconds >= 3) {
+    console.log(`[${new Date().toLocaleString('pt-BR')}]   campo "${field}" levou ${seconds.toFixed(0)} s`);
+  }
+}
+
 /** Ocupação parecida com "do lar"/"outros", senão a primeira da lista. */
 function anyOccupation(options: Array<{ value: string; text: string }>) {
   return (
     options.find((option) => /DO LAR|DONA DE CASA/i.test(option.text)) ??
-    options.find((option) => /^OUTR[AO]S?\b/i.test(option.text.trim())) ??
+    options.find((option) => /^OUTR[AO]S?$|^OUTRAS OCUPA/i.test(simplify(option.text))) ??
     options[0]
   );
 }
