@@ -31,7 +31,7 @@ class HttpError extends Error {
   }
 }
 
-const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|screenshot))?$/;
+const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot))?$/;
 const ROBOT_RESULT_ROUTE = /^\/api\/caixa-robot\/jobs\/([^/]+)\/result$/;
 const ROBOT_STATES: CaixaRobotState[] = ['ready', 'busy', 'logged_out'];
 
@@ -247,6 +247,12 @@ export class CaixaRegistrationHttpRoutes {
 
     if (method === 'POST' && action === 'reextract') {
       const job = await this.service.reextract({ proposalId, adminUserId });
+      sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
+      return;
+    }
+
+    if (method === 'POST' && action === 'retry') {
+      const job = await this.service.retry({ proposalId, adminUserId });
       sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
       return;
     }

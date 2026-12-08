@@ -174,4 +174,90 @@ describe('CaixaRegistrationService', () => {
     expect(partial.missingFields).toContain('Nome da Mãe');
     expect(partial.missingFields).not.toContain('CEP');
   });
+
+  const completeData = {
+    'CPF do Cliente': '52998224725',
+    'Nome do Cliente Completo': 'MARIA EXEMPLO DA SILVA',
+    'Nome do Cliente Reduzido': 'MARIA E DA SILVA',
+    'Data de Nascimento': '10/04/1985',
+    Sexo: 'FEMININO',
+    Nacionalidade: 'BRASILEIRA',
+    'Naturalidade UF': 'CE',
+    'Naturalidade Município': 'FORTALEZA',
+    'Nome da Mãe': 'ANA EXEMPLO',
+    'Grau de Instrução': 'ENSINO MEDIO COMPLETO',
+    'Tipo de Documento de Identificação': 'CNH - CARTEIRA NACIONAL DE HABILITAÇÃO',
+    'Número da Carteira Nacional de Habilitação': '12345678900',
+    'Órgão Emissor': 'ÓRGÃO DE TRÂNSITO',
+    'UF do Documento': 'CE',
+    'Data da 1ª Habilitação': '01/01/2010',
+    'Data de Emissão': '01/01/2023',
+    'Data Fim Validade': '01/01/2033',
+    'Estado Civil': 'SOLTEIRO (A)',
+    'Tipo de Ocupação': 'FORMAL',
+    Ocupação: 'ELETRICISTA E ASSEMELHADOS',
+    CEP: '60000000',
+    Endereço: 'RUA EXEMPLO',
+    Número: '100',
+    Bairro: 'CENTRO',
+    'Tipo de Imóvel': 'CASA',
+    'Ocupação do Imóvel': 'OUTROS',
+    'Mês do Comprovante de Residência': '11',
+    'Ano do Comprovante de Residência': '2026',
+    'Telefone Celular DDD': '85',
+    'Telefone Celular Número': '999999999',
+    'E-mail': 'MARIA@EXEMPLO.COM',
+    'Característica da Renda': 'COMPROVADA',
+    'Tipo de Fonte': 'JURÍDICA',
+    'CPF/CNPJ da Fonte Pagadora': '11222333000181',
+    'Data de Admissão': '06/10/2025',
+    'Renda Bruta': '2969,39',
+    'Renda Líquida': '2025,37',
+  };
+
+  it.each(['completed', 'already_registered', 'needs_review', 'failed', 'blocked'] as const)(
+    'tentar de novo põe o pedido "%s" de volta na fila',
+    async (previous) => {
+      const store = new MemoryStore();
+      const { service } = buildService(store);
+      const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+      await store.update(job.id, {
+        status: previous,
+        registrationData: completeData,
+        resultMessage: 'resultado anterior',
+        finishedAt: new Date().toISOString(),
+        reviewedAt: new Date().toISOString(),
+        reviewedBy: 'admin',
+      });
+
+      const retried = await service.retry({ proposalId: 'p1', adminUserId: 'admin' });
+
+      expect(retried.status).toBe('queued');
+      expect(retried.resultMessage).toBeNull();
+      expect(retried.finishedAt).toBeNull();
+      expect(retried.reviewedAt).toBeNull();
+      expect((await service.claimNextForRobot())?.id).toBe(job.id);
+    },
+  );
+
+  it('tentar de novo com campo faltando fica em "faltam dados"', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'needs_review', registrationData: { ...completeData, CEP: '' } });
+
+    const retried = await service.retry({ proposalId: 'p1', adminUserId: 'admin' });
+
+    expect(retried.status).toBe('missing_data');
+    expect(retried.missingFields).toEqual(['CEP']);
+  });
+
+  it.each(['running', 'extracting'] as const)('não tenta de novo com o pedido em "%s"', async (current) => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { status: current, registrationData: completeData });
+
+    await expect(service.retry({ proposalId: 'p1', adminUserId: 'admin' })).rejects.toThrow(/situação atual/);
+  });
 });
