@@ -16,6 +16,16 @@ export interface DocumentVisionInput {
   dataUrl: string;
 }
 
+/**
+ * Abaixo disto (letras e números por página) o texto do PDF não basta: é o
+ * caso da CNH-e e do RG digital, que só trazem títulos como texto e os dados
+ * da pessoa como imagem. Aí as páginas também passam pelo OCR.
+ */
+const MIN_PDF_TEXT_CHARS_PER_PAGE = 300;
+/** Páginas de um PDF com texto que vão como imagem para a IA conferir. */
+const MAX_PDF_VISION_PAGES = 3;
+const PDF_RENDER_WIDTH = 1800;
+
 export class ExtractDocumentInfoUseCase {
   private readonly imageExtensions = new Set<string>([
     FileExtension.JPG,
@@ -105,17 +115,53 @@ export class ExtractDocumentInfoUseCase {
     try {
       const result = await parser.getText();
       const text = this.normalizeExtractedText(result.text);
+      const pageCount = Math.max(result.total, 1);
 
-      if (this.hasUsefulPdfText(text)) {
+      if (this.hasUsefulPdfText(text, pageCount)) {
         return {
           text,
-          visionInputs: [],
+          visionInputs: await this.renderPdfPagesForVision(parser, filename),
         };
       }
 
-      return this.extractScannedPdfText(parser, filename);
+      const scanned = await this.extractScannedPdfText(parser, filename);
+      const nativeText = this.stripPageMarkers(text);
+
+      return nativeText
+        ? { ...scanned, text: [nativeText, scanned.text].filter(Boolean).join('\n\n') }
+        : scanned;
     } finally {
       await parser.destroy();
+    }
+  }
+
+  /**
+   * PDF que já tem texto: as primeiras páginas vão também como imagem, para a
+   * IA ver o que está em figura (foto, carimbo, campos desenhados).
+   */
+  private async renderPdfPagesForVision(
+    parser: PDFParse,
+    filename: string,
+  ): Promise<DocumentVisionInput[]> {
+    try {
+      const screenshots = await parser.getScreenshot({
+        first: MAX_PDF_VISION_PAGES,
+        desiredWidth: PDF_RENDER_WIDTH,
+        imageBuffer: true,
+        imageDataUrl: false,
+      });
+
+      return screenshots.pages.map((page) => ({
+        filename: `${filename}_pagina_${page.pageNumber}.png`,
+        mimeType: 'image/png',
+        dataUrl: this.toDataUrl(Buffer.from(page.data), 'image/png'),
+      }));
+    } catch (error) {
+      this.logger.warn('Não foi possível gerar imagens do PDF; seguindo só com o texto', {
+        filename,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return [];
     }
   }
 
@@ -123,12 +169,12 @@ export class ExtractDocumentInfoUseCase {
     parser: PDFParse,
     filename: string,
   ): Promise<DocumentTextExtractionResult> {
-    this.logger.info('PDF sem texto selecionável, iniciando OCR das páginas', {
+    this.logger.info('PDF com pouco texto selecionável, iniciando OCR das páginas', {
       filename,
     });
 
     const screenshots = await parser.getScreenshot({
-      desiredWidth: 1800,
+      desiredWidth: PDF_RENDER_WIDTH,
       imageBuffer: true,
       imageDataUrl: false,
     });
@@ -173,15 +219,16 @@ export class ExtractDocumentInfoUseCase {
     };
   }
 
-  private hasUsefulPdfText(text: string): boolean {
-    const withoutPageMarkers = text
-      .replace(/--\s*\d+\s+of\s+\d+\s*--/giu, '')
-      .trim();
+  private hasUsefulPdfText(text: string, pageCount: number): boolean {
     const alphaNumericCount = (
-      withoutPageMarkers.match(/[\p{L}\p{N}]/gu) ?? []
+      this.stripPageMarkers(text).match(/[\p{L}\p{N}]/gu) ?? []
     ).length;
 
-    return alphaNumericCount >= 40;
+    return alphaNumericCount >= MIN_PDF_TEXT_CHARS_PER_PAGE * pageCount;
+  }
+
+  private stripPageMarkers(text: string): string {
+    return text.replace(/--\s*\d+\s+of\s+\d+\s*--/giu, '').trim();
   }
 
   private normalizeExtractedText(text: string): string {
