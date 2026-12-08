@@ -594,7 +594,7 @@ class Filler {
     await clickAndWait(this.page, '[data-robo="salvar-renda-formal"]');
     await ensureLoggedIn(this.page);
 
-    if (!/Lista de Rendas Formais[\s\S]*(Jur[ií]dica|F[ií]sica)/i.test(await bodyText(this.page))) {
+    if (!/Lista de Rendas Formais[\s\S]*(Jur[ií]dica|F[ií]sica|Sem Renda)/i.test(await bodyText(this.page))) {
       this.problem('cliquei em "Salvar" na Renda Formal, mas a renda não apareceu na lista');
     }
   }

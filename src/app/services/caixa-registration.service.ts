@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   applyCaixaDefaults,
+  applyCaixaExtractionRules,
   applyProposalFormOverrides,
+  hasCivilCertificate,
   CaixaRegistrationDefaults,
   findMissingCaixaFields,
   sanitizeRegistrationData,
@@ -383,7 +385,13 @@ export class CaixaRegistrationService {
         });
 
       const registrationData = applyCaixaDefaults(
-        applyProposalFormOverrides(extracted, { ...input.form, name: input.clientName }),
+        applyCaixaExtractionRules(
+          applyProposalFormOverrides(extracted, { ...input.form, name: input.clientName }),
+          {
+            additionalInfo: input.form.additionalInfo,
+            hasCivilCertificate: hasCivilCertificate(readings),
+          },
+        ),
         this.config.defaults,
       );
       const missingFields = findMissingCaixaFields(registrationData);

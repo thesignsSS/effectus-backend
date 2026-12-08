@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyCaixaDefaults,
+  applyCaixaExtractionRules,
   applyProposalFormOverrides,
   buildReducedName,
   findMissingCaixaFields,
+  hasCivilCertificate,
   MISSING_INCOME_LABEL,
   MISSING_MARITAL_REGIME_LABEL,
   sanitizeRegistrationData,
@@ -127,6 +129,86 @@ describe('applyCaixaDefaults', () => {
     expect(result['Despesa Mensal com Aluguel']).toBe('0,00');
     expect(result['Agência de Relacionamento UF']).toBe('CE');
     expect(result['Código e Nome da Agência']).toBe('0001 AGENCIA, CE');
+  });
+});
+
+describe('regras do escritório', () => {
+  const noCertificate = { hasCivilCertificate: false };
+
+  it('gera o nome reduzido do nome completo, mesmo se a leitura trouxe outro', () => {
+    const result = applyCaixaExtractionRules(
+      { 'Nome do Cliente Completo': 'RAFAEL PINTO RIBEIRO', 'Nome do Cliente Reduzido': 'DATA A VENCIMENTO' },
+      noCertificate,
+    );
+    expect(result['Nome do Cliente Reduzido']).toBe('RAFAEL P RIBEIRO');
+  });
+
+  it('sempre usa ensino médio completo e ocupação do imóvel OUTROS', () => {
+    const result = applyCaixaExtractionRules(
+      { 'Grau de Instrução': 'SUPERIOR COMPLETO', 'Ocupação do Imóvel': 'PROPRIO' },
+      noCertificate,
+    );
+    expect(result['Grau de Instrução']).toBe('ENSINO MEDIO COMPLETO');
+    expect(result['Ocupação do Imóvel']).toBe('OUTROS');
+  });
+
+  it('sem certidão de nascimento/casamento, cadastra como solteiro', () => {
+    const result = applyCaixaExtractionRules(
+      { 'Estado Civil': 'CASADO (A)', 'CPF do Cônjuge': '11144477735' },
+      noCertificate,
+    );
+    expect(result['Estado Civil']).toBe('SOLTEIRO (A)');
+    expect(result['CPF do Cônjuge']).toBe('');
+  });
+
+  it('com certidão, mantém o estado civil lido', () => {
+    const result = applyCaixaExtractionRules(
+      { 'Estado Civil': 'CASADO (A) COM COMUNHÃO PARCIAL DE BENS' },
+      { hasCivilCertificate: true },
+    );
+    expect(result['Estado Civil']).toBe('CASADO (A) COM COMUNHÃO PARCIAL DE BENS');
+  });
+
+  it('reconhece certidão pelo nome do arquivo ou pelo texto', () => {
+    expect(hasCivilCertificate([{ filename: 'cnh.pdf', text: 'CARTEIRA NACIONAL' }])).toBe(false);
+    expect(hasCivilCertificate([{ filename: 'certidao.pdf', text: 'CERTIDÃO DE CASAMENTO' }])).toBe(true);
+    expect(hasCivilCertificate([{ filename: 'Certidão de Nascimento.jpg', text: '' }])).toBe(true);
+  });
+
+  it('tipo de imóvel CASA, salvo se o endereço falar de apartamento ou bloco', () => {
+    expect(applyCaixaExtractionRules({ Complemento: 'CASA' }, noCertificate)['Tipo de Imóvel']).toBe('CASA');
+    expect(applyCaixaExtractionRules({ Complemento: 'APTO 302 BLOCO B' }, noCertificate)['Tipo de Imóvel']).toBe(
+      'APARTAMENTO',
+    );
+  });
+
+  it('"sem renda" nas informações da proposta: SEM RENDA e sem exigir os campos de renda', () => {
+    const result = applyCaixaExtractionRules(
+      {
+        ...completeData(),
+        'Tipo de Fonte': 'JURÍDICA',
+        'CPF/CNPJ da Fonte Pagadora': '59395061000148',
+        'Nome da Fonte Pagadora': 'ADMINISTRADORA DO BOLETO',
+        'Renda Bruta': '',
+      },
+      { additionalInfo: 'sEM RENDA', hasCivilCertificate: false },
+    );
+
+    expect(result['Característica da Renda']).toBe('SEM RENDA');
+    expect(result['CPF/CNPJ da Fonte Pagadora']).toBe('');
+    expect(result['Nome da Fonte Pagadora']).toBe('');
+    expect(result['Ocupação']).toBe('DO LAR');
+    expect(findMissingCaixaFields(result)).toEqual([]);
+  });
+
+  it('agência padrão 4551 / FORTALEZA / CE quando o servidor não define outra', () => {
+    const result = applyCaixaDefaults({}, {});
+    expect(result['Agência de Relacionamento UF']).toBe('CE');
+    expect(result['Agência de Relacionamento Município']).toBe('FORTALEZA');
+    expect(result['Código e Nome da Agência']).toBe('4551');
+    expect(result['Grau de Instrução']).toBe('ENSINO MEDIO COMPLETO');
+    expect(result['Tipo de Imóvel']).toBe('CASA');
+    expect(result['Ocupação do Imóvel']).toBe('OUTROS');
   });
 });
 

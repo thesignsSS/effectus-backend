@@ -110,6 +110,8 @@ export class OpenRouterCustomerRegistrationClient
       'Se o documento for RG, o número principal de identidade geralmente aparece no topo, e órgão/UF podem aparecer como SSP/SP ou IIRGD/SSP.SP.',
       'Preencha CPF do Cônjuge somente com o CPF do cônjuge (certidão de casamento ou documento do cônjuge); nunca repita o CPF da pessoa cliente.',
       'Para renda informal (autônomo, sem vínculo), preencha Atividade da Renda Informal, Data de Início da Renda Informal e Renda Informal Líquida Mensal; deixe os campos de renda formal vazios se não houver vínculo formal.',
+      'Ocupação: use o cargo do contracheque/holerite e escolha a ocupação mais parecida; se a renda for informal, use a atividade informada nas mensagens adicionais/comentários da proposta.',
+      'Boleto, fatura e cobrança não são comprovante de renda: nunca use o cedente/beneficiário de um boleto como fonte pagadora ou empregador.',
       'Prefira dados da pessoa cliente, não dados de dependentes, cônjuge, cartório, empregador, banco ou operador.',
       'Não use o nome informado no gatilho como verdade se os documentos indicarem outro nome completo.',
       'Para campos de seleção, use estes valores quando aplicáveis: Estado Civil CASADO (A) COM COMUNHÃO PARCIAL DE BENS / CASADO (A) COM COMUNHÃO UNIVERSAL DE BENS / CASADO (A) COM SEPARAÇÃO DE BENS (sempre com o regime quando a certidão informar), SOLTEIRO (A), DIVORCIADO (A), VIÚVO (A); Nacionalidade BRASILEIRA; Característica da Renda COMPROVADA ou SEM RENDA; Tipo de Fonte FÍSICA ou JURÍDICA; Tipo de Ocupação FORMAL.',
