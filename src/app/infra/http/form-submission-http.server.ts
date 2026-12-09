@@ -27,6 +27,7 @@ import { WhatsAppService } from '../../services/whatsapp.service.js';
 import { ChatRealtimeGateway } from './chat-realtime.gateway.js';
 import { WebQrCodePresenter } from '../qrcode/web-qr-code.presenter.js';
 import { CaixaRegistrationHttpRoutes } from './caixa-registration-http.routes.js';
+import type { CaixaAgreementLetterService } from '../../services/caixa-agreement-letter.service.js';
 import {
   FormSubmissionDocument,
   FormSubmissionInput,
@@ -94,6 +95,7 @@ export class FormSubmissionHttpServer {
     private readonly proposalEmailReplySyncService: ProposalEmailReplySyncService,
     private readonly logger: Logger,
     private readonly caixaRegistrationRoutes?: CaixaRegistrationHttpRoutes,
+    private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'onDocumentsAdded'>,
   ) {}
 
   start(): void {
@@ -2547,6 +2549,17 @@ export class FormSubmissionHttpServer {
         documents: uploadedDocuments,
         documentScope,
       });
+
+      // Proposta esperando a carta de cancelamento (outro convênio no CAIXA Aqui):
+      // se o documento for a carta, vai para a agência. Roda depois de responder.
+      if (documentScope === 'proposal' && this.agreementLetter) {
+        const added = uploadedDocuments.map((document, index) => ({
+          storageLocation: document.storageLocation,
+          originalFilename: document.originalFilename,
+          buffer: Buffer.from(documents[index].contentBase64, 'base64'),
+        }));
+        setImmediate(() => void this.agreementLetter?.onDocumentsAdded(proposalId, added));
+      }
 
       this.sendJson(response, 201, {
         ok: true,

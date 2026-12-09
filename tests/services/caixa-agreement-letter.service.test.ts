@@ -4,6 +4,7 @@ import {
   CaixaAgreementLetterService,
   isAgreementLetter,
   isOtherAgreementBlock,
+  looksLikeAgreementLetter,
   MISSING_LETTER_PENDING_REASON,
 } from '../../src/app/services/caixa-agreement-letter.service.js';
 
@@ -22,7 +23,16 @@ const doc = (id: string, originalFilename: string) => ({
   documentScope: 'proposal' as const,
 });
 
-function setup(options: { documents?: ReturnType<typeof doc>[]; comments?: unknown[]; admins?: string[]; status?: string } = {}) {
+function setup(
+  options: {
+    documents?: ReturnType<typeof doc>[];
+    comments?: unknown[];
+    admins?: string[];
+    status?: string;
+    /** Texto lido do documento anexado (null = não deu para ler). */
+    readText?: string | null;
+  } = {},
+) {
   const proposal = {
     status: options.status ?? 'em_analise',
     client: { name: 'Celimara da Silva Farias', cpf: '07648924366', phone: '', email: '' },
@@ -43,6 +53,13 @@ function setup(options: { documents?: ReturnType<typeof doc>[]; comments?: unkno
     notifyBrokerAboutStatusChanged: vi.fn(async () => []),
   };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+  const reader = {
+    execute: vi.fn(async () =>
+      options.readText === null || options.readText === undefined
+        ? undefined
+        : { text: options.readText, visionInputs: [] },
+    ),
+  };
   const service = new CaixaAgreementLetterService(
     proposalStore as never,
     storage as never,
@@ -50,8 +67,9 @@ function setup(options: { documents?: ReturnType<typeof doc>[]; comments?: unkno
     replySync as never,
     notifications as never,
     logger as never,
+    reader as never,
   );
-  return { service, proposalStore, storage, email, replySync, notifications };
+  return { service, proposalStore, storage, email, replySync, notifications, reader };
 }
 
 describe('carta de cancelamento (cliente com outro convênio)', () => {
@@ -139,5 +157,90 @@ describe('carta de cancelamento (cliente com outro convênio)', () => {
     const info = await service.sendForProposal('p1');
 
     expect(info).toContain('Não consegui enviar a carta de cancelamento (SMTP fora do ar)');
+  });
+});
+
+describe('carta anexada pelo corretor', () => {
+  const waiting = { scope: null, createdAt: '2026-12-09T10:00:00Z', message: MISSING_LETTER_PENDING_REASON };
+  const added = (name: string) => [{ storageLocation: `pasta/${name}`, originalFilename: name, buffer: Buffer.from('x') }];
+
+  it('arquivo com "carta" no nome: manda para a agência com o modelo Desbloquear cadastro', async () => {
+    const { service, email, proposalStore } = setup({
+      comments: [waiting],
+      documents: [doc('d1', 'RG.pdf'), doc('d3', 'CARTA.pdf')],
+    });
+    await service.onDocumentsAdded('p1', added('CARTA.pdf'));
+
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(email.send.mock.calls[0][0]).toMatchObject({ to: [AGENCY_EMAIL], subject: 'Desbloquear cadastro' });
+    expect(email.send.mock.calls[0][0].attachments.map((a: { filename: string }) => a.filename)).toEqual(['CARTA.pdf']);
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: 'email', message: expect.stringContaining('(carta de cancelamento)') }),
+    );
+  });
+
+  it('nome qualquer, mas o texto é da carta: manda só esse arquivo', async () => {
+    const { service, email } = setup({
+      comments: [waiting],
+      documents: [doc('d1', 'RG.pdf'), doc('d3', 'scan001.pdf')],
+      readText: 'Eu, Fulano, solicito o cancelamento do atendimento pelo correspondente Caixa Aqui (outro convênio).',
+    });
+    await service.onDocumentsAdded('p1', added('scan001.pdf'));
+
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(email.send.mock.calls[0][0].attachments.map((a: { filename: string }) => a.filename)).toEqual(['scan001.pdf']);
+  });
+
+  it('documento que não é a carta: não manda nada', async () => {
+    const { service, email, proposalStore } = setup({
+      comments: [waiting],
+      documents: [doc('d1', 'RG.pdf'), doc('d3', 'comprovante.pdf')],
+      readText: 'Comprovante de residência - conta de energia - endereço do cliente, valor da fatura.',
+    });
+    await service.onDocumentsAdded('p1', added('comprovante.pdf'));
+
+    expect(email.send).not.toHaveBeenCalled();
+    expect(proposalStore.appendAuditComment).not.toHaveBeenCalled();
+  });
+
+  it('não deu para ler: avisa o admin nos comentários e não manda', async () => {
+    const { service, email, proposalStore } = setup({
+      comments: [waiting],
+      documents: [doc('d1', 'RG.pdf'), doc('d3', 'foto.jpg')],
+      readText: null,
+    });
+    await service.onDocumentsAdded('p1', added('foto.jpg'));
+
+    expect(email.send).not.toHaveBeenCalled();
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('não consegui ler') }),
+    );
+  });
+
+  it('proposta que não está esperando a carta: ignora', async () => {
+    const { service, email, reader } = setup({ documents: [doc('d3', 'CARTA.pdf')] });
+    await service.onDocumentsAdded('p1', added('CARTA.pdf'));
+
+    expect(email.send).not.toHaveBeenCalled();
+    expect(reader.execute).not.toHaveBeenCalled();
+  });
+
+  it('carta já enviada: não manda de novo', async () => {
+    const { service, email } = setup({
+      comments: [
+        waiting,
+        { scope: 'email', createdAt: '2026-12-09T11:00:00Z', message: 'E-mail "Desbloquear cadastro" enviado para "x". Anexos: "scan.pdf" (carta de cancelamento).' },
+      ],
+      documents: [doc('d3', 'CARTA 2.pdf')],
+    });
+    await service.onDocumentsAdded('p1', added('CARTA 2.pdf'));
+
+    expect(email.send).not.toHaveBeenCalled();
+  });
+
+  it('reconhece o texto da carta', () => {
+    expect(looksLikeAgreementLetter('SOLICITAÇÃO DE CANCELAMENTO - Convênio CAIXA AQUI')).toBe(true);
+    expect(looksLikeAgreementLetter('Certidão de nascimento')).toBe(false);
+    expect(looksLikeAgreementLetter('Cancelamento de cartão de crédito')).toBe(false);
   });
 });

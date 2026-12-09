@@ -1,4 +1,6 @@
+import { Document } from '../domain/entities/document.entity.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
+import type { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
 import { ProposalDocument, ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
 import { GmailSmtpEmailService } from './gmail-smtp-email.service.js';
 import { NotificationService } from './notification.service.js';
@@ -19,7 +21,7 @@ export function isOtherAgreementBlock(message: string | null | undefined): boole
 export function isAgreementLetter(document: Pick<ProposalDocument, 'originalFilename' | 'displayName'>): boolean {
   const name = `${document.displayName ?? ''} ${document.originalFilename ?? ''}`
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '');
+    .replace(/[\u0300-\u036f]/g, '');
   return /carta|cancel/i.test(name);
 }
 
@@ -40,9 +42,98 @@ export class CaixaAgreementLetterService {
     private readonly replySync: ProposalEmailReplySyncService,
     private readonly notificationService: NotificationService,
     private readonly logger: Logger,
+    /** Lê o texto do documento anexado (PDF/foto) para ver se é a carta. */
+    private readonly documentReader?: Pick<ExtractDocumentInfoUseCase, 'execute'>,
   ) {}
 
-  async sendForProposal(proposalId: string): Promise<string> {
+  /**
+   * Corretor anexou documentos: se a proposta está esperando a carta de
+   * cancelamento (pedida pelo robô) e algum documento é a carta (pelo nome ou
+   * pelo texto), manda para a agência com o modelo "Desbloquear cadastro".
+   * Não bloqueia o envio dos documentos: erros só vão para o log.
+   */
+  async onDocumentsAdded(
+    proposalId: string,
+    documents: Array<{ storageLocation: string; originalFilename: string; buffer: Buffer }>,
+  ): Promise<void> {
+    try {
+      const [adminUserId] = await this.notificationService.listAdminUserIds();
+
+      if (!adminUserId || documents.length === 0) {
+        return;
+      }
+
+      const proposal = await this.proposalStore.getById({ brokerUserId: adminUserId, proposalId });
+
+      if (!proposal || !proposal.comments.some((comment) => comment.message.includes(MISSING_LETTER_MARKER))) {
+        return; // a proposta não está esperando a carta
+      }
+
+      if (findAlreadySent(proposal.comments)) {
+        return;
+      }
+
+      const letters: string[] = [];
+      const unreadable: string[] = [];
+
+      for (const document of documents) {
+        if (isAgreementLetter({ originalFilename: document.originalFilename, displayName: '' })) {
+          letters.push(document.storageLocation);
+          continue;
+        }
+
+        const text = await this.readText(document);
+
+        if (text === null) {
+          unreadable.push(document.originalFilename);
+        } else if (looksLikeAgreementLetter(text)) {
+          letters.push(document.storageLocation);
+        }
+      }
+
+      if (letters.length > 0) {
+        const result = await this.sendForProposal(proposalId, letters);
+        this.logger.info('Cadastro CAIXA: carta anexada pelo corretor', { proposalId, result: result.trim() });
+        return;
+      }
+
+      if (unreadable.length > 0) {
+        // Não deu para ler (ex.: foto sem OCR): avisa o admin em vez de mandar qualquer arquivo para a agência.
+        await this.proposalStore.appendAuditComment({
+          proposalId,
+          actorUserId: adminUserId,
+          actorRole: 'admin',
+          actorName: 'Robô CAIXA',
+          message: `Documento anexado (${unreadable.map((name) => `"${name}"`).join(', ')}), mas não consegui ler para conferir se é a carta de cancelamento. Se for, mande pelo modelo "Desbloquear Cadastro" ou renomeie o arquivo com "carta".`,
+        });
+      }
+    } catch (error) {
+      this.logger.error('Cadastro CAIXA: falha ao conferir a carta anexada', {
+        proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** Texto do documento, ou `null` quando não deu para ler. */
+  private async readText(document: { originalFilename: string; buffer: Buffer }): Promise<string | null> {
+    if (!this.documentReader) {
+      return null;
+    }
+
+    const extension = document.originalFilename.split('.').pop()?.toLowerCase() ?? '';
+    const result = await this.documentReader
+      .execute({
+        document: new Document(document.originalFilename, extension, document.buffer, 'effectus-site', new Date()),
+        filename: document.originalFilename,
+      })
+      .catch(() => undefined);
+    const text = result?.text?.trim() ?? '';
+
+    return text.length >= 40 ? text : null;
+  }
+
+  async sendForProposal(proposalId: string, extraLetterLocations: string[] = []): Promise<string> {
     try {
       const [adminUserId] = await this.notificationService.listAdminUserIds();
 
@@ -56,20 +147,16 @@ export class CaixaAgreementLetterService {
         return ' Não enviei a carta de cancelamento: proposta não encontrada.';
       }
 
-      // Já enviado: e-mail "Desbloquear cadastro" com a carta em anexo (ou o antigo "Cancelar convênio").
-      const alreadySent = proposal.comments.find(
-        (comment) =>
-          comment.scope === 'email' &&
-          (comment.message.includes('"Cancelar convênio"') ||
-            (comment.message.includes(`"${AGREEMENT_LETTER_SUBJECT}"`) && /Anexos:.*(carta|cancel)/i.test(comment.message))),
-      );
+      const alreadySent = findAlreadySent(proposal.comments);
 
       if (alreadySent) {
         return ` A carta de cancelamento já foi enviada para a agência em ${formatDate(alreadySent.createdAt)}; aguarde a liberação e use "Tentar de novo".`;
       }
 
       // Só os documentos da proposta: os recebidos por e-mail são respostas da agência.
-      const letters = proposal.documents.filter(isAgreementLetter);
+      const letters = proposal.documents.filter(
+        (document) => isAgreementLetter(document) || extraLetterLocations.includes(document.storageLocation),
+      );
 
       if (letters.length === 0) {
         await this.askBrokerForLetter(proposalId, adminUserId, proposal.status);
@@ -105,7 +192,8 @@ export class CaixaAgreementLetterService {
         actorUserId: adminUserId,
         actorRole: 'admin',
         actorName: 'Robô CAIXA',
-        message: `E-mail "${subject}" enviado para "${AGENCY_EMAIL}". Anexos: ${names}.`,
+        // "(carta de cancelamento)": marca o envio mesmo quando o nome do arquivo não diz que é a carta.
+        message: `E-mail "${subject}" enviado para "${AGENCY_EMAIL}". Anexos: ${names} (carta de cancelamento).`,
         scope: 'email',
         attachments: letters.map((letter) => ({ id: letter.id, filename: letter.originalFilename })),
       });
@@ -168,6 +256,30 @@ export class CaixaAgreementLetterService {
 
 export const MISSING_LETTER_PENDING_REASON =
   'Cliente já está sendo atendido por outro convênio no CAIXA Aqui. Anexe na proposta a carta de cancelamento assinada pelo cliente (nome do arquivo com "carta" ou "cancelamento") e reenvie para análise.';
+
+/** Trecho do pedido de carta (comentário de pendência): a proposta está esperando a carta. */
+const MISSING_LETTER_MARKER = 'Anexe na proposta a carta de cancelamento';
+
+/** Já enviado: e-mail "Desbloquear cadastro" com a carta em anexo (ou o antigo "Cancelar convênio"). */
+function findAlreadySent<T extends { scope?: string | null; message: string; createdAt: string }>(
+  comments: T[],
+): T | undefined {
+  return comments.find(
+    (comment) =>
+      comment.scope === 'email' &&
+      (comment.message.includes('"Cancelar convênio"') ||
+        (comment.message.includes(`"${AGREEMENT_LETTER_SUBJECT}"`) && /Anexos:.*(carta|cancel)/i.test(comment.message))),
+  );
+}
+
+/** Texto de carta de cancelamento do atendimento por outro convênio/correspondente. */
+export function looksLikeAgreementLetter(text: string): boolean {
+  const plain = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  return /CANCEL/.test(plain) && /CONVENIO|CORRESPONDENTE|CAIXA AQUI|ATENDIMENTO|AVALIACAO DE RISCO/.test(plain);
+}
 
 function formatDate(value: string): string {
   const date = new Date(value);

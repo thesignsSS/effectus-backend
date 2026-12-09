@@ -168,6 +168,15 @@ export function buildApp(): WhatsAppController {
       customerRegistrationExtractor,
       webQrCodePresenter,
     );
+  const caixaAgreementLetter = new CaixaAgreementLetterService(
+    proposalStore,
+    oneDriveService,
+    gmailSmtpEmailService,
+    proposalEmailReplySyncService,
+    notificationService,
+    logger,
+    extractDocumentInfo,
+  );
   const caixaRegistrationService = new CaixaRegistrationService(
     {
       enabled: env.caixaRobotEnabled,
@@ -189,14 +198,7 @@ export function buildApp(): WhatsAppController {
     generateCustomerRegistrationReport,
     notificationService,
     logger,
-    new CaixaAgreementLetterService(
-      proposalStore,
-      oneDriveService,
-      gmailSmtpEmailService,
-      proposalEmailReplySyncService,
-      notificationService,
-      logger,
-    ),
+    caixaAgreementLetter,
   );
   const caixaRegistrationRoutes = new CaixaRegistrationHttpRoutes(
     {
@@ -254,6 +256,7 @@ export function buildApp(): WhatsAppController {
     proposalEmailReplySyncService,
     logger,
     caixaRegistrationRoutes,
+    caixaAgreementLetter,
   ).start();
   const remittanceSessionService = new RemittanceSessionService();
   const processIncomingDocument = new ProcessIncomingDocumentUseCase(
