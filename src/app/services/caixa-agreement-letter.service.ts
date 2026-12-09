@@ -1,6 +1,7 @@
 import { Document } from '../domain/entities/document.entity.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import type { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
+import type { OpenRouterAgreementLetterClassifier } from '../infra/llm/openrouter-agreement-letter.classifier.js';
 import { ProposalDocument, ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
 import { GmailSmtpEmailService } from './gmail-smtp-email.service.js';
 import { NotificationService } from './notification.service.js';
@@ -44,6 +45,8 @@ export class CaixaAgreementLetterService {
     private readonly logger: Logger,
     /** Lê o texto do documento anexado (PDF/foto) para ver se é a carta. */
     private readonly documentReader?: Pick<ExtractDocumentInfoUseCase, 'execute'>,
+    /** IA que olha o documento quando o texto não basta (ex.: carta escrita à mão). */
+    private readonly classifier?: Pick<OpenRouterAgreementLetterClassifier, 'isAgreementLetter'>,
   ) {}
 
   /**
@@ -77,17 +80,12 @@ export class CaixaAgreementLetterService {
       const unreadable: string[] = [];
 
       for (const document of documents) {
-        if (isAgreementLetter({ originalFilename: document.originalFilename, displayName: '' })) {
+        const verdict = await this.classify(document);
+
+        if (verdict === 'letter') {
           letters.push(document.storageLocation);
-          continue;
-        }
-
-        const text = await this.readText(document);
-
-        if (text === null) {
+        } else if (verdict === 'unknown') {
           unreadable.push(document.originalFilename);
-        } else if (looksLikeAgreementLetter(text)) {
-          letters.push(document.storageLocation);
         }
       }
 
@@ -115,10 +113,57 @@ export class CaixaAgreementLetterService {
     }
   }
 
-  /** Texto do documento, ou `null` quando não deu para ler. */
-  private async readText(document: { originalFilename: string; buffer: Buffer }): Promise<string | null> {
+  /**
+   * Documento renomeado: se o nome novo diz que é a carta (com "carta" ou
+   * "cancel") e a proposta está esperando a carta, manda para a agência.
+   */
+  async onDocumentRenamed(proposalId: string, displayName: string): Promise<void> {
+    try {
+      if (!isAgreementLetter({ originalFilename: '', displayName })) {
+        return;
+      }
+
+      const [adminUserId] = await this.notificationService.listAdminUserIds();
+
+      if (!adminUserId) {
+        return;
+      }
+
+      const proposal = await this.proposalStore.getById({ brokerUserId: adminUserId, proposalId });
+
+      if (
+        !proposal ||
+        !proposal.comments.some((comment) => comment.message.includes(MISSING_LETTER_MARKER)) ||
+        findAlreadySent(proposal.comments)
+      ) {
+        return;
+      }
+
+      // sendForProposal acha a carta pelo nome novo (displayName).
+      const result = await this.sendForProposal(proposalId);
+      this.logger.info('Cadastro CAIXA: carta renomeada pelo usuário', { proposalId, result: result.trim() });
+    } catch (error) {
+      this.logger.error('Cadastro CAIXA: falha ao conferir a carta renomeada', {
+        proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * É a carta? 1) nome com "carta"/"cancel"; 2) texto lido (PDF/OCR) da carta;
+   * 3) a IA olha o documento (foto de carta escrita à mão, letra ruim).
+   */
+  private async classify(document: {
+    originalFilename: string;
+    buffer: Buffer;
+  }): Promise<'letter' | 'not_letter' | 'unknown'> {
+    if (isAgreementLetter({ originalFilename: document.originalFilename, displayName: '' })) {
+      return 'letter';
+    }
+
     if (!this.documentReader) {
-      return null;
+      return 'unknown';
     }
 
     const extension = document.originalFilename.split('.').pop()?.toLowerCase() ?? '';
@@ -129,8 +174,23 @@ export class CaixaAgreementLetterService {
       })
       .catch(() => undefined);
     const text = result?.text?.trim() ?? '';
+    const readable = text.length >= 40;
 
-    return text.length >= 40 ? text : null;
+    if (readable && looksLikeAgreementLetter(text)) {
+      return 'letter';
+    }
+
+    const byAi = await this.classifier?.isAgreementLetter({
+      filename: document.originalFilename,
+      text,
+      imageDataUrls: (result?.visionInputs ?? []).map((image) => image.dataUrl),
+    });
+
+    if (byAi !== undefined) {
+      return byAi ? 'letter' : 'not_letter';
+    }
+
+    return readable ? 'not_letter' : 'unknown';
   }
 
   async sendForProposal(proposalId: string, extraLetterLocations: string[] = []): Promise<string> {
