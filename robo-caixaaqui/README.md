@@ -31,12 +31,18 @@ lugar.
 ## Uso no dia a dia
 
 1. Abra o `iniciar-robo.bat`. Abre uma janela do Chrome só do robô.
-2. **Nessa janela**, entre no CAIXA Aqui como sempre. Quando o menu aparecer,
-   o robô começa a trabalhar sozinho.
+2. Entre no CAIXA Aqui com o seu operador. Dá para fazer de dois jeitos:
+   - **Pelo site**, de qualquer computador ou celular: em Propostas, clique em
+     **"Entrar no CAIXA Aqui"**. Aparece a tela do robô ao vivo: clique nos
+     campos e digite. Qualquer admin pode entrar assim.
+   - **Nesta janela**, como sempre.
+
+   Quando o menu aparecer, o robô começa a trabalhar sozinho. O site mostra o
+   operador logado ("Robô CAIXA: online (RAFAEL)").
 3. Para usar o CAIXA Aqui você mesmo, abra **outra aba nessa mesma janela**
    (a primeira aba é do robô). Não feche a janela.
 4. Se a sessão cair, os admins recebem no sino **"Sessão do CAIXA Aqui caiu"**.
-   Entre de novo na janela do robô; os cadastros esperam na fila.
+   Entre de novo pelo site ou na janela do robô; os cadastros esperam na fila.
 5. Para desligar, feche a janela preta (ou aperte Ctrl+C nela).
 
 O robô recarrega o menu a cada `KEEPALIVE_MINUTES` minutos parado para a sessão

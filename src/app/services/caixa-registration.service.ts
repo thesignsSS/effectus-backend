@@ -344,7 +344,7 @@ export class CaixaRegistrationService {
       await this.safeNotify(() =>
         this.notificationService.notifyAdminsAboutCaixaRobotSessionLost(
           input.message ??
-            'O robô voltou para a tela de login do CAIXA Aqui. Entre de novo no computador do robô; os cadastros ficam na fila até lá.',
+            'O robô voltou para a tela de login do CAIXA Aqui. Qualquer admin pode entrar pelo site (Propostas → "Entrar no CAIXA Aqui"); os cadastros ficam na fila até lá.',
         ),
       );
     }
