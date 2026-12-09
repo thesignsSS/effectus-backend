@@ -11,6 +11,8 @@ export type Cenario =
   | 'ja_cadastrado'
   | 'sessao_cai_no_formulario'
   | 'identificacao_positiva'
+  /** Pai + Número da Identidade (pergunta que o robô não responde); a Caixa libera só com Consultar. */
+  | 'identificacao_identidade'
   /** Sair do número do documento recarrega a página (postback), como na PROP-580. */
   | 'postback_documento'
   /** Formulário abre com o aviso de cliente atendido por outro convênio (PROP-581). */
@@ -35,12 +37,12 @@ const restaurarValores = `<script>
 </script>`;
 
 /** Tela pedida pela Caixa para CPF que ela já conhece (print de 08/12/2026). */
-function identificacaoPositiva(aviso = ''): string {
+function identificacaoPositiva(aviso = '', segunda = 'Número da Carteira Nacional de Habilitação:'): string {
   return pagina(`<h1>Cadastro de Clientes</h1>${aviso ? `<p>${aviso}</p>` : ''}
   <form method="get" action="${BASE}/identificacao"><table>
     <tr><th class="titulo" colspan="2">Identificação Positiva</th></tr>
     <tr><td>Primeiro Nome do Pai</td><td><input name="pai"></td></tr>
-    <tr><td>Número da Carteira Nacional de Habilitação:</td><td><input name="cnh"></td></tr>
+    <tr><td>${segunda}</td><td><input name="cnh"></td></tr>
   </table><input type="submit" value="Consultar"></form>`);
 }
 
@@ -262,6 +264,10 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(identificacaoPositiva());
         }
 
+        if (cenario === 'identificacao_identidade') {
+          return html(identificacaoPositiva('', 'Número da Identidade'));
+        }
+
         if (cenario === 'outro_convenio') {
           const aviso =
             '<div id="modal"><p>Este cliente já está sendo atendido por outro convênio.<br>Deseja cancelar avaliações de risco ou propostas válidas a pedido do cliente?</p>' +
@@ -276,7 +282,10 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
       case '/identificacao':
         registro.campos.identificacao = `${url.searchParams.get('pai')}|${url.searchParams.get('cnh')}`;
 
-        if (url.searchParams.get('pai') !== 'JOSE' || url.searchParams.get('cnh') !== '01234567890') {
+        if (
+          cenario !== 'identificacao_identidade' &&
+          (url.searchParams.get('pai') !== 'JOSE' || url.searchParams.get('cnh') !== '01234567890')
+        ) {
           return html(identificacaoPositiva('Dados da Identificação Positiva não conferem.'));
         }
 
