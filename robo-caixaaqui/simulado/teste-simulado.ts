@@ -4,7 +4,7 @@
  */
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { incomeProofMonth, registerClient, toMoney } from '../src/cadastro.js';
+import { incomeProofMonth, isIdentityCard, registerClient, toCaixaName, toMoney } from '../src/cadastro.js';
 import type { RobotJob } from '../src/api.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
@@ -168,6 +168,22 @@ const identidade = await rodar('identificacao_identidade', false);
 assert.equal(identidade.registro.campos.identificacao, 'JOSE|');
 assert.equal(identidade.resultado.status, 'completed', identidade.resultado.message);
 assert.equal(identidade.registro.concluido, true);
+
+// PROP-586: RG vira "DOCUMENTO DE IDENTIFICAÇÃO" + subtipo "CARTEIRA DE IDENTIDADE"; nome sem acento e em maiúsculas.
+const rg = await rodar('novo', false, {
+  ...dados,
+  'Nome do Cliente Completo': 'josé wuarliton lima rodrigues',
+  'Tipo de Documento de Identificação': 'RG - REGISTRO GERAL',
+});
+assert.equal(rg.resultado.status, 'completed', rg.resultado.message);
+assert.equal(rg.registro.campos.tipoDoc, '1');
+assert.equal(rg.registro.campos.subtipoDoc, '1');
+assert.equal(rg.registro.campos.nome, 'JOSE WUARLITON LIMA RODRIGUES');
+assert.equal(toCaixaName("Maria d'Ávila  Conceição"), 'MARIA DAVILA CONCEICAO');
+assert.equal(isIdentityCard('RG'), true);
+assert.equal(isIdentityCard('Carteira de Identidade'), true);
+assert.equal(isIdentityCard('CNH - CARTEIRA NACIONAL DE HABILITAÇÃO'), false);
+assert.equal(isIdentityCard('RIC - REGISTRO DE IDENTIDADE CIVIL'), false);
 
 // PROP-580: sair do número do documento recarrega a página antes do Órgão Emissor.
 const postback = await rodar('postback_documento', false);

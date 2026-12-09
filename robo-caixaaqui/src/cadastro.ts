@@ -502,7 +502,25 @@ class Filler {
     await this.text('Nome da Mãe', { label: '^Nome da M[ãa]e$' });
     await this.select('Grau de Instrução', { label: '^Grau de Instru[çc][ãa]o$' });
     await this.text('PIS/NIS', { label: '^PIS/NIS$' }, 0, false);
+    // RG: a Caixa não tem "RG" na lista; é "DOCUMENTO DE IDENTIFICAÇÃO" com o
+    // subtipo "CARTEIRA DE IDENTIDADE" (print do escritório, PROP-586).
+    if (isIdentityCard(d('Tipo de Documento de Identificação'))) {
+      this.data['Tipo de Documento de Identificação'] = 'DOCUMENTO DE IDENTIFICAÇÃO';
+      this.data['Subtipo do Documento'] ||= 'CARTEIRA DE IDENTIDADE';
+    }
+
     await this.select('Tipo de Documento de Identificação', { label: '^Tipo de Documento de Identifica' });
+
+    if (d('Subtipo do Documento')) {
+      // O subtipo aparece depois de escolher o tipo.
+      await this.page
+        .getByText(/Subtipo do Documento/i)
+        .first()
+        .waitFor({ state: 'visible', timeout: 5_000 })
+        .catch(() => undefined);
+      await this.select('Subtipo do Documento', { label: '^Subtipo do Documento$' });
+    }
+
     await this.text('Número da Carteira Nacional de Habilitação', {
       label: '^N[úu]mero d[ao] (Carteira|Documento|RG|Registro|Identidade)',
     });
@@ -613,7 +631,12 @@ class Filler {
   ): Promise<void> {
     // Campos em reais da Caixa leem o que se digita como centavos ("4000" vira 40,00):
     // manda sempre com os centavos ("4000,00").
-    const value = MONEY_FIELDS.has(field) ? toMoney(this.value(field)) : this.value(field);
+    // Nomes: a Caixa recusa minúsculas/acentos ("Nome inválido", PROP-586).
+    const value = MONEY_FIELDS.has(field)
+      ? toMoney(this.value(field))
+      : NAME_FIELDS.has(field)
+        ? toCaixaName(this.value(field))
+        : this.value(field);
 
     if (this.done.has(field) || !value) {
       return;
@@ -1155,6 +1178,31 @@ export function incomeProofMonth(value: string, today = new Date()): string {
   }
 
   return `${String(month).padStart(2, '0')}/${year}`;
+}
+
+const NAME_FIELDS = new Set(['Nome do Cliente Completo', 'Nome do Cliente Reduzido', 'Nome do Pai', 'Nome da Mãe']);
+
+/** Nome como a Caixa aceita: maiúsculas, sem acento nem pontuação ("josé d'ávila" → "JOSE DAVILA"). */
+export function toCaixaName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** "RG", "RG - REGISTRO GERAL", "CARTEIRA DE IDENTIDADE"... (não CNH, RIC nem passaporte). */
+export function isIdentityCard(value: string): boolean {
+  const text = value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  return (
+    /(^|[^A-Z])RG([^A-Z]|$)|REGISTRO GERAL|CARTEIRA DE IDENTIDADE/.test(text) &&
+    !/HABILITA|CNH|RIC|CIVIL|PASSAPORTE/.test(text)
+  );
 }
 
 const MONEY_FIELDS = new Set([

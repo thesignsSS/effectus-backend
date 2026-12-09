@@ -104,7 +104,8 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
     <tr><td>Nome da Mãe</td><td colspan="3"><input name="mae" value="${v('ANA EXEMPLO')}"></td></tr>
     <tr><td>Grau de<br>Instrução</td><td colspan="3"><select name="instrucao">${opcoes(['ENSINO MEDIO COMPLETO', 'SUPERIOR COMPLETO'], preenchido ? 'SUPERIOR COMPLETO' : '')}</select></td></tr>
     <tr><td>PIS/NIS</td><td colspan="3"><input name="pis" value="${v('12345678901')}"></td></tr>
-    <tr><td>Tipo de<br>Documento de<br>Identificação</td><td colspan="3"><select name="tipoDoc">${opcoes(['CNH - CARTEIRA NACIONAL DE HABILITAÇÃO', 'RG - REGISTRO GERAL'])}</select></td></tr>
+    <tr><td>Tipo de<br>Documento de<br>Identificação</td><td colspan="3"><select name="tipoDoc" onchange="document.getElementById('linhaSubtipo').style.display = this.options[this.selectedIndex].text === 'DOCUMENTO DE IDENTIFICAÇÃO' ? '' : 'none'">${opcoes(['DOCUMENTO DE IDENTIFICAÇÃO', 'RIC - REGISTRO DE IDENTIDADE CIVIL', 'PASSAPORTE', 'CNH - CARTEIRA NACIONAL DE HABILITAÇÃO'])}</select></td></tr>
+    <tr id="linhaSubtipo" style="display:none"><td>Subtipo do<br>Documento</td><td colspan="3"><select name="subtipoDoc">${opcoes(['CARTEIRA DE IDENTIDADE', 'CARTEIRA FUNCIONAL'])}</select></td></tr>
     <tr><td>Número da<br>Carteira<br>Nacional de<br>Habilitação</td><td colspan="3"><input name="numDoc"${aoSairDoDocumento}></td></tr>
     <tr><td>Órgão Emissor</td><td colspan="3"><select name="orgao">${opcoes(['ÓRGÃO DE TRÂNSITO', 'SSP'])}</select></td></tr>
     <tr><td>UF</td><td colspan="3"><select name="ufDoc">${opcoes(['CE', 'SP'])}</select></td></tr>
