@@ -85,3 +85,16 @@ describe('tela ao vivo do robô CAIXA', () => {
     expect(() => parseLiveInput({ type: 'goto', url: 'x' })).toThrow();
   });
 });
+
+describe('robô desligado', () => {
+  it('não mostra a última tela nem o operador de quando estava ligado', () => {
+    const time = clock();
+    const live = new CaixaRobotLiveService(time.now);
+    live.view();
+    live.robotSync({ frame, operator: 'RAFAEL' });
+    expect(live.view().frame).not.toBeNull();
+
+    time.advance(20_000);
+    expect(live.view()).toMatchObject({ frame: null, operator: null, robotConnected: false });
+  });
+});
