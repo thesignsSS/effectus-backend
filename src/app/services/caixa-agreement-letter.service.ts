@@ -332,6 +332,26 @@ function findAlreadySent<T extends { scope?: string | null; message: string; cre
   );
 }
 
+/**
+ * Resposta da agência ao e-mail da carta ("Desbloquear cadastro") dizendo que
+ * desbloqueou/liberou/cancelou o outro convênio. "Não foi liberado" não conta.
+ */
+export function isUnblockedReply(sentSubject: string, replyText: string): boolean {
+  if (!/desbloquear cadastro|cancelar conv/i.test(sentSubject)) {
+    return false;
+  }
+
+  const plain = replyText
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const positive = /(desbloquead|liberad|cancelad|excluid|baixad|regularizad)/;
+  const negated =
+    /\bnao\s+(foi\s+|esta\s+|estao\s+|foram\s+|pode\s+ser\s+|conseguimos\s+|consegui\s+|sera\s+)?(desbloquead|liberad|cancelad|excluid|baixad|regularizad)/;
+
+  return positive.test(plain) && !negated.test(plain);
+}
+
 /** Texto de carta de cancelamento do atendimento por outro convênio/correspondente. */
 export function looksLikeAgreementLetter(text: string): boolean {
   const plain = text

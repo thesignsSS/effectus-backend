@@ -261,3 +261,82 @@ describe('CaixaRegistrationService', () => {
     await expect(service.retry({ proposalId: 'p1', adminUserId: 'admin' })).rejects.toThrow(/situação atual/);
   });
 });
+
+describe('agência respondeu que desbloqueou (PROP-585)', () => {
+  function setupReply(options: { proposalStatus?: string; jobStatus?: CaixaRegistrationJob['status']; resultMessage?: string } = {}) {
+    const store = new MemoryStore();
+    const notificationService = {
+      listAdminUserIds: vi.fn().mockResolvedValue(['admin-1']),
+      notifyBrokerAboutStatusChanged: vi.fn().mockResolvedValue([]),
+    };
+    const proposalStore = {
+      getById: vi.fn().mockResolvedValue({ status: options.proposalStatus ?? 'pendente' }),
+      update: vi.fn().mockResolvedValue({
+        effects: { proposalCode: 'PROP-585', brokerUserId: 'broker-1', statusChangedTo: 'em_analise' },
+      }),
+      appendAuditComment: vi.fn().mockResolvedValue(undefined),
+    };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      proposalStore as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      notificationService as never,
+      logger as never,
+    );
+    return { store, service, proposalStore, notificationService, options };
+  }
+
+  async function blockedJob(store: MemoryStore, status: CaixaRegistrationJob['status'] = 'blocked', message?: string) {
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    return store.update(job.id, {
+      status,
+      resultMessage: message ?? 'Cliente já está sendo atendido por outro convênio no CAIXA Aqui. Carta de cancelamento enviada para a agência.',
+    });
+  }
+
+  it('"desbloqueado": proposta volta para Em análise e o cadastro volta para o robô', async () => {
+    const { store, service, proposalStore, notificationService } = setupReply();
+    await blockedJob(store);
+
+    await service.handleAgencyReply({ proposalId: 'p1', subject: 'Desbloquear cadastro', text: 'Bom dia, cadastro desbloqueado.\n\nAtt, Agência 4551' });
+
+    expect(proposalStore.update).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'p1', status: 'em_analise' }));
+    expect(notificationService.notifyBrokerAboutStatusChanged).toHaveBeenCalled();
+    expect(['queued', 'missing_data']).toContain(store.jobs[0].status);
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('desbloqueado') }),
+    );
+  });
+
+  it('já em Em análise: não mexe no status, só manda para o robô', async () => {
+    const { store, service, proposalStore } = setupReply({ proposalStatus: 'em_analise' });
+    await blockedJob(store);
+
+    await service.handleAgencyReply({ proposalId: 'p1', subject: 'Re: Desbloquear cadastro', text: 'Liberado.' });
+
+    expect(proposalStore.update).not.toHaveBeenCalled();
+    expect(store.jobs[0].status).not.toBe('blocked');
+  });
+
+  it('"não foi liberado", outro assunto ou cadastro não bloqueado: não faz nada', async () => {
+    const negative = setupReply();
+    await blockedJob(negative.store);
+    await negative.service.handleAgencyReply({ proposalId: 'p1', subject: 'Desbloquear cadastro', text: 'Ainda não foi liberado, falta assinatura.' });
+    expect(negative.store.jobs[0].status).toBe('blocked');
+
+    const otherSubject = setupReply();
+    await blockedJob(otherSubject.store);
+    await otherSubject.service.handleAgencyReply({ proposalId: 'p1', subject: 'Avaliação com erro', text: 'Liberado.' });
+    expect(otherSubject.store.jobs[0].status).toBe('blocked');
+
+    const notBlocked = setupReply();
+    await blockedJob(notBlocked.store, 'failed', 'Erro inesperado');
+    await notBlocked.service.handleAgencyReply({ proposalId: 'p1', subject: 'Desbloquear cadastro', text: 'Desbloqueado.' });
+    expect(notBlocked.store.jobs[0].status).toBe('failed');
+    expect(notBlocked.proposalStore.update).not.toHaveBeenCalled();
+  });
+});

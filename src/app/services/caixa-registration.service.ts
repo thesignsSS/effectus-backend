@@ -22,7 +22,7 @@ import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js'
 import { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
 import { GenerateCustomerRegistrationReportUseCase } from '../use-cases/generate-customer-registration-report.usecase.js';
 import { getFileExtension } from '../utils/file-validator.js';
-import { CaixaAgreementLetterService, isOtherAgreementBlock } from './caixa-agreement-letter.service.js';
+import { CaixaAgreementLetterService, isOtherAgreementBlock, isUnblockedReply } from './caixa-agreement-letter.service.js';
 import { NotificationService } from './notification.service.js';
 import { OneDriveService } from './onedrive.service.js';
 import { RemittanceDocumentReading } from './remittance-session.service.js';
@@ -170,6 +170,70 @@ export class CaixaRegistrationService {
 
   async getForProposal(proposalId: string): Promise<CaixaRegistrationJob | null> {
     return this.store.getByProposalId(proposalId);
+  }
+
+  /**
+   * Resposta da agência ao e-mail "Desbloquear cadastro" dizendo que desbloqueou:
+   * a proposta volta para Em análise e o robô tenta concluir o cadastro de novo
+   * (pedido do escritório, PROP-585). Só age se o cadastro está parado por
+   * "outro convênio".
+   */
+  async handleAgencyReply(input: { proposalId: string; subject: string; text: string }): Promise<void> {
+    if (!this.config.enabled || !isUnblockedReply(input.subject, input.text)) {
+      return;
+    }
+
+    try {
+      const job = await this.store.getByProposalId(input.proposalId);
+
+      if (!job || job.status !== 'blocked' || !isOtherAgreementBlock(job.resultMessage)) {
+        return;
+      }
+
+      const [adminUserId] = await this.notificationService.listAdminUserIds();
+
+      if (!adminUserId) {
+        return;
+      }
+
+      const proposal = await this.proposalStore.getById({ brokerUserId: adminUserId, proposalId: input.proposalId });
+
+      if (proposal && proposal.status !== 'em_analise') {
+        const result = await this.proposalStore.update({
+          proposalId: input.proposalId,
+          brokerUserId: adminUserId,
+          status: 'em_analise',
+        });
+        const effects = result?.effects;
+
+        if (effects?.statusChangedTo) {
+          await this.safeNotify(() =>
+            this.notificationService.notifyBrokerAboutStatusChanged({
+              proposalId: input.proposalId,
+              proposalCode: effects.proposalCode,
+              brokerUserId: effects.brokerUserId,
+              nextStatus: effects.statusChangedTo!,
+            }),
+          );
+        }
+      }
+
+      await this.retry({ proposalId: input.proposalId, adminUserId });
+      await this.proposalStore.appendAuditComment({
+        proposalId: input.proposalId,
+        actorUserId: adminUserId,
+        actorRole: 'admin',
+        actorName: 'Robô CAIXA',
+        message:
+          'A agência respondeu que o cadastro foi desbloqueado: a proposta voltou para Em análise e o robô vai tentar concluir o cadastro no CAIXA Aqui.',
+      });
+      this.logger.info('Cadastro CAIXA: agência desbloqueou; nova tentativa na fila', { proposalId: input.proposalId });
+    } catch (error) {
+      this.logger.error('Cadastro CAIXA: falha ao tratar o desbloqueio da agência', {
+        proposalId: input.proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /**

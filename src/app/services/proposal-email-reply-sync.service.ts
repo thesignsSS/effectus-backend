@@ -8,6 +8,8 @@ import { EMAIL_REPLY_WINDOW_DAYS, ProposalEmailRow } from '../utils/proposal-ema
 
 type Config = { user?: string; appPassword?: string; supabaseUrl?: string; serviceRoleKey?: string };
 type EmailReplyNotifier = Pick<NotificationService, 'notifyAdminsAboutEmailReply'>;
+/** Quem quer saber de cada resposta recebida (ex.: agência desbloqueou o cadastro CAIXA). */
+export type EmailReplyListener = (reply: { proposalId: string; subject: string; text: string }) => Promise<void>;
 
 const SYNC_INTERVAL_MINUTES = 3;
 const SYNC_HOURS = ['10', '11', '12', '13', '14', '15', '16', '17'];
@@ -16,8 +18,13 @@ export class ProposalEmailReplySyncService {
   private readonly client: SupabaseClient | null;
   private lastRun = '';
   private running = false;
+  private replyListener?: EmailReplyListener;
   constructor(private readonly config: Config, private readonly proposalStore: ProposalStore, private readonly logger: Logger, private readonly notifier?: EmailReplyNotifier) {
     this.client = config.supabaseUrl && config.serviceRoleKey ? createClient(config.supabaseUrl, config.serviceRoleKey) : null;
+  }
+
+  setReplyListener(listener: EmailReplyListener): void {
+    this.replyListener = listener;
   }
 
   start(): void {
@@ -122,6 +129,9 @@ export class ProposalEmailReplySyncService {
               await this.proposalStore.appendAuditComment({ proposalId: row.proposal_id, actorUserId: row.broker_user_id, actorRole: 'admin', actorName: 'Resposta por e-mail', scope: 'proposal', message: `Resposta recebida de ${sender ?? 'destinatário'} ao e-mail "${row.subject}".` });
               recorded += 1;
               await this.notifyAdmins({ proposalId: row.proposal_id, sender, subject: row.subject });
+              await this.replyListener?.({ proposalId: row.proposal_id, subject: row.subject, text: reply.text ?? '' }).catch((error: unknown) =>
+                this.logger.error('Falha ao tratar resposta de e-mail', { proposalId: row.proposal_id, error: error instanceof Error ? error.message : String(error) }),
+              );
             }
             await imap.messageFlagsAdd(match.uid, ['\\Seen'], { uid: true });
           } catch (error) {

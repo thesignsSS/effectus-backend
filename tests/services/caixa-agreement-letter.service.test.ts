@@ -299,3 +299,15 @@ describe('carta: IA olha a foto e renomear também conta', () => {
     expect(notWaiting.email.send).not.toHaveBeenCalled();
   });
 });
+
+describe('resposta da agência: desbloqueou?', () => {
+  it('reconhece desbloqueio e recusa negativa', async () => {
+    const { isUnblockedReply } = await import('../../src/app/services/caixa-agreement-letter.service.js');
+    expect(isUnblockedReply('Desbloquear cadastro', 'Cadastro desbloqueado')).toBe(true);
+    expect(isUnblockedReply('Desbloquear cadastro', 'Bom dia! Já foi liberado. Att')).toBe(true);
+    expect(isUnblockedReply('Desbloquear cadastro', 'Convênio anterior cancelado, pode seguir.')).toBe(true);
+    expect(isUnblockedReply('Desbloquear cadastro', 'Não foi desbloqueado: carta sem assinatura.')).toBe(false);
+    expect(isUnblockedReply('Desbloquear cadastro', 'Recebido, vamos analisar.')).toBe(false);
+    expect(isUnblockedReply('Avaliação com erro', 'Liberado')).toBe(false);
+  });
+});
