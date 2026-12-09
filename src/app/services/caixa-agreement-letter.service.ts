@@ -1,0 +1,180 @@
+import { Logger } from '../domain/interfaces/logger.interface.js';
+import { ProposalDocument, ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
+import { GmailSmtpEmailService } from './gmail-smtp-email.service.js';
+import { NotificationService } from './notification.service.js';
+import { OneDriveService } from './onedrive.service.js';
+import { ProposalEmailReplySyncService } from './proposal-email-reply-sync.service.js';
+
+/** Mesmo endereço dos modelos de e-mail da proposta no site. */
+export const AGENCY_EMAIL = 'ag4551ce03@caixa.gov.br';
+export const AGREEMENT_LETTER_SUBJECT = 'Cancelar convênio';
+
+/** O robô devolve isto quando a Caixa avisa que o cliente está com outro convênio. */
+export function isOtherAgreementBlock(message: string | null | undefined): boolean {
+  return /outro conv[eê]nio/i.test(message ?? '');
+}
+
+/** Carta de cancelamento: arquivo com "carta" ou "cancel" no nome (regra do escritório). */
+export function isAgreementLetter(document: Pick<ProposalDocument, 'originalFilename' | 'displayName'>): boolean {
+  const name = `${document.displayName ?? ''} ${document.originalFilename ?? ''}`
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+  return /carta|cancel/i.test(name);
+}
+
+export function buildAgreementLetterText(clientName: string, clientCpf: string): string {
+  return [
+    'Bom dia,',
+    '',
+    clientName.toUpperCase(),
+    clientCpf,
+    '',
+    'Segue carta de cancelamento para liberar o cadastro (cliente atendido por outro convênio).',
+    '',
+    'At,',
+    'Rafael Ribeiro',
+  ].join('\n');
+}
+
+/**
+ * Cliente atendido por outro convênio no CAIXA Aqui: manda a carta de
+ * cancelamento da proposta para a agência, como o modelo de e-mail do site.
+ * Devolve o texto que vai junto da mensagem do robô no site.
+ */
+export class CaixaAgreementLetterService {
+  constructor(
+    private readonly proposalStore: ProposalStore,
+    private readonly storageService: OneDriveService,
+    private readonly emailService: GmailSmtpEmailService,
+    private readonly replySync: ProposalEmailReplySyncService,
+    private readonly notificationService: NotificationService,
+    private readonly logger: Logger,
+  ) {}
+
+  async sendForProposal(proposalId: string): Promise<string> {
+    try {
+      const [adminUserId] = await this.notificationService.listAdminUserIds();
+
+      if (!adminUserId) {
+        return ' Não enviei a carta de cancelamento: não há administrador cadastrado.';
+      }
+
+      const proposal = await this.proposalStore.getById({ brokerUserId: adminUserId, proposalId });
+
+      if (!proposal) {
+        return ' Não enviei a carta de cancelamento: proposta não encontrada.';
+      }
+
+      const alreadySent = proposal.comments.find(
+        (comment) => comment.scope === 'email' && comment.message.includes(`"${AGREEMENT_LETTER_SUBJECT}"`),
+      );
+
+      if (alreadySent) {
+        return ` A carta de cancelamento já foi enviada para a agência em ${formatDate(alreadySent.createdAt)}; aguarde a liberação e use "Tentar de novo".`;
+      }
+
+      // Só os documentos da proposta: os recebidos por e-mail são respostas da agência.
+      const letters = proposal.documents.filter(isAgreementLetter);
+
+      if (letters.length === 0) {
+        await this.askBrokerForLetter(proposalId, adminUserId, proposal.status);
+        return ' Não achei a carta de cancelamento nos documentos da proposta (arquivo com "carta" ou "cancel" no nome): a proposta foi para Pendente pedindo a carta ao corretor. Quando ela for anexada, use "Tentar de novo" e a carta vai para a agência.';
+      }
+
+      const attachments = await Promise.all(
+        letters.map(async (letter) => ({
+          filename: letter.originalFilename,
+          content: await this.storageService.download(letter.storageLocation),
+          contentType: letter.contentType,
+        })),
+      );
+      const subject = AGREEMENT_LETTER_SUBJECT;
+      const messageIds = await this.emailService.send({
+        to: [AGENCY_EMAIL],
+        subject,
+        text: buildAgreementLetterText(proposal.client.name, proposal.client.cpf),
+        attachments,
+      });
+
+      await this.replySync.trackSent({
+        proposalId,
+        brokerUserId: adminUserId,
+        recipients: [AGENCY_EMAIL],
+        subject,
+        messageIds,
+      });
+
+      const names = letters.map((letter) => `"${letter.originalFilename}"`).join(', ');
+      await this.proposalStore.appendAuditComment({
+        proposalId,
+        actorUserId: adminUserId,
+        actorRole: 'admin',
+        actorName: 'Robô CAIXA',
+        message: `E-mail "${subject}" enviado para "${AGENCY_EMAIL}". Anexos: ${names}.`,
+        scope: 'email',
+        attachments: letters.map((letter) => ({ id: letter.id, filename: letter.originalFilename })),
+      });
+
+      this.logger.info('Cadastro CAIXA: carta de cancelamento enviada à agência', {
+        proposalId,
+        attachments: letters.length,
+      });
+
+      return ` Carta de cancelamento enviada para a agência (${AGENCY_EMAIL}); quando liberarem, use "Tentar de novo".`;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error('Cadastro CAIXA: falha ao enviar a carta de cancelamento', { proposalId, error: message });
+      return ` Não consegui enviar a carta de cancelamento (${message.slice(0, 200)}); envie pelo e-mail da proposta.`;
+    }
+  }
+
+  /**
+   * Sem carta: põe a proposta em Pendente com o pedido da carta (vira comentário
+   * de pendência para o corretor) e avisa o corretor no sino.
+   */
+  private async askBrokerForLetter(proposalId: string, adminUserId: string, currentStatus: string): Promise<void> {
+    if (currentStatus === 'pendente') {
+      // Já pendente por outro motivo: só acrescenta o pedido nos comentários.
+      await this.proposalStore.appendAuditComment({
+        proposalId,
+        actorUserId: adminUserId,
+        actorRole: 'admin',
+        actorName: 'Robô CAIXA',
+        message: MISSING_LETTER_PENDING_REASON,
+      });
+      return;
+    }
+
+    const result = await this.proposalStore.update({
+      proposalId,
+      brokerUserId: adminUserId,
+      status: 'pendente',
+      pendingReason: MISSING_LETTER_PENDING_REASON,
+    });
+    const effects = result?.effects;
+
+    if (effects?.statusChangedTo) {
+      await this.notificationService
+        .notifyBrokerAboutStatusChanged({
+          proposalId,
+          proposalCode: effects.proposalCode,
+          brokerUserId: effects.brokerUserId,
+          nextStatus: effects.statusChangedTo,
+        })
+        .catch((error: unknown) =>
+          this.logger.warn('Cadastro CAIXA: aviso de pendência ao corretor não foi criado', {
+            proposalId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+    }
+  }
+}
+
+export const MISSING_LETTER_PENDING_REASON =
+  'Cliente já está sendo atendido por outro convênio no CAIXA Aqui. Anexe na proposta a carta de cancelamento assinada pelo cliente (nome do arquivo com "carta" ou "cancelamento") e reenvie para análise.';
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' });
+}

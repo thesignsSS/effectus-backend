@@ -113,6 +113,10 @@ export class NotificationService {
     );
   }
 
+  async listAdminUserIds(): Promise<string[]> {
+    return this.store.listUserIdsByRole('admin');
+  }
+
   async notifyAdminsAboutCaixaRegistration(input: {
     proposalId: string;
     type: 'caixa_registration_completed' | 'caixa_registration_attention';
