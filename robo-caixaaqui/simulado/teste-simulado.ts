@@ -4,7 +4,7 @@
  */
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { incomeProofMonth, isIdentityCard, registerClient, toCaixaName, toMoney } from '../src/cadastro.js';
+import { incomeProofMonth, isForeignIdentityCard, isIdentityCard, registerClient, toCaixaName, toMoney } from '../src/cadastro.js';
 import type { RobotJob } from '../src/api.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
@@ -186,6 +186,24 @@ assert.equal(isIdentityCard('RG'), true);
 assert.equal(isIdentityCard('Carteira de Identidade'), true);
 assert.equal(isIdentityCard('CNH - CARTEIRA NACIONAL DE HABILITAÇÃO'), false);
 assert.equal(isIdentityCard('RIC - REGISTRO DE IDENTIDADE CIVIL'), false);
+
+// PROP-588: estrangeiro → Documento de Identificação + Carteira de Identidade Estrangeira, Polícia Federal, UF em branco.
+const estrangeiro = await rodar('novo', false, {
+  ...dados,
+  'Tipo de Documento de Identificação': 'RNE - REGISTRO NACIONAL DE ESTRANGEIRO',
+  'Órgão Emissor': 'DPF',
+  'UF do Documento': 'CE',
+});
+assert.equal(estrangeiro.resultado.status, 'completed', estrangeiro.resultado.message);
+assert.equal(estrangeiro.registro.campos.tipoDoc, '1');
+assert.equal(estrangeiro.registro.campos.subtipoDoc, '3');
+assert.equal(estrangeiro.registro.campos.orgao, '3');
+assert.equal(estrangeiro.registro.campos.ufDoc, '');
+assert.equal(isForeignIdentityCard('CARTEIRA DE IDENTIDADE ESTRANGEIRA'), true);
+assert.equal(isForeignIdentityCard('CRNM'), true);
+assert.equal(isForeignIdentityCard('Registro Nacional Migratório'), true);
+assert.equal(isForeignIdentityCard('RG - REGISTRO GERAL'), false);
+assert.equal(isForeignIdentityCard('CNH - CARTEIRA NACIONAL DE HABILITAÇÃO'), false);
 
 // PROP-580: sair do número do documento recarrega a página antes do Órgão Emissor.
 const postback = await rodar('postback_documento', false);

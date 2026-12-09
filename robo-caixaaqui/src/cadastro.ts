@@ -504,7 +504,15 @@ class Filler {
     await this.text('PIS/NIS', { label: '^PIS/NIS$' }, 0, false);
     // RG: a Caixa não tem "RG" na lista; é "DOCUMENTO DE IDENTIFICAÇÃO" com o
     // subtipo "CARTEIRA DE IDENTIDADE" (print do escritório, PROP-586).
-    if (isIdentityCard(d('Tipo de Documento de Identificação'))) {
+    // Estrangeiro (RNE/CRNM): "DOCUMENTO DE IDENTIFICAÇÃO" + "CARTEIRA DE IDENTIDADE
+    // ESTRANGEIRA", órgão Polícia Federal e UF em branco (print do escritório, PROP-588).
+    const foreignId = isForeignIdentityCard(d('Tipo de Documento de Identificação'));
+
+    if (foreignId) {
+      this.data['Tipo de Documento de Identificação'] = 'DOCUMENTO DE IDENTIFICAÇÃO';
+      this.data['Subtipo do Documento'] = 'CARTEIRA DE IDENTIDADE ESTRANGEIRA';
+      this.data['Órgão Emissor'] = 'POLÍCIA FEDERAL';
+    } else if (isIdentityCard(d('Tipo de Documento de Identificação'))) {
       this.data['Tipo de Documento de Identificação'] = 'DOCUMENTO DE IDENTIFICAÇÃO';
       this.data['Subtipo do Documento'] ||= 'CARTEIRA DE IDENTIDADE';
     }
@@ -527,6 +535,14 @@ class Filler {
     // CNH é emitida pelo órgão de trânsito: se a leitura trouxe outro órgão, usa o de trânsito.
     // RG com órgão que não está na lista (ex.: PEFOCE, IGP, SSP/CE): usa a Secretaria de
     // Segurança Pública (PROP-586).
+    if (
+      /CNH|HABILITA/i.test(d('Tipo de Documento de Identificação')) &&
+      !/TR[AÂ]NSITO|DETRAN/i.test(d('Órgão Emissor'))
+    ) {
+      // Ex.: leitura trouxe "POLICIA FEDERAL" numa CNH (PROP-580): não aceita, vai para o de trânsito.
+      this.data['Órgão Emissor'] = 'DETRAN';
+    }
+
     await this.select('Órgão Emissor', { label: '^[ÓO]rg[ãa]o Emissor$' }, 0, (options) =>
       /CNH|HABILITA/i.test(d('Tipo de Documento de Identificação'))
         ? options.find((option) => /TR[AÂ]NSITO|DETRAN/i.test(option.text))
@@ -534,7 +550,9 @@ class Filler {
           ? options.find((option) => /SEGURAN[ÇC]A P[ÚU]BLICA|^SSP\b/i.test(option.text))
           : undefined,
     );
-    await this.select('UF do Documento', { label: '^UF$', after: '^[ÓO]rg[ãa]o Emissor$' });
+    if (!foreignId) {
+      await this.select('UF do Documento', { label: '^UF$', after: '^[ÓO]rg[ãa]o Emissor$' });
+    }
     await this.text('Data da 1ª Habilitação', { label: '^Data 1[ªa°o]? ?Habilita' }, 0, false);
     await this.text('Data de Emissão', { label: '^Data de Emiss[ãa]o$' });
     await this.text('Data Fim Validade', { label: '^Data Fim Validade$' }, 0, false);
@@ -1198,6 +1216,15 @@ export function toCaixaName(value: string): string {
 }
 
 /** "RG", "RG - REGISTRO GERAL", "CARTEIRA DE IDENTIDADE"... (não CNH, RIC nem passaporte). */
+/** Documento de estrangeiro: RNE, CRNM/RNM, "carteira de identidade estrangeira", "registro nacional migratório". */
+export function isForeignIdentityCard(value: string): boolean {
+  const text = value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  return /ESTRANGEIR|MIGRATORI|(^|[^A-Z])(RNE|CRNM|RNM)([^A-Z]|$)/.test(text);
+}
+
 export function isIdentityCard(value: string): boolean {
   const text = value
     .normalize('NFD')

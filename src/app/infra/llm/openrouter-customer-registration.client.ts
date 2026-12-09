@@ -107,6 +107,7 @@ export class OpenRouterCustomerRegistrationClient
       'Use contrato de trabalho/CTPS para ocupação, empregador/fonte pagadora, CNPJ, data de admissão, remuneração e município/UF do vínculo.',
       'Use holerite para renda bruta, renda líquida, cargo/ocupação, empregador, CNPJ e data de admissão.',
       'Quando a renda vier de holerite/contracheque, preencha Documento de Comprovante de Renda com CONTRACHEQUE/HOLLERITH e Data do Comprovante de Renda com o mês/ano de referência do holerite no formato MM/AAAA.',
+      'Documento de estrangeiro (RNE, CRNM/RNM, carteira de registro nacional migratório): preencha Tipo de Documento de Identificação com CARTEIRA DE IDENTIDADE ESTRANGEIRA e Órgão Emissor com POLÍCIA FEDERAL.',
       'Use comprovante de residência para CEP, logradouro, endereço, número, complemento, bairro, município, UF e mês/ano do comprovante.',
       'Se o documento for RG, o número principal de identidade geralmente aparece no topo, e órgão/UF podem aparecer como SSP/SP ou IIRGD/SSP.SP.',
       'Preencha CPF do Cônjuge somente com o CPF do cônjuge (certidão de casamento ou documento do cônjuge); nunca repita o CPF da pessoa cliente.',
