@@ -209,6 +209,8 @@ export function buildApp(): WhatsAppController {
     logger,
     caixaAgreementLetter,
   );
+  // Agência respondeu "Desbloquear cadastro" dizendo que desbloqueou: volta para Em análise e tenta de novo.
+  proposalEmailReplySyncService.setReplyListener((reply) => caixaRegistrationService.handleAgencyReply(reply));
   const caixaRegistrationRoutes = new CaixaRegistrationHttpRoutes(
     {
       robotApiKey: env.caixaRobotApiKey,
