@@ -7,7 +7,8 @@ import { ProposalEmailReplySyncService } from './proposal-email-reply-sync.servi
 
 /** Mesmo endereço dos modelos de e-mail da proposta no site. */
 export const AGENCY_EMAIL = 'ag4551ce03@caixa.gov.br';
-export const AGREEMENT_LETTER_SUBJECT = 'Cancelar convênio';
+/** Mesmo assunto e texto do modelo "Desbloquear Cadastro" do site (pedido do escritório). */
+export const AGREEMENT_LETTER_SUBJECT = 'Desbloquear cadastro';
 
 /** O robô devolve isto quando a Caixa avisa que o cliente está com outro convênio. */
 export function isOtherAgreementBlock(message: string | null | undefined): boolean {
@@ -23,17 +24,7 @@ export function isAgreementLetter(document: Pick<ProposalDocument, 'originalFile
 }
 
 export function buildAgreementLetterText(clientName: string, clientCpf: string): string {
-  return [
-    'Bom dia,',
-    '',
-    clientName.toUpperCase(),
-    clientCpf,
-    '',
-    'Segue carta de cancelamento para liberar o cadastro (cliente atendido por outro convênio).',
-    '',
-    'At,',
-    'Rafael Ribeiro',
-  ].join('\n');
+  return `Bom Dia,\n\n${clientName}\n${clientCpf}\n\nAt,\nRafael Ribeiro`;
 }
 
 /**
@@ -65,8 +56,12 @@ export class CaixaAgreementLetterService {
         return ' Não enviei a carta de cancelamento: proposta não encontrada.';
       }
 
+      // Já enviado: e-mail "Desbloquear cadastro" com a carta em anexo (ou o antigo "Cancelar convênio").
       const alreadySent = proposal.comments.find(
-        (comment) => comment.scope === 'email' && comment.message.includes(`"${AGREEMENT_LETTER_SUBJECT}"`),
+        (comment) =>
+          comment.scope === 'email' &&
+          (comment.message.includes('"Cancelar convênio"') ||
+            (comment.message.includes(`"${AGREEMENT_LETTER_SUBJECT}"`) && /Anexos:.*(carta|cancel)/i.test(comment.message))),
       );
 
       if (alreadySent) {

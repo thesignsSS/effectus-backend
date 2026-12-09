@@ -70,10 +70,11 @@ describe('carta de cancelamento (cliente com outro convênio)', () => {
     expect(email.send).toHaveBeenCalledTimes(1);
     const sent = email.send.mock.calls[0][0];
     expect(sent.to).toEqual([AGENCY_EMAIL]);
-    expect(sent.subject).toBe('Cancelar convênio');
-    expect(sent.text).toContain('CELIMARA DA SILVA FARIAS\n07648924366');
+    expect(sent.subject).toBe('Desbloquear cadastro');
+    // Mesmo texto do modelo "Desbloquear Cadastro" do site.
+    expect(sent.text).toBe('Bom Dia,\n\nCelimara da Silva Farias\n07648924366\n\nAt,\nRafael Ribeiro');
     expect(sent.attachments.map((a: { filename: string }) => a.filename)).toEqual(['Carta de cancelamento.pdf']);
-    expect(replySync.trackSent).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'p1', subject: 'Cancelar convênio' }));
+    expect(replySync.trackSent).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'p1', subject: 'Desbloquear cadastro' }));
     expect(proposalStore.appendAuditComment).toHaveBeenCalledWith(
       expect.objectContaining({ scope: 'email', actorName: 'Robô CAIXA', attachments: [{ id: 'd2', filename: 'Carta de cancelamento.pdf' }] }),
     );
@@ -109,12 +110,27 @@ describe('carta de cancelamento (cliente com outro convênio)', () => {
 
   it('não manda de novo se já foi enviada', async () => {
     const { service, email } = setup({
-      comments: [{ scope: 'email', createdAt: '2026-12-08T15:00:00Z', message: 'E-mail "Cancelar convênio" enviado para "x".' }],
+      comments: [
+        {
+          scope: 'email',
+          createdAt: '2026-12-08T15:00:00Z',
+          message: 'E-mail "Desbloquear cadastro" enviado para "x". Anexos: "CARTA CANCELAMENTO CELIMARA.pdf".',
+        },
+      ],
     });
     const info = await service.sendForProposal('p1');
 
     expect(email.send).not.toHaveBeenCalled();
     expect(info).toContain('já foi enviada');
+  });
+
+  it('"Desbloquear cadastro" mandado antes sem carta (outro motivo) não impede o envio', async () => {
+    const { service, email } = setup({
+      comments: [{ scope: 'email', createdAt: '2026-12-01T15:00:00Z', message: 'E-mail "Desbloquear cadastro" enviado para "x".' }],
+    });
+    await service.sendForProposal('p1');
+
+    expect(email.send).toHaveBeenCalledTimes(1);
   });
 
   it('falha no envio vira aviso, sem derrubar o resultado do robô', async () => {
