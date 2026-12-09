@@ -31,6 +31,8 @@ function setup(
     status?: string;
     /** Texto lido do documento anexado (null = não deu para ler). */
     readText?: string | null;
+    /** Resposta da IA ao olhar o documento (undefined = IA indisponível). */
+    aiSays?: boolean;
   } = {},
 ) {
   const proposal = {
@@ -60,6 +62,7 @@ function setup(
         : { text: options.readText, visionInputs: [] },
     ),
   };
+  const classifier = { isAgreementLetter: vi.fn(async () => options.aiSays) };
   const service = new CaixaAgreementLetterService(
     proposalStore as never,
     storage as never,
@@ -68,8 +71,9 @@ function setup(
     notifications as never,
     logger as never,
     reader as never,
+    classifier as never,
   );
-  return { service, proposalStore, storage, email, replySync, notifications, reader };
+  return { service, proposalStore, storage, email, replySync, notifications, reader, classifier };
 }
 
 describe('carta de cancelamento (cliente com outro convênio)', () => {
@@ -242,5 +246,56 @@ describe('carta anexada pelo corretor', () => {
     expect(looksLikeAgreementLetter('SOLICITAÇÃO DE CANCELAMENTO - Convênio CAIXA AQUI')).toBe(true);
     expect(looksLikeAgreementLetter('Certidão de nascimento')).toBe(false);
     expect(looksLikeAgreementLetter('Cancelamento de cartão de crédito')).toBe(false);
+  });
+});
+
+describe('carta: IA olha a foto e renomear também conta', () => {
+  const waiting = { scope: null, createdAt: '2026-12-09T10:00:00Z', message: MISSING_LETTER_PENDING_REASON };
+  const photo = [{ storageLocation: 'pasta/WhatsApp Image.jpeg', originalFilename: 'WhatsApp Image.jpeg', buffer: Buffer.from('x') }];
+
+  it('foto de carta escrita à mão (OCR não lê): a IA reconhece e a carta vai para a agência', async () => {
+    const { service, email, classifier } = setup({
+      comments: [waiting],
+      documents: [doc('d1', 'RG.pdf'), doc('d3', 'WhatsApp Image.jpeg')],
+      readText: null,
+      aiSays: true,
+    });
+    await service.onDocumentsAdded('p1', photo);
+
+    expect(classifier.isAgreementLetter).toHaveBeenCalledTimes(1);
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(email.send.mock.calls[0][0].attachments.map((a: { filename: string }) => a.filename)).toEqual(['WhatsApp Image.jpeg']);
+  });
+
+  it('a IA diz que não é a carta: não manda nem comenta', async () => {
+    const { service, email, proposalStore } = setup({
+      comments: [waiting],
+      documents: [doc('d3', 'WhatsApp Image.jpeg')],
+      readText: null,
+      aiSays: false,
+    });
+    await service.onDocumentsAdded('p1', photo);
+
+    expect(email.send).not.toHaveBeenCalled();
+    expect(proposalStore.appendAuditComment).not.toHaveBeenCalled();
+  });
+
+  it('renomeou para "Carta de cancelamento": manda a carta pelo nome novo', async () => {
+    const renamed = { ...doc('d3', 'WhatsApp Image.jpeg'), displayName: 'Carta de cancelamento' };
+    const { service, email } = setup({ comments: [waiting], documents: [doc('d1', 'RG.pdf'), renamed] });
+    await service.onDocumentRenamed('p1', 'Carta de cancelamento');
+
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(email.send.mock.calls[0][0].attachments.map((a: { filename: string }) => a.filename)).toEqual(['WhatsApp Image.jpeg']);
+  });
+
+  it('renomear para outro nome, ou sem a proposta esperar a carta: não faz nada', async () => {
+    const waitingSetup = setup({ comments: [waiting] });
+    await waitingSetup.service.onDocumentRenamed('p1', 'RG frente');
+    expect(waitingSetup.proposalStore.getById).not.toHaveBeenCalled();
+
+    const notWaiting = setup({ documents: [doc('d3', 'Carta.pdf')] });
+    await notWaiting.service.onDocumentRenamed('p1', 'Carta');
+    expect(notWaiting.email.send).not.toHaveBeenCalled();
   });
 });

@@ -95,7 +95,7 @@ export class FormSubmissionHttpServer {
     private readonly proposalEmailReplySyncService: ProposalEmailReplySyncService,
     private readonly logger: Logger,
     private readonly caixaRegistrationRoutes?: CaixaRegistrationHttpRoutes,
-    private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'onDocumentsAdded'>,
+    private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'onDocumentsAdded' | 'onDocumentRenamed'>,
   ) {}
 
   start(): void {
@@ -2594,6 +2594,11 @@ export class FormSubmissionHttpServer {
         documentId,
         displayName,
       });
+
+      // Renomeado para "carta…" numa proposta esperando a carta: vai para a agência.
+      if (this.agreementLetter) {
+        setImmediate(() => void this.agreementLetter?.onDocumentRenamed(proposalId, displayName));
+      }
 
       this.sendJson(response, 200, { ok: true });
     } catch (error) {

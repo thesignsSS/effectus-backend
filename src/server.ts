@@ -39,6 +39,7 @@ import { WhatsAppService } from './app/services/whatsapp.service.js';
 import { GenerateCustomerRegistrationReportUseCase } from './app/use-cases/generate-customer-registration-report.usecase.js';
 import { ProcessAdditionalInfoUseCase } from './app/use-cases/process-additional-info.usecase.js';
 import { ExtractDocumentInfoUseCase } from './app/use-cases/extract-document-info.usecase.js';
+import { OpenRouterAgreementLetterClassifier } from './app/infra/llm/openrouter-agreement-letter.classifier.js';
 import { ProcessIncomingDocumentUseCase } from './app/use-cases/process-incoming-document.usecase.js';
 import { ProcessFormSubmissionUseCase } from './app/use-cases/process-form-submission.usecase.js';
 import { ProcessEngineeringRequestUseCase } from './app/use-cases/process-engineering-request.usecase.js';
@@ -176,6 +177,14 @@ export function buildApp(): WhatsAppController {
     notificationService,
     logger,
     extractDocumentInfo,
+    new OpenRouterAgreementLetterClassifier(
+      {
+        apiKey: env.openRouterApiKey,
+        model: env.openRouterModel,
+        baseUrl: env.openRouterBaseUrl,
+      },
+      logger,
+    ),
   );
   const caixaRegistrationService = new CaixaRegistrationService(
     {
