@@ -174,10 +174,12 @@ const rg = await rodar('novo', false, {
   ...dados,
   'Nome do Cliente Completo': 'josé wuarliton lima rodrigues',
   'Tipo de Documento de Identificação': 'RG - REGISTRO GERAL',
+  'Órgão Emissor': 'PEFOCE',
 });
 assert.equal(rg.resultado.status, 'completed', rg.resultado.message);
 assert.equal(rg.registro.campos.tipoDoc, '1');
 assert.equal(rg.registro.campos.subtipoDoc, '1');
+assert.equal(rg.registro.campos.orgao, '2', 'RG com PEFOCE: Secretaria de Segurança Pública');
 assert.equal(rg.registro.campos.nome, 'JOSE WUARLITON LIMA RODRIGUES');
 assert.equal(toCaixaName("Maria d'Ávila  Conceição"), 'MARIA DAVILA CONCEICAO');
 assert.equal(isIdentityCard('RG'), true);

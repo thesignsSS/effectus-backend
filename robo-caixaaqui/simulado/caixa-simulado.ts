@@ -107,7 +107,7 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
     <tr><td>Tipo de<br>Documento de<br>Identificação</td><td colspan="3"><select name="tipoDoc" onchange="document.getElementById('linhaSubtipo').style.display = this.options[this.selectedIndex].text === 'DOCUMENTO DE IDENTIFICAÇÃO' ? '' : 'none'">${opcoes(['DOCUMENTO DE IDENTIFICAÇÃO', 'RIC - REGISTRO DE IDENTIDADE CIVIL', 'PASSAPORTE', 'CNH - CARTEIRA NACIONAL DE HABILITAÇÃO'])}</select></td></tr>
     <tr id="linhaSubtipo" style="display:none"><td>Subtipo do<br>Documento</td><td colspan="3"><select name="subtipoDoc">${opcoes(['CARTEIRA DE IDENTIDADE', 'CARTEIRA FUNCIONAL'])}</select></td></tr>
     <tr><td>Número da<br>Carteira<br>Nacional de<br>Habilitação</td><td colspan="3"><input name="numDoc"${aoSairDoDocumento}></td></tr>
-    <tr><td>Órgão Emissor</td><td colspan="3"><select name="orgao">${opcoes(['ÓRGÃO DE TRÂNSITO', 'SSP'])}</select></td></tr>
+    <tr><td>Órgão Emissor</td><td colspan="3"><select name="orgao">${opcoes(['ÓRGÃO DE TRÂNSITO', 'SECRETARIA DE SEGURANÇA PÚBLICA'])}</select></td></tr>
     <tr><td>UF</td><td colspan="3"><select name="ufDoc">${opcoes(['CE', 'SP'])}</select></td></tr>
     <tr><td>Data 1ª<br>Habilitação</td><td colspan="3"><input name="primeiraHab"></td></tr>
     <tr><td>Data de<br>Emissão</td><td><input name="emissao"></td><td>Data Fim<br>Validade</td><td><input name="validade"></td></tr>
