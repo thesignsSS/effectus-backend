@@ -27,6 +27,24 @@ lugar.
    - Deixe `DRY_RUN=true` até conferir os primeiros cadastros.
 4. Dê dois cliques em `iniciar-robo.bat`. Na primeira vez ele instala o que
    precisa.
+5. Para o robô abrir sozinho quando o Windows ligar, dê dois cliques em
+   `instalar-inicio-automatico.bat` (uma vez só). Ele põe um atalho na pasta
+   "Inicializar" do Windows. Para desfazer: `remover-inicio-automatico.bat`.
+
+### Computador sempre ligado
+
+- **Reabre sozinho:** se o robô fechar por erro, queda de internet ou porque
+  alguém fechou o Chrome dele, o `iniciar-robo.bat` abre de novo em 30 segundos.
+  Para desligar de vez, feche a janela preta.
+- **Login no Windows:** o robô só abre depois que o usuário entra no Windows
+  (o Chrome precisa de uma área de trabalho). Para ele voltar sozinho depois de
+  queda de energia ou atualização do Windows, configure o Windows desse
+  computador para entrar automaticamente no usuário e para não suspender
+  (Configurações → Sistema → Energia → "Nunca"). No BIOS, se tiver, ligue
+  "ligar após queda de energia" (Restore on AC power loss).
+- **Login no CAIXA Aqui:** depois de reiniciar, qualquer admin entra pelo site
+  (Propostas → "Entrar no CAIXA Aqui").
+- **Um robô só:** não deixe o robô aberto em dois computadores ao mesmo tempo.
 
 ## Uso no dia a dia
 
