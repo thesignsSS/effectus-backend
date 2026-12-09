@@ -82,8 +82,10 @@ function firstName(value: string | undefined): string {
 
 /**
  * CPF que a Caixa já conhece abre antes a tela "Identificação Positiva"
- * (ex.: primeiro nome do pai e número da CNH). O robô responde com os dados
- * do cadastro e clica em Consultar. Só consulta: não grava nada na Caixa.
+ * (ex.: primeiro nome do pai e número da CNH ou da identidade). O robô
+ * responde o que sabe com os dados do cadastro, deixa em branco o resto
+ * (pergunta nova ou dado vazio) e clica em Consultar: a Caixa costuma liberar
+ * assim mesmo (pedido do escritório, 09/12/2026). Só consulta: não grava nada na Caixa.
  * Devolve um resultado quando não dá para seguir; `null` para continuar.
  */
 async function passPositiveIdentification(
@@ -95,7 +97,7 @@ async function passPositiveIdentification(
     return null;
   }
 
-  let answered = 0;
+  const blank: string[] = [];
 
   for (const question of POSITIVE_IDENTIFICATION_QUESTIONS) {
     if ((await markControls(page, question.key, question.query)) === 0) {
@@ -104,26 +106,19 @@ async function passPositiveIdentification(
 
     const answer = question.answer(data);
 
-    if (!answer) {
-      return {
-        status: 'needs_review',
-        message: `A Caixa pediu a Identificação Positiva (${question.name}), mas esse dado está vazio no cadastro. Preencha no site e envie de novo.`,
-      };
+    if (answer) {
+      await page.locator(`[data-robo="${question.key}#0"]`).fill(answer);
+    } else {
+      blank.push(question.name);
     }
-
-    await page.locator(`[data-robo="${question.key}#0"]`).fill(answer);
-    answered += 1;
   }
 
   const unknown = await page
     .locator('input[type=text]:visible:not([data-robo]), input:not([type]):visible:not([data-robo])')
     .count();
 
-  if (answered === 0 || unknown > 0) {
-    return {
-      status: 'needs_review',
-      message: 'A Caixa pediu a Identificação Positiva com uma pergunta que o robô não conhece. Responda no CAIXA Aqui.',
-    };
+  if (unknown > 0) {
+    blank.push(unknown === 1 ? 'uma pergunta nova' : `${unknown} perguntas novas`);
   }
 
   const dialogsBefore = dialogs.length;
@@ -139,7 +134,9 @@ async function passPositiveIdentification(
     const reason = findErrorMessage(dialogs.slice(dialogsBefore));
     return {
       status: 'needs_review',
-      message: `A Caixa não aceitou a Identificação Positiva (pai/CNH do cadastro)${reason ? `: ${reason}` : ''}. Confira os dados no site.`,
+      message: `A Caixa não aceitou a Identificação Positiva${
+        blank.length ? ` (ficou em branco: ${blank.join(', ')})` : ' (dados do cadastro)'
+      }${reason ? `: ${reason}` : ''}. Responda no CAIXA Aqui ou confira os dados no site.`,
     };
   }
 

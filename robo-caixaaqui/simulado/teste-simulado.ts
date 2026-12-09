@@ -157,9 +157,17 @@ assert.equal(recusado.resultado.status, 'needs_review');
 assert.match(recusado.resultado.message, /não aceitou a Identificação Positiva/);
 assert.equal(recusado.registro.concluido, false);
 
+// Dado vazio: deixa em branco, aperta Consultar; se a Caixa recusar, diz o que ficou em branco.
 const semPai = await rodar('identificacao_positiva', false, { ...dados, 'Nome do Pai': '' });
+assert.equal(semPai.registro.campos.identificacao, '|01234567890');
 assert.equal(semPai.resultado.status, 'needs_review');
-assert.match(semPai.resultado.message, /primeiro nome do pai/);
+assert.match(semPai.resultado.message, /ficou em branco: primeiro nome do pai/);
+
+// 09/12/2026: "Número da Identidade" (pergunta nova): responde o pai, deixa em branco e aperta Consultar.
+const identidade = await rodar('identificacao_identidade', false);
+assert.equal(identidade.registro.campos.identificacao, 'JOSE|');
+assert.equal(identidade.resultado.status, 'completed', identidade.resultado.message);
+assert.equal(identidade.registro.concluido, true);
 
 // PROP-580: sair do número do documento recarrega a página antes do Órgão Emissor.
 const postback = await rodar('postback_documento', false);
