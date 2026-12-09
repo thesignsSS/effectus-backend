@@ -22,6 +22,7 @@ import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js'
 import { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
 import { GenerateCustomerRegistrationReportUseCase } from '../use-cases/generate-customer-registration-report.usecase.js';
 import { getFileExtension } from '../utils/file-validator.js';
+import { CaixaAgreementLetterService, isOtherAgreementBlock } from './caixa-agreement-letter.service.js';
 import { NotificationService } from './notification.service.js';
 import { OneDriveService } from './onedrive.service.js';
 import { RemittanceDocumentReading } from './remittance-session.service.js';
@@ -77,6 +78,7 @@ export class CaixaRegistrationService {
     private readonly registrationExtractor: GenerateCustomerRegistrationReportUseCase,
     private readonly notificationService: NotificationService,
     private readonly logger: Logger,
+    private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'sendForProposal'>,
   ) {}
 
   get enabled(): boolean {
@@ -311,9 +313,15 @@ export class CaixaRegistrationService {
       });
     }
 
+    // Cliente atendido por outro convênio: manda a carta de cancelamento para a agência.
+    const letterInfo =
+      input.status === 'blocked' && this.agreementLetter && isOtherAgreementBlock(input.message)
+        ? await this.agreementLetter.sendForProposal(job.proposalId)
+        : '';
+
     const updated = await this.store.update(job.id, {
       status: input.status,
-      resultMessage: input.message,
+      resultMessage: `${input.message}${letterInfo}`,
       screenshotPath,
       finishedAt: new Date().toISOString(),
     });
@@ -515,10 +523,15 @@ export class CaixaRegistrationService {
         title: 'Cliente já tinha cadastro na CAIXA',
         message: `${who}${ref} já tinha cadastro no CAIXA Aqui. O robô não alterou nada.`,
       },
-      blocked: {
-        title: 'Cadastro CAIXA bloqueado',
-        message: `O cadastro de ${who}${ref} está bloqueado no CAIXA Aqui. Use o modelo "Desbloquear Cadastro".`,
-      },
+      blocked: isOtherAgreementBlock(job.resultMessage)
+        ? {
+            title: 'Cadastro CAIXA: cliente com outro convênio',
+            message: `${who}${ref} está sendo atendido por outro convênio no CAIXA Aqui.${job.resultMessage?.split('liberar o cadastro.')[1] ?? ''}`,
+          }
+        : {
+            title: 'Cadastro CAIXA bloqueado',
+            message: `O cadastro de ${who}${ref} está bloqueado no CAIXA Aqui. Use o modelo "Desbloquear Cadastro".`,
+          },
       failed: {
         title: 'Cadastro CAIXA falhou',
         message: `O cadastro de ${who}${ref} não foi concluído: ${job.resultMessage ?? 'erro desconhecido'}.`,

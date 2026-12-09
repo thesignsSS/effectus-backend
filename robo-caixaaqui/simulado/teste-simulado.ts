@@ -261,6 +261,14 @@ assert.equal(toMoney("0,00"), "0,00");
   assert.equal(renda.registro.campos.rendaInformal, "4000,00", "PROP-582: 4000 não pode virar 40,00");
 }
 
+// PROP-581: cliente atendido por outro convênio. O robô não responde ao aviso e devolve bloqueado.
+{
+  const convenio = await rodar('outro_convenio', false);
+  assert.equal(convenio.resultado.status, 'blocked', convenio.resultado.message);
+  assert.match(convenio.resultado.message, /outro convênio/);
+  assert.equal(convenio.registro.concluido, false);
+}
+
 // Data do comprovante: só os 2 últimos meses valem na Caixa.
 {
   const hoje = new Date(2026, 11, 8); // 08/12/2026

@@ -158,8 +158,15 @@ async function passPositiveIdentification(
  */
 export async function registerClient(page: Page, job: RobotJob, dryRun: boolean): Promise<CadastroResult> {
   const dialogs: string[] = [];
-  const onDialog = (dialog: { message(): string; accept(): Promise<void> }) => {
+  const onDialog = (dialog: { message(): string; type(): string; accept(): Promise<void>; dismiss(): Promise<void> }) => {
     dialogs.push(dialog.message());
+
+    // Pergunta que cancela algo (ex.: atendimento de outro convênio): responde NÃO.
+    if (dialog.type() === 'confirm' && /cancelar|excluir|encerrar/i.test(dialog.message())) {
+      void dialog.dismiss().catch(() => undefined);
+      return;
+    }
+
     void dialog.accept().catch(() => undefined);
   };
   page.on('dialog', onDialog);
@@ -227,6 +234,13 @@ async function runCadastro(
   // Formulário que já vem com dados (a Caixa conhece o CPF, mas o cadastro
   // está incompleto): o robô completa o que falta e atualiza o que difere.
   // Campo que a Caixa tem e o site não tem fica como está.
+  // "Este cliente já está sendo atendido por outro convênio. Deseja cancelar...?"
+  // O robô não responde (SIM cancelaria o atendimento do outro convênio): devolve
+  // bloqueado e o servidor manda a carta de cancelamento para a agência.
+  if (await servedByOtherAgreement(page, dialogs)) {
+    return { status: 'blocked', message: OTHER_AGREEMENT_MESSAGE };
+  }
+
   const prefilled = await looksAlreadyRegistered(page);
   const prefilledNote = prefilled ? ' O CPF já tinha dados no CAIXA Aqui: o robô completou e atualizou.' : '';
   const prefilledInfo = prefilled ? ' O CPF já tinha dados no CAIXA Aqui.' : '';
@@ -368,6 +382,25 @@ function findLine(text: string, regex: RegExp): string | undefined {
     .split('\n')
     .map((line) => line.trim())
     .find((line) => line.length > 3 && line.length < 400 && regex.test(line));
+}
+
+/** Texto que o servidor reconhece para mandar a carta de cancelamento à agência. */
+export const OTHER_AGREEMENT_MESSAGE =
+  'Cliente já está sendo atendido por outro convênio no CAIXA Aqui. É preciso a carta de cancelamento para a agência liberar o cadastro.';
+
+const OTHER_AGREEMENT = /atendid[oa] por outro conv[eê]nio/i;
+
+/** O aviso aparece numa janela da própria página ao abrir o formulário: confere duas vezes (0,5 s). */
+async function servedByOtherAgreement(page: Page, dialogs: string[]): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (dialogs.some((message) => OTHER_AGREEMENT.test(message)) || OTHER_AGREEMENT.test(await bodyText(page))) {
+      return true;
+    }
+
+    await page.waitForTimeout(500);
+  }
+
+  return false;
 }
 
 function findBlockedMessage(text: string, dialogs: string[]): string | undefined {

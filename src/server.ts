@@ -17,6 +17,7 @@ import { SupabaseProposalStore } from './app/infra/supabase/supabase-proposal.st
 import { SupabaseNotificationStore } from './app/infra/supabase/supabase-notification.store.js';
 import { SupabaseCaixaRegistrationStore } from './app/infra/supabase/supabase-caixa-registration.store.js';
 import { CaixaRegistrationHttpRoutes } from './app/infra/http/caixa-registration-http.routes.js';
+import { CaixaAgreementLetterService } from './app/services/caixa-agreement-letter.service.js';
 import { CaixaRegistrationService } from './app/services/caixa-registration.service.js';
 import { SupabaseChatStore } from './app/infra/supabase/supabase-chat.store.js';
 import { SupabaseStorageClient } from './app/infra/supabase/supabase-storage.client.js';
@@ -188,6 +189,14 @@ export function buildApp(): WhatsAppController {
     generateCustomerRegistrationReport,
     notificationService,
     logger,
+    new CaixaAgreementLetterService(
+      proposalStore,
+      oneDriveService,
+      gmailSmtpEmailService,
+      proposalEmailReplySyncService,
+      notificationService,
+      logger,
+    ),
   );
   const caixaRegistrationRoutes = new CaixaRegistrationHttpRoutes(
     {

@@ -12,7 +12,9 @@ export type Cenario =
   | 'sessao_cai_no_formulario'
   | 'identificacao_positiva'
   /** Sair do número do documento recarrega a página (postback), como na PROP-580. */
-  | 'postback_documento';
+  | 'postback_documento'
+  /** Formulário abre com o aviso de cliente atendido por outro convênio (PROP-581). */
+  | 'outro_convenio';
 
 /** Depois do postback, a página volta com os valores que o formulário enviou. */
 const restaurarValores = `<script>
@@ -258,6 +260,13 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
 
         if (cenario === 'identificacao_positiva') {
           return html(identificacaoPositiva());
+        }
+
+        if (cenario === 'outro_convenio') {
+          const aviso =
+            '<div id="modal"><p>Este cliente já está sendo atendido por outro convênio.<br>Deseja cancelar avaliações de risco ou propostas válidas a pedido do cliente?</p>' +
+            '<button type="button" onclick="document.title=\x27cancelou\x27">SIM</button><button type="button">NÃO</button></div>';
+          return html(parte1(true).replace('<form', `${aviso}<form`));
         }
 
         return html(parte1(cenario === 'ja_cadastrado', cenario === 'postback_documento' ? 'envia' : 'nao'));

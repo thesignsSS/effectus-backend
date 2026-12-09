@@ -1,0 +1,127 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  AGENCY_EMAIL,
+  CaixaAgreementLetterService,
+  isAgreementLetter,
+  isOtherAgreementBlock,
+  MISSING_LETTER_PENDING_REASON,
+} from '../../src/app/services/caixa-agreement-letter.service.js';
+
+const doc = (id: string, originalFilename: string) => ({
+  id,
+  filename: originalFilename,
+  originalFilename,
+  displayName: originalFilename,
+  contentType: 'application/pdf',
+  sizeBytes: 10,
+  uploadedAt: '2026-12-08T10:00:00Z',
+  uploadedByUserId: null,
+  uploadedByName: 'Corretor',
+  isUploadedByProposalOwner: true,
+  storageLocation: `pasta/${originalFilename}`,
+  documentScope: 'proposal' as const,
+});
+
+function setup(options: { documents?: ReturnType<typeof doc>[]; comments?: unknown[]; admins?: string[]; status?: string } = {}) {
+  const proposal = {
+    status: options.status ?? 'em_analise',
+    client: { name: 'Celimara da Silva Farias', cpf: '07648924366', phone: '', email: '' },
+    comments: options.comments ?? [],
+    documents: options.documents ?? [doc('d1', 'RG.pdf'), doc('d2', 'Carta de cancelamento.pdf')],
+    emailDocuments: [doc('e1', 'carta resposta agencia.pdf')],
+  };
+  const proposalStore = {
+    getById: vi.fn(async () => proposal),
+    appendAuditComment: vi.fn(async () => undefined),
+    update: vi.fn(async () => ({ effects: { proposalCode: 'PROP-581', brokerUserId: 'broker-1', statusChangedTo: 'pendente' } })),
+  };
+  const storage = { download: vi.fn(async () => Buffer.from('pdf')) };
+  const email = { send: vi.fn(async () => ['<id@x>']) };
+  const replySync = { trackSent: vi.fn(async () => undefined) };
+  const notifications = {
+    listAdminUserIds: vi.fn(async () => options.admins ?? ['admin-1']),
+    notifyBrokerAboutStatusChanged: vi.fn(async () => []),
+  };
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+  const service = new CaixaAgreementLetterService(
+    proposalStore as never,
+    storage as never,
+    email as never,
+    replySync as never,
+    notifications as never,
+    logger as never,
+  );
+  return { service, proposalStore, storage, email, replySync, notifications };
+}
+
+describe('carta de cancelamento (cliente com outro convênio)', () => {
+  it('reconhece o bloqueio e o arquivo da carta', () => {
+    expect(isOtherAgreementBlock('Cliente já está sendo atendido por outro convênio no CAIXA Aqui.')).toBe(true);
+    expect(isOtherAgreementBlock('Cliente com restrição: CADASTRO BLOQUEADO.')).toBe(false);
+    expect(isAgreementLetter(doc('1', 'Carta Cancelamento Celimara.PDF'))).toBe(true);
+    expect(isAgreementLetter(doc('1', 'cancelamento.jpg'))).toBe(true);
+    expect(isAgreementLetter(doc('1', 'RG frente.pdf'))).toBe(false);
+  });
+
+  it('envia a carta para a agência, acompanha a resposta e registra no histórico', async () => {
+    const { service, email, replySync, proposalStore } = setup();
+    const info = await service.sendForProposal('p1');
+
+    expect(email.send).toHaveBeenCalledTimes(1);
+    const sent = email.send.mock.calls[0][0];
+    expect(sent.to).toEqual([AGENCY_EMAIL]);
+    expect(sent.subject).toBe('Cancelar convênio');
+    expect(sent.text).toContain('CELIMARA DA SILVA FARIAS\n07648924366');
+    expect(sent.attachments.map((a: { filename: string }) => a.filename)).toEqual(['Carta de cancelamento.pdf']);
+    expect(replySync.trackSent).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'p1', subject: 'Cancelar convênio' }));
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: 'email', actorName: 'Robô CAIXA', attachments: [{ id: 'd2', filename: 'Carta de cancelamento.pdf' }] }),
+    );
+    expect(info).toContain('Carta de cancelamento enviada');
+  });
+
+  it('sem carta nos documentos: não envia, põe em Pendente pedindo a carta e avisa o corretor', async () => {
+    const { service, email, proposalStore, notifications } = setup({ documents: [doc('d1', 'RG.pdf')] });
+    const info = await service.sendForProposal('p1');
+
+    expect(email.send).not.toHaveBeenCalled();
+    expect(proposalStore.update).toHaveBeenCalledWith({
+      proposalId: 'p1',
+      brokerUserId: 'admin-1',
+      status: 'pendente',
+      pendingReason: MISSING_LETTER_PENDING_REASON,
+    });
+    expect(notifications.notifyBrokerAboutStatusChanged).toHaveBeenCalledWith(
+      expect.objectContaining({ brokerUserId: 'broker-1', nextStatus: 'pendente' }),
+    );
+    expect(info).toContain('a proposta foi para Pendente');
+  });
+
+  it('sem carta e já pendente: só acrescenta o pedido nos comentários', async () => {
+    const { service, proposalStore } = setup({ documents: [], status: 'pendente' });
+    await service.sendForProposal('p1');
+
+    expect(proposalStore.update).not.toHaveBeenCalled();
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledWith(
+      expect.objectContaining({ message: MISSING_LETTER_PENDING_REASON }),
+    );
+  });
+
+  it('não manda de novo se já foi enviada', async () => {
+    const { service, email } = setup({
+      comments: [{ scope: 'email', createdAt: '2026-12-08T15:00:00Z', message: 'E-mail "Cancelar convênio" enviado para "x".' }],
+    });
+    const info = await service.sendForProposal('p1');
+
+    expect(email.send).not.toHaveBeenCalled();
+    expect(info).toContain('já foi enviada');
+  });
+
+  it('falha no envio vira aviso, sem derrubar o resultado do robô', async () => {
+    const { service, email } = setup();
+    email.send.mockRejectedValueOnce(new Error('SMTP fora do ar'));
+    const info = await service.sendForProposal('p1');
+
+    expect(info).toContain('Não consegui enviar a carta de cancelamento (SMTP fora do ar)');
+  });
+});
