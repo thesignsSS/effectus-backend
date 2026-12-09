@@ -525,10 +525,14 @@ class Filler {
       label: '^N[úu]mero d[ao] (Carteira|Documento|RG|Registro|Identidade)',
     });
     // CNH é emitida pelo órgão de trânsito: se a leitura trouxe outro órgão, usa o de trânsito.
+    // RG com órgão que não está na lista (ex.: PEFOCE, IGP, SSP/CE): usa a Secretaria de
+    // Segurança Pública (PROP-586).
     await this.select('Órgão Emissor', { label: '^[ÓO]rg[ãa]o Emissor$' }, 0, (options) =>
       /CNH|HABILITA/i.test(d('Tipo de Documento de Identificação'))
         ? options.find((option) => /TR[AÂ]NSITO|DETRAN/i.test(option.text))
-        : undefined,
+        : /DOCUMENTO DE IDENTIFICA/i.test(d('Tipo de Documento de Identificação'))
+          ? options.find((option) => /SEGURAN[ÇC]A P[ÚU]BLICA|^SSP\b/i.test(option.text))
+          : undefined,
     );
     await this.select('UF do Documento', { label: '^UF$', after: '^[ÓO]rg[ãa]o Emissor$' });
     await this.text('Data da 1ª Habilitação', { label: '^Data 1[ªa°o]? ?Habilita' }, 0, false);
