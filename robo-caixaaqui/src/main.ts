@@ -4,9 +4,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { claimJob, reportResult, sendHeartbeat, type RobotState } from './api.js';
 import { isLoggedIn, keepAlive, registerClient } from './cadastro.js';
 import { CAIXA_BASE_URL, config, ROBOT_VERSION } from './config.js';
+import { runLiveView } from './live.js';
 
 const LOGIN_MESSAGE =
-  'Sessão do CAIXA Aqui fechada. Entre no CAIXA Aqui na janela do robô (computador do escritório).';
+  'Sessão do CAIXA Aqui fechada. Qualquer admin pode entrar pelo site (Propostas → "Entrar no CAIXA Aqui") ou na janela do robô.';
 
 function log(message: string, extra?: unknown): void {
   const time = new Date().toLocaleString('pt-BR');
@@ -52,6 +53,7 @@ async function main(): Promise<void> {
   let lastActivity = Date.now();
   let lastState: RobotState | null = null;
   let stopping = false;
+  let busy = false;
 
   const reportState = async (state: RobotState, message: string | null) => {
     try {
@@ -76,6 +78,9 @@ async function main(): Promise<void> {
   };
   process.on('SIGINT', () => void shutdown());
   context.on('close', () => void shutdown());
+
+  // Tela ao vivo no site: admins entram no CAIXA Aqui sem estar neste computador.
+  void runLiveView(page, () => busy, () => stopping);
 
   while (!stopping) {
     try {
@@ -102,8 +107,11 @@ async function main(): Promise<void> {
 
       const startedAt = Date.now();
       log(`Cadastrando ${job.clientName} (pedido ${job.id}, tentativa ${job.attempts}).`);
+      busy = true;
       await reportState('busy', `Cadastrando ${job.clientName}`);
-      const result = await registerClient(page, job, config.dryRun);
+      const result = await registerClient(page, job, config.dryRun).finally(() => {
+        busy = false;
+      });
       const screenshot = await screenshotBase64(page, job.id);
       lastActivity = Date.now();
 

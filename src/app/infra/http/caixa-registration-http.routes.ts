@@ -13,6 +13,7 @@ import {
   CaixaRegistrationService,
   caixaStatusLabel,
 } from '../../services/caixa-registration.service.js';
+import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
 
 export interface CaixaRegistrationRoutesConfig {
   /** Chave própria do robô (CAIXA_ROBOT_API_KEY); não é a chave do site. */
@@ -50,6 +51,7 @@ export class CaixaRegistrationHttpRoutes {
     private readonly profileStore: ProfileStore,
     private readonly proposalStore: ProposalStore,
     private readonly logger: Logger,
+    private readonly live: CaixaRobotLiveService = new CaixaRobotLiveService(),
   ) {}
 
   /** Devolve `true` quando a rota é desta área (respondida ou recusada). */
@@ -62,11 +64,16 @@ export class CaixaRegistrationHttpRoutes {
     const { pathname } = requestUrl;
     const method = request.method ?? 'GET';
     const isRobotRoute =
-      (method === 'POST' && (pathname === '/api/caixa-robot/heartbeat' || pathname === '/api/caixa-robot/claim')) ||
+      (method === 'POST' &&
+        (pathname === '/api/caixa-robot/heartbeat' ||
+          pathname === '/api/caixa-robot/claim' ||
+          pathname === '/api/caixa-robot/live/sync')) ||
       (method === 'POST' && ROBOT_RESULT_ROUTE.test(pathname));
     const isSiteRoute =
       PROPOSAL_ROUTE.test(pathname) ||
       (method === 'GET' && pathname === '/api/caixa-robot/status') ||
+      (method === 'GET' && pathname === '/api/caixa-robot/live') ||
+      (method === 'POST' && pathname === '/api/caixa-robot/live/input') ||
       (method === 'GET' && pathname === '/api/caixa-registrations/statuses');
 
     if (!isRobotRoute && !isSiteRoute) {
@@ -110,6 +117,20 @@ export class CaixaRegistrationHttpRoutes {
     response: ServerResponse,
   ): Promise<void> {
     const body = await this.readJsonBody(request);
+
+    if (requestUrl.pathname === '/api/caixa-robot/live/sync') {
+      const frame = body.frame as JsonObject | null | undefined;
+      const result = this.live.robotSync({
+        frame:
+          frame && typeof frame.image === 'string' && typeof frame.width === 'number' && typeof frame.height === 'number'
+            ? { image: frame.image, width: frame.width, height: frame.height }
+            : null,
+        operator: optionalString(body.operator),
+        busy: body.busy === true,
+      });
+      sendJson(response, 200, { ok: true, ...result });
+      return;
+    }
 
     if (requestUrl.pathname === '/api/caixa-robot/heartbeat') {
       const state = body.state;
@@ -176,7 +197,36 @@ export class CaixaRegistrationHttpRoutes {
 
     if (pathname === '/api/caixa-robot/status') {
       await this.requireAdmin(requiredParam(requestUrl, 'userId'));
-      sendJson(response, 200, { ok: true, robot: await this.service.getRobotStatusForSite() });
+      const robot = await this.service.getRobotStatusForSite();
+      sendJson(response, 200, { ok: true, robot: { ...robot, operator: this.live.currentOperator } });
+      return;
+    }
+
+    // Tela ao vivo do robô (entrar no CAIXA Aqui pelo site). Somente admin.
+    if (pathname === '/api/caixa-robot/live') {
+      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      sendJson(response, 200, { ok: true, live: this.live.view() });
+      return;
+    }
+
+    if (pathname === '/api/caixa-robot/live/input') {
+      const body = await this.readJsonBody(request);
+      await this.requireAdmin(requiredBodyString(body, 'userId'));
+      // Não registra o comando no log: pode ser a senha do operador.
+      let input;
+
+      try {
+        input = parseLiveInput(body.input);
+      } catch (error) {
+        throw new HttpError(400, error instanceof Error ? error.message : 'Comando inválido');
+      }
+
+      try {
+        this.live.queue(input);
+      } catch (error) {
+        throw new HttpError(409, error instanceof Error ? error.message : 'Robô indisponível');
+      }
+      sendJson(response, 200, { ok: true });
       return;
     }
 

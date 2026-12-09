@@ -62,3 +62,20 @@ export async function reportResult(input: {
     screenshotBase64: input.screenshotBase64,
   });
 }
+
+export type LiveInput =
+  | { type: 'click'; x: number; y: number }
+  | { type: 'text'; text: string }
+  | { type: 'key'; key: string }
+  | { type: 'scroll'; deltaY: number }
+  | { type: 'reload' };
+
+/** Tela ao vivo no site: manda a imagem (se alguém olha) e recebe cliques/teclas do admin. */
+export async function liveSync(input: {
+  frame: { image: string; width: number; height: number } | null;
+  operator: string | null;
+  busy: boolean;
+}): Promise<{ viewerActive: boolean; commands: LiveInput[] }> {
+  const payload = await call<{ viewerActive?: boolean; commands?: LiveInput[] }>('/caixa-robot/live/sync', input);
+  return { viewerActive: payload.viewerActive === true, commands: payload.commands ?? [] };
+}
