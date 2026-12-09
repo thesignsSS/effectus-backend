@@ -31,6 +31,19 @@ async function openBrowser(): Promise<{ context: BrowserContext; page: Page }> {
   return { context, page };
 }
 
+/** Página de erro do servidor da Caixa (fora do ar), em vez da tela de login. */
+const CAIXA_ERROR_PAGE =
+  /(^|s)(50[0-4])s*-|Service Unavailable|Bad Gateway|Gateway Time-?out|Internal Server Error|ERR_[A-Z_]+|n[ãa]o pode ser acessad|n[ãa]o est[áa] dispon[íi]vel/i;
+const ERROR_RELOAD_MS = 60_000;
+
+async function showsCaixaError(page: Page): Promise<boolean> {
+  const text = await page
+    .locator('body')
+    .innerText({ timeout: 3_000 })
+    .catch(() => '');
+  return text.length < 2_000 && CAIXA_ERROR_PAGE.test(text);
+}
+
 async function screenshotBase64(page: Page, jobId: string): Promise<string | undefined> {
   try {
     const buffer = await page.screenshot({ fullPage: true });
@@ -54,6 +67,7 @@ async function main(): Promise<void> {
   let lastState: RobotState | null = null;
   let stopping = false;
   let busy = false;
+  let lastErrorReload = 0;
 
   const reportState = async (state: RobotState, message: string | null) => {
     try {
@@ -86,6 +100,13 @@ async function main(): Promise<void> {
     try {
       // Sem sessão: não mexe na aba (o operador pode estar digitando a senha), só espera.
       if (!(await isLoggedIn(page))) {
+        // Caixa fora do ar (503 etc.): recarrega a cada minuto até voltar a tela de login.
+        if (Date.now() - lastErrorReload > ERROR_RELOAD_MS && (await showsCaixaError(page))) {
+          lastErrorReload = Date.now();
+          log('CAIXA Aqui mostrou uma página de erro (fora do ar?). Recarregando...');
+          await page.goto(CAIXA_BASE_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => undefined);
+        }
+
         await reportState('logged_out', LOGIN_MESSAGE);
         await sleep(config.pollMs);
         continue;

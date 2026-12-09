@@ -89,11 +89,18 @@ export class CaixaRobotLiveService {
   view(): LiveView {
     const now = this.now();
     this.viewerSeenAt = now;
+    const robotConnected = now - this.robotSeenAt < ROBOT_WINDOW_MS;
+
+    if (!robotConnected) {
+      // Robô desligado: não mostra a última tela (velha) nem o operador.
+      this.frame = null;
+      this.operator = null;
+    }
 
     return {
       frame: this.frame,
       operator: this.operator,
-      robotConnected: now - this.robotSeenAt < ROBOT_WINDOW_MS,
+      robotConnected,
       busy: this.busy,
     };
   }
