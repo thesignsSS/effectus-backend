@@ -11,6 +11,8 @@ import { ProfileStore } from '../../domain/interfaces/profile-store.interface.js
 import { ProposalStore } from '../../domain/interfaces/proposal-store.interface.js';
 import {
   CaixaRegistrationService,
+  caixaPersonLabel,
+  caixaRobotView,
   caixaStatusLabel,
 } from '../../services/caixa-registration.service.js';
 import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
@@ -32,7 +34,7 @@ class HttpError extends Error {
   }
 }
 
-const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot))?$/;
+const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot|remove-person))?$/;
 const ROBOT_RESULT_ROUTE = /^\/api\/caixa-robot\/jobs\/([^/]+)\/result$/;
 const ROBOT_STATES: CaixaRobotState[] = ['ready', 'busy', 'logged_out'];
 
@@ -152,16 +154,8 @@ export class CaixaRegistrationHttpRoutes {
       const job = await this.service.claimNextForRobot();
       sendJson(response, 200, {
         ok: true,
-        job: job
-          ? {
-              id: job.id,
-              proposalId: job.proposalId,
-              clientCpf: job.clientCpf,
-              clientName: job.clientName,
-              attempts: job.attempts,
-              data: job.registrationData,
-            }
-          : null,
+        // Com cônjuge / 2º proponente, vai a pessoa da vez (o principal primeiro).
+        job: job ? caixaRobotView(job) : null,
       });
       return;
     }
@@ -290,6 +284,7 @@ export class CaixaRegistrationHttpRoutes {
         proposalId,
         data: data as JsonObject,
         sendToRobot: body.sendToRobot === true,
+        person: typeof body.person === 'number' ? body.person : 0,
       });
       sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
       return;
@@ -297,6 +292,16 @@ export class CaixaRegistrationHttpRoutes {
 
     if (method === 'POST' && action === 'reextract') {
       const job = await this.service.reextract({ proposalId, adminUserId });
+      sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
+      return;
+    }
+
+    if (method === 'POST' && action === 'remove-person') {
+      if (typeof body.person !== 'number') {
+        throw new HttpError(400, 'Campo obrigatório ausente: person');
+      }
+
+      const job = await this.service.removePerson({ proposalId, person: body.person });
       sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
       return;
     }
@@ -413,6 +418,15 @@ function serializeJob(job: CaixaRegistrationJob, isAdmin: boolean) {
     clientName: job.clientName,
     registrationData: job.registrationData,
     missingFields: job.missingFields,
+    people: job.people.map((person, index) => ({
+      role: person.role,
+      label: caixaPersonLabel(job, index + 1),
+      registrationData: person.registrationData,
+      missingFields: person.missingFields,
+      resultMessage: person.resultMessage,
+      completed: person.completed,
+    })),
+    currentPerson: job.currentPerson,
     extractionEngine: job.extractionEngine,
     resultMessage: job.resultMessage,
     hasScreenshot: Boolean(job.screenshotPath),

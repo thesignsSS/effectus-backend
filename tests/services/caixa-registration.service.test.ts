@@ -6,7 +6,7 @@ import {
   CaixaRobotState,
   CaixaRobotStatus,
 } from '../../src/app/domain/interfaces/caixa-registration-store.interface.js';
-import { CaixaRegistrationService } from '../../src/app/services/caixa-registration.service.js';
+import { CaixaRegistrationService, caixaRobotView } from '../../src/app/services/caixa-registration.service.js';
 
 class MemoryStore implements CaixaRegistrationStore {
   jobs: CaixaRegistrationJob[] = [];
@@ -34,6 +34,9 @@ class MemoryStore implements CaixaRegistrationStore {
       finishedAt: null,
       createdAt: now,
       updatedAt: now,
+      people: [],
+      currentPerson: 0,
+      principalResultMessage: null,
     };
     this.jobs.push(job);
     return job;
@@ -338,5 +341,169 @@ describe('agência respondeu que desbloqueou (PROP-585)', () => {
     await notBlocked.service.handleAgencyReply({ proposalId: 'p1', subject: 'Desbloquear cadastro', text: 'Desbloqueado.' });
     expect(notBlocked.store.jobs[0].status).toBe('failed');
     expect(notBlocked.proposalStore.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('cônjuge / segundo proponente', () => {
+  const principal = {
+    'CPF do Cliente': '52998224725',
+    'Nome do Cliente Completo': 'MARIA EXEMPLO DA SILVA',
+    'Nome do Cliente Reduzido': 'MARIA E DA SILVA',
+    'Data de Nascimento': '10/04/1985',
+    Sexo: 'FEMININO',
+    Nacionalidade: 'BRASILEIRA',
+    'Naturalidade UF': 'CE',
+    'Naturalidade Município': 'FORTALEZA',
+    'Nome da Mãe': 'ANA EXEMPLO',
+    'Grau de Instrução': 'ENSINO MEDIO COMPLETO',
+    'Tipo de Documento de Identificação': 'DOCUMENTO DE IDENTIFICAÇÃO',
+    'Número da Carteira Nacional de Habilitação': '2001234567',
+    'Órgão Emissor': 'SSP',
+    'UF do Documento': 'CE',
+    'Data de Emissão': '01/01/2023',
+    'Estado Civil': 'CASADO (A) COM COMUNHÃO PARCIAL DE BENS',
+    'CPF do Cônjuge': '11144477735',
+    'Tipo de Ocupação': 'FORMAL',
+    Ocupação: 'ELETRICISTA E ASSEMELHADOS',
+    CEP: '60000000',
+    Endereço: 'RUA EXEMPLO',
+    Número: '100',
+    Bairro: 'CENTRO',
+    'Tipo de Imóvel': 'CASA',
+    'Ocupação do Imóvel': 'OUTROS',
+    'Mês do Comprovante de Residência': '11',
+    'Ano do Comprovante de Residência': '2026',
+    'Telefone Celular DDD': '85',
+    'Telefone Celular Número': '999999999',
+    'E-mail': 'MARIA@EXEMPLO.COM',
+    'Característica da Renda': 'COMPROVADA',
+    'Renda Bruta': '2969,39',
+    'Agência de Relacionamento UF': 'CE',
+    'Agência de Relacionamento Município': 'FORTALEZA',
+    'Código e Nome da Agência': '0001',
+  };
+  const spouse = {
+    ...principal,
+    'CPF do Cliente': '11144477735',
+    'Nome do Cliente Completo': 'JOAO EXEMPLO DA SILVA',
+    'Nome do Cliente Reduzido': 'JOAO E DA SILVA',
+    Sexo: 'MASCULINO',
+    'CPF do Cônjuge': '52998224725',
+    'Característica da Renda': 'SEM RENDA',
+    'Renda Bruta': '',
+  };
+
+  async function jobWithSpouse(store: MemoryStore, spouseData: Record<string, string> = spouse) {
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    return store.update(job.id, {
+      status: 'queued',
+      registrationData: principal,
+      people: [
+        {
+          role: 'conjuge',
+          registrationData: spouseData,
+          missingFields: spouseData === spouse ? [] : ['Nome da Mãe'],
+          resultMessage: null,
+          completed: false,
+        },
+      ],
+      currentPerson: 0,
+    });
+  }
+
+  it('cadastra o principal, passa para o cônjuge e só avisa no fim', async () => {
+    const store = new MemoryStore();
+    const { service, notificationService } = buildService(store);
+    await jobWithSpouse(store);
+
+    const first = await service.claimNextForRobot();
+    expect(caixaRobotView(first!).clientName).toBe('MARIA EXEMPLO DA SILVA');
+
+    const afterPrincipal = await service.reportRobotResult({ jobId: first!.id, status: 'completed', message: 'Protocolo 111.' });
+    expect(afterPrincipal.status).toBe('queued');
+    expect(afterPrincipal.currentPerson).toBe(1);
+    expect(afterPrincipal.attempts).toBe(0);
+    expect(afterPrincipal.resultMessage).toContain('Proponente principal: Protocolo 111.');
+    expect(afterPrincipal.resultMessage).toContain('Agora o robô cadastra: Cônjuge');
+    expect(notificationService.notifyAdminsAboutCaixaRegistration).not.toHaveBeenCalled();
+
+    const second = await service.claimNextForRobot();
+    const view = caixaRobotView(second!);
+    expect(view.clientCpf).toBe('11144477735');
+    expect(view.data['Nome do Cliente Completo']).toBe('JOAO EXEMPLO DA SILVA');
+
+    const done = await service.reportRobotResult({ jobId: second!.id, status: 'completed', message: 'Protocolo 222.' });
+    expect(done.status).toBe('completed');
+    expect(done.people[0]?.completed).toBe(true);
+    expect(done.resultMessage).toBe('Proponente principal: Protocolo 111.\n\nCônjuge: Protocolo 222.');
+    expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalledOnce();
+    expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'caixa_registration_completed', message: expect.stringContaining('todas as pessoas') }),
+    );
+  });
+
+  it('cônjuge com dado faltando: para em "faltam dados" e avisa', async () => {
+    const store = new MemoryStore();
+    const { service, notificationService } = buildService(store);
+    await jobWithSpouse(store, { ...spouse, 'Nome da Mãe': '' });
+
+    const first = await service.claimNextForRobot();
+    const result = await service.reportRobotResult({ jobId: first!.id, status: 'completed', message: 'ok' });
+    expect(result.status).toBe('missing_data');
+    expect(result.currentPerson).toBe(1);
+    expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('Nome da Mãe') }),
+    );
+
+    const fixed = await service.updateData({ proposalId: 'p1', data: { 'Nome da Mãe': 'ROSA' }, sendToRobot: true, person: 1 });
+    expect(fixed.status).toBe('queued');
+    expect(fixed.people[0]?.registrationData['Nome da Mãe']).toBe('ROSA');
+    expect(fixed.registrationData['Nome da Mãe']).toBe('ANA EXEMPLO');
+  });
+
+  it('erro no cônjuge mantém o resultado do principal na mensagem; tentar de novo continua do cônjuge', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    await jobWithSpouse(store);
+
+    const first = await service.claimNextForRobot();
+    await service.reportRobotResult({ jobId: first!.id, status: 'completed', message: 'Protocolo 111.' });
+    const second = await service.claimNextForRobot();
+    const failed = await service.reportRobotResult({ jobId: second!.id, status: 'needs_review', message: 'Parou na renda.' });
+
+    expect(failed.status).toBe('needs_review');
+    expect(failed.resultMessage).toBe('Proponente principal: Protocolo 111.\n\nCônjuge: Parou na renda.');
+
+    const retried = await service.retry({ proposalId: 'p1', adminUserId: 'admin' });
+    expect(retried.status).toBe('queued');
+    expect(retried.currentPerson).toBe(1);
+  });
+
+  it('tentar de novo depois de tudo concluído recomeça pelo principal', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    await jobWithSpouse(store);
+
+    for (const message of ['p', 'c']) {
+      const claimed = await service.claimNextForRobot();
+      await service.reportRobotResult({ jobId: claimed!.id, status: 'completed', message });
+    }
+
+    const retried = await service.retry({ proposalId: 'p1', adminUserId: 'admin' });
+    expect(retried.currentPerson).toBe(0);
+    expect(retried.people[0]?.completed).toBe(false);
+    expect(retried.principalResultMessage).toBeNull();
+  });
+
+  it('tirar o cônjuge deixa só o principal', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    const job = await jobWithSpouse(store);
+    await store.update(job.id, { status: 'needs_review' });
+
+    const result = await service.removePerson({ proposalId: 'p1', person: 1 });
+    expect(result.people).toHaveLength(0);
+    expect(result.currentPerson).toBe(0);
+    await expect(service.removePerson({ proposalId: 'p1', person: 1 })).rejects.toThrow('não encontrada');
   });
 });

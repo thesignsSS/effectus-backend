@@ -29,6 +29,21 @@ export type CaixaRobotResultStatus = (typeof CAIXA_ROBOT_RESULT_STATUSES)[number
 
 export type CaixaRobotState = 'ready' | 'busy' | 'logged_out';
 
+export type CaixaRegistrationPersonRole = 'conjuge' | 'segundo_proponente';
+
+/**
+ * Cônjuge ou segundo proponente da proposta. O robô cadastra primeiro o
+ * proponente principal (quem tem a renda ou a maior renda) e depois cada um destes.
+ */
+export interface CaixaRegistrationPerson {
+  role: CaixaRegistrationPersonRole;
+  registrationData: Partial<CustomerRegistrationData>;
+  missingFields: string[];
+  /** O que o robô respondeu no cadastro desta pessoa. */
+  resultMessage: string | null;
+  completed: boolean;
+}
+
 export interface CaixaRegistrationJob {
   id: string;
   proposalId: string;
@@ -47,6 +62,12 @@ export interface CaixaRegistrationJob {
   finishedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Outras pessoas a cadastrar depois do proponente principal (pode ser vazio). */
+  people: CaixaRegistrationPerson[];
+  /** Quem o robô cadastra agora: 0 = proponente principal; 1 = people[0]; ... */
+  currentPerson: number;
+  /** Resposta do robô no cadastro do proponente principal (guardada ao passar para a próxima pessoa). */
+  principalResultMessage: string | null;
 }
 
 export interface CaixaRobotStatus {
@@ -71,6 +92,9 @@ export interface CaixaRegistrationJobPatch {
   reviewedBy?: string | null;
   claimedAt?: string | null;
   finishedAt?: string | null;
+  people?: CaixaRegistrationPerson[];
+  currentPerson?: number;
+  principalResultMessage?: string | null;
 }
 
 export interface CaixaRegistrationStore {

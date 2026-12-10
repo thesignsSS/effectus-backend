@@ -341,3 +341,97 @@ export function buildReducedName(name: string): string {
 function onlyDigits(value: string | undefined): string {
   return (value ?? '').replace(/\D/g, '');
 }
+
+/** Endereço, contato e agência: a segunda pessoa mora/atende junto, se a leitura não trouxe os dela. */
+const SHARED_WITH_SECOND_PERSON: CustomerRegistrationField[] = [
+  'CEP',
+  'Tipo de Logradouro',
+  'Endereço',
+  'Número',
+  'Complemento',
+  'Bairro',
+  'UF do Endereço',
+  'Município',
+  'Tipo de Imóvel',
+  'Ocupação do Imóvel',
+  'Mês do Comprovante de Residência',
+  'Ano do Comprovante de Residência',
+  'Telefone Celular DDD',
+  'Telefone Celular Número',
+  'E-mail',
+  'Agência de Relacionamento UF',
+  'Agência de Relacionamento Município',
+  'Código e Nome da Agência',
+];
+
+function moneyValue(value: string | undefined): number {
+  const text = (value ?? '').replace(/[^\d,.-]/g, '');
+  const normalized = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : text;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Renda mensal usada para escolher o proponente principal: bruta (ou líquida) + informal. */
+export function monthlyIncome(data: Partial<CustomerRegistrationData>): number {
+  return (
+    (moneyValue(data['Renda Bruta']) || moneyValue(data['Renda Líquida'])) +
+    moneyValue(data['Renda Informal Líquida Mensal'])
+  );
+}
+
+function hasIncome(data: Partial<CustomerRegistrationData>): boolean {
+  return [...FORMAL_INCOME_FIELDS, ...INFORMAL_INCOME_FIELDS].some((field) => isFilled(data[field]));
+}
+
+/**
+ * Proposta com cônjuge ou segundo proponente: o principal é quem tem a renda (ou a
+ * maior renda); o outro é cadastrado depois. Cônjuges ficam ligados pelo CPF, e a
+ * segunda pessoa herda endereço, contato e agência quando a leitura não trouxe os dela.
+ */
+export function arrangeRegistrationPeople(
+  client: Partial<CustomerRegistrationData>,
+  other: Partial<CustomerRegistrationData> | undefined,
+): {
+  principal: Partial<CustomerRegistrationData>;
+  second?: { role: 'conjuge' | 'segundo_proponente'; data: Partial<CustomerRegistrationData> };
+} {
+  const clientCpf = onlyDigits(client['CPF do Cliente']);
+  const otherCpf = onlyDigits(other?.['CPF do Cliente']);
+
+  if (!other || !otherCpf || otherCpf === clientCpf || !isFilled(other['Nome do Cliente Completo'])) {
+    return { principal: client };
+  }
+
+  const spouses =
+    onlyDigits(client['CPF do Cônjuge']) === otherCpf ||
+    (clientCpf !== '' && onlyDigits(other['CPF do Cônjuge']) === clientCpf) ||
+    (isMarried(client) && isMarried(other));
+  const swap = monthlyIncome(other) > monthlyIncome(client);
+  const principal = { ...(swap ? other : client) };
+  const second = { ...(swap ? client : other) };
+
+  for (const field of SHARED_WITH_SECOND_PERSON) {
+    if (!isFilled(second[field]) && isFilled(principal[field])) {
+      second[field] = principal[field];
+    }
+  }
+
+  if (spouses) {
+    principal['CPF do Cônjuge'] = onlyDigits(second['CPF do Cliente']);
+    second['CPF do Cônjuge'] = onlyDigits(principal['CPF do Cliente']);
+
+    if (!isFilled(second['Estado Civil'])) {
+      second['Estado Civil'] = principal['Estado Civil'] ?? '';
+    }
+  }
+
+  if (!hasIncome(second)) {
+    second['Característica da Renda'] = 'SEM RENDA';
+  }
+
+  return { principal, second: { role: spouses ? 'conjuge' : 'segundo_proponente', data: second } };
+}
+
+export function registrationPersonLabel(role: 'conjuge' | 'segundo_proponente'): string {
+  return role === 'conjuge' ? 'Cônjuge' : 'Segundo proponente';
+}
