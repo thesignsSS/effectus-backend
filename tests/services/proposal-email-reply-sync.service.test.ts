@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const imapState = vi.hoisted(() => ({
   instances: [] as unknown[],
-  inbox: [] as { uid: number; inReplyTo?: string; from: string; source: string }[],
+  inbox: [] as { uid: number; inReplyTo?: string; references?: string; from: string; source: string }[],
+  mailboxes: [] as { path: string; specialUse?: string }[],
+  lockedMailbox: '',
 }));
 
 const dbState = vi.hoisted(() => ({
@@ -18,13 +20,14 @@ vi.mock('imapflow', () => ({
       // Sem { uid: true } o imapflow trata a lista como posição na caixa, e UIDs recentes não existem.
       if (!options?.uid) return;
       for (const message of imapState.inbox) {
-        yield { uid: message.uid, envelope: { inReplyTo: message.inReplyTo, from: [{ address: message.from }] }, headers: undefined };
+        yield { uid: message.uid, envelope: { inReplyTo: message.inReplyTo, from: [{ address: message.from }] }, headers: message.references ? Buffer.from(`References: ${message.references}\r\n`) : undefined };
       }
     });
     fetchOne = vi.fn(async (uid: string) => ({ source: Buffer.from(imapState.inbox.find((message) => String(message.uid) === uid)?.source ?? '') }));
     messageFlagsAdd = vi.fn(async () => true);
     connect = vi.fn(async () => undefined);
-    getMailboxLock = vi.fn(async () => ({ release: vi.fn() }));
+    getMailboxLock = vi.fn(async (path: string) => { imapState.lockedMailbox = path; return { release: vi.fn() }; });
+    list = vi.fn(async () => imapState.mailboxes);
     logout = vi.fn(async () => undefined);
     constructor() { imapState.instances.push(this); }
   },
@@ -78,6 +81,8 @@ describe('ProposalEmailReplySyncService.sync', () => {
   beforeEach(() => {
     imapState.instances.length = 0;
     imapState.inbox = [];
+    imapState.mailboxes = [];
+    imapState.lockedMailbox = '';
     dbState.pending = [];
     dbState.gteArgs = [];
     dbState.updates = [];
@@ -89,14 +94,14 @@ describe('ProposalEmailReplySyncService.sync', () => {
     expect(imapState.instances).toHaveLength(0);
   });
 
-  it('consulta só pendentes dos últimos 5 dias', async () => {
+  it('consulta pendentes dos últimos 15 dias', async () => {
     const { run } = createService();
     const before = Date.now();
     await run();
     const [column, iso] = dbState.gteArgs[0] as [string, string];
     expect(column).toBe('sent_at');
-    expect(before - new Date(iso).getTime()).toBeGreaterThanOrEqual(5 * DAY_MS - 5000);
-    expect(before - new Date(iso).getTime()).toBeLessThanOrEqual(5 * DAY_MS + 5000);
+    expect(before - new Date(iso).getTime()).toBeGreaterThanOrEqual(15 * DAY_MS - 5000);
+    expect(before - new Date(iso).getTime()).toBeLessThanOrEqual(15 * DAY_MS + 5000);
   });
 
   it('baixa o corpo só das respostas que casam, grava o texto limpo na linha e deixa só uma auditoria curta', async () => {
@@ -169,6 +174,41 @@ describe('ProposalEmailReplySyncService.sync', () => {
     expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
   });
 
+  it('procura em "Todos os e-mails" (resposta já lida e arquivada também conta)', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Desbloquear cadastro', sent_at: new Date().toISOString() }];
+    imapState.mailboxes = [{ path: 'INBOX', specialUse: '\\Inbox' }, { path: '[Gmail]/Todos os e-mails', specialUse: '\\All' }];
+    imapState.inbox = [{ uid: 7, inReplyTo: '<enviado@x>', from: 'ag4551@caixa.gov.br', source: mime('ag4551@caixa.gov.br', 'RES: Desbloquear cadastro', 'Desbloqueado.') }];
+    const { run, proposalStore } = createService();
+    await run();
+    expect(imapState.lockedMailbox).toBe('[Gmail]/Todos os e-mails');
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
+  });
+
+  it('sem pasta "Todos os e-mails", usa a Caixa de entrada', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'x', sent_at: new Date().toISOString() }];
+    imapState.inbox = [{ uid: 1, inReplyTo: '<enviado@x>', from: 'a@x.com', source: mime('a@x.com', 'Re: x', 'ok') }];
+    const { run } = createService();
+    await run();
+    expect(imapState.lockedMailbox).toBe('INBOX');
+  });
+
+  it('resposta a outra mensagem da conversa casa pelo References', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Desbloquear cadastro', sent_at: new Date().toISOString() }];
+    imapState.inbox = [{ uid: 8, inReplyTo: '<outra-da-conversa@caixa>', references: '<enviado@x>\r\n <outra-da-conversa@caixa>', from: 'ag4551@caixa.gov.br', source: mime('ag4551@caixa.gov.br', 'RES: Desbloquear cadastro', 'Cadastro desbloqueado.') }];
+    const { run, proposalStore } = createService();
+    await run();
+    expect(dbState.updates[0]?.filters).toContainEqual(['message_id', '<enviado@x>']);
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
+  });
+
+  it('mensagem enviada por nós na mesma conversa não conta como resposta', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'x', sent_at: new Date().toISOString() }];
+    imapState.inbox = [{ uid: 9, inReplyTo: '<enviado@x>', from: 'Integracao@Example.com', source: mime('integracao@example.com', 'Re: x', 'reforçando') }];
+    const { run, proposalStore } = createService();
+    await run();
+    expect(proposalStore.appendAuditComment).not.toHaveBeenCalled();
+  });
+
   it('segunda resposta ao mesmo envio não gera comentário duplicado', async () => {
     dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Autorizar QV', sent_at: new Date().toISOString() }];
     imapState.inbox = [
@@ -204,15 +244,15 @@ describe('ProposalEmailReplySyncService.runIfScheduled', () => {
     expect(sync).toHaveBeenCalledTimes(2);
   });
 
-  it('só roda das 10:00 às 17:59 (horário de São Paulo)', async () => {
-    const { internals, sync, at } = setup('2026-12-02T12:30:00Z');
+  it('só roda das 07:00 às 20:59 (horário de São Paulo)', async () => {
+    const { internals, sync, at } = setup('2026-12-02T09:30:00Z');
     await internals.runIfScheduled();
-    at('2026-12-02T21:00:00Z');
+    at('2026-12-03T00:00:00Z');
     await internals.runIfScheduled();
     expect(sync).not.toHaveBeenCalled();
-    at('2026-12-02T13:00:00Z');
+    at('2026-12-02T10:00:00Z');
     await internals.runIfScheduled();
-    at('2026-12-02T20:59:00Z');
+    at('2026-12-02T23:59:00Z');
     await internals.runIfScheduled();
     expect(sync).toHaveBeenCalledTimes(2);
   });

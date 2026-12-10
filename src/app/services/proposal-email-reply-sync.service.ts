@@ -4,7 +4,7 @@ import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js'
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import type { NotificationService } from './notification.service.js';
 import { parseEmailReply } from '../utils/email-reply-parser.js';
-import { EMAIL_REPLY_WINDOW_DAYS, ProposalEmailRow } from '../utils/proposal-email-history.js';
+import { ProposalEmailRow } from '../utils/proposal-email-history.js';
 
 type Config = { user?: string; appPassword?: string; supabaseUrl?: string; serviceRoleKey?: string };
 type EmailReplyNotifier = Pick<NotificationService, 'notifyAdminsAboutEmailReply'>;
@@ -12,7 +12,23 @@ type EmailReplyNotifier = Pick<NotificationService, 'notifyAdminsAboutEmailReply
 export type EmailReplyListener = (reply: { proposalId: string; subject: string; text: string }) => Promise<void>;
 
 const SYNC_INTERVAL_MINUTES = 3;
-const SYNC_HOURS = ['10', '11', '12', '13', '14', '15', '16', '17'];
+// Das 07:00 às 20:59 (São Paulo), todos os dias: agência às vezes responde cedo, tarde ou no sábado.
+const SYNC_HOURS = ['07', '08', '09', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20'];
+// Resposta de agência pode levar mais de uma semana; o status "sem resposta" do site continua em 5 dias.
+const SYNC_LOOKBACK_DAYS = 15;
+
+/** Message-IDs citados no cabeçalho References (a conversa inteira até a resposta). */
+export function parseReferences(headers: string): string[] {
+  const unfolded = headers.replace(/\r?\n[ \t]+/g, ' ');
+  const value = unfolded.match(/^References:\s*(.+)$/im)?.[1] ?? '';
+  return value.match(/<[^<>\s]+>/g) ?? [];
+}
+
+/** Liga a mensagem recebida a um e-mail enviado: primeiro pelo In-Reply-To, depois pela conversa (References). */
+export function findRepliedMessageId(inReplyTo: string | undefined, references: string[], pending: { has(id: string): boolean }): string | undefined {
+  if (inReplyTo && pending.has(inReplyTo)) return inReplyTo;
+  return [...references].reverse().find((id) => pending.has(id));
+}
 
 export class ProposalEmailReplySyncService {
   private readonly client: SupabaseClient | null;
@@ -66,6 +82,15 @@ export class ProposalEmailReplySyncService {
     }
   }
 
+  private async findAllMailbox(imap: ImapFlow): Promise<string> {
+    try {
+      const boxes = await imap.list();
+      return boxes.find((box) => box.specialUse === '\\All')?.path ?? 'INBOX';
+    } catch {
+      return 'INBOX';
+    }
+  }
+
   private isConfigured() { return Boolean(this.config.user && this.config.appPassword && this.client); }
   private async runIfScheduled(): Promise<void> {
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts();
@@ -82,7 +107,7 @@ export class ProposalEmailReplySyncService {
   private async sync(): Promise<void> {
     if (!this.client || !this.config.user || !this.config.appPassword) return;
     const startedAt = Date.now();
-    const windowStart = new Date(startedAt - EMAIL_REPLY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const windowStart = new Date(startedAt - SYNC_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
     const { data: pendingRows, error: pendingError } = await this.client.from('proposal_email_messages')
       .select('message_id, proposal_id, broker_user_id, subject, sent_at')
       .is('replied_at', null)
@@ -98,15 +123,23 @@ export class ProposalEmailReplySyncService {
     const imap = new ImapFlow({ host: 'imap.gmail.com', port: 993, secure: true, auth: { user: this.config.user, pass: this.config.appPassword } });
     try {
       await imap.connect();
-      const lock = await imap.getMailboxLock('INBOX');
+      // "Todos os e-mails" do Gmail: acha a resposta mesmo se alguém já leu e arquivou ou ela caiu em outra pasta.
+      const mailbox = await this.findAllMailbox(imap);
+      const lock = await imap.getMailboxLock(mailbox);
       try {
         const uids = await imap.search({ since }, { uid: true });
         if (!uids || uids.length === 0) return;
 
+        const ownAddress = this.config.user.toLowerCase();
         const matches: { uid: number; replyTo: string; from?: string }[] = [];
-        for await (const message of imap.fetch(uids, { uid: true, envelope: true, headers: ['in-reply-to'] }, { uid: true })) {
-          const replyTo = message.envelope?.inReplyTo ?? message.headers?.toString('utf8').match(/^In-Reply-To:\s*(.+)$/im)?.[1]?.trim();
-          if (replyTo && pending.has(replyTo)) matches.push({ uid: message.uid, replyTo, from: message.envelope?.from?.[0]?.address });
+        for await (const message of imap.fetch(uids, { uid: true, envelope: true, headers: ['in-reply-to', 'references'] }, { uid: true })) {
+          const from = message.envelope?.from?.[0]?.address;
+          // Em "Todos os e-mails" também estão os nossos envios: mensagem nossa na conversa não é resposta.
+          if (from && from.toLowerCase() === ownAddress) continue;
+          const headers = message.headers?.toString('utf8') ?? '';
+          const inReplyTo = message.envelope?.inReplyTo ?? headers.match(/^In-Reply-To:\s*(.+)$/im)?.[1]?.trim();
+          const replyTo = findRepliedMessageId(inReplyTo, parseReferences(headers), pending);
+          if (replyTo) matches.push({ uid: message.uid, replyTo, from });
         }
 
         let recorded = 0;
