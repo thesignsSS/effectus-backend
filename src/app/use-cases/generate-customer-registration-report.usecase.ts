@@ -44,6 +44,30 @@ export class GenerateCustomerRegistrationReportUseCase {
     return { data, extractionEngine };
   }
 
+  /**
+   * Cônjuge ou segundo proponente: dados da outra pessoa da proposta (só pela IA,
+   * porque a leitura local não distingue as pessoas). Sem outra pessoa: undefined.
+   */
+  async extractOtherPersonData(
+    session: RemittanceSession,
+    principal: { name: string; cpf: string },
+  ): Promise<CustomerRegistrationData | undefined> {
+    const data = await this.extractWithOpenRouter(session, principal);
+
+    if (!data) {
+      return undefined;
+    }
+
+    const normalized = this.normalizeData(data);
+    const cpf = normalized['CPF do Cliente'];
+
+    if (!cpf || cpf === principal.cpf.replace(/\D/g, '') || !normalized['Nome do Cliente Completo']) {
+      return undefined;
+    }
+
+    return normalized;
+  }
+
   async execute(session: RemittanceSession): Promise<string> {
     const { data, extractionEngine } = await this.extractRegistrationData(session);
     const report = this.buildReport(session, data, extractionEngine);
@@ -187,9 +211,11 @@ export class GenerateCustomerRegistrationReportUseCase {
 
   private async extractWithOpenRouter(
     session: RemittanceSession,
+    otherPersonOf?: { name: string; cpf: string },
   ): Promise<CustomerRegistrationData | undefined> {
     try {
       return await this.customerRegistrationExtractor?.extract({
+        otherPersonOf,
         clientName: session.clientName,
         brokerName: session.brokerName,
         documentTexts: session.documentReadings.map((reading) => ({

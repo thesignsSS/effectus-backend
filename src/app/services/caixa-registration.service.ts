@@ -3,7 +3,9 @@ import {
   applyCaixaDefaults,
   applyCaixaExtractionRules,
   applyProposalFormOverrides,
+  arrangeRegistrationPeople,
   hasCivilCertificate,
+  registrationPersonLabel,
   CaixaRegistrationDefaults,
   findMissingCaixaFields,
   sanitizeRegistrationData,
@@ -11,6 +13,7 @@ import {
 import { Document } from '../domain/entities/document.entity.js';
 import {
   CaixaRegistrationJob,
+  CaixaRegistrationPerson,
   CaixaRegistrationStatus,
   CaixaRegistrationStore,
   CaixaRobotResultStatus,
@@ -64,6 +67,66 @@ const STATUS_LABELS: Record<CaixaRegistrationStatus, string> = {
 
 export function caixaStatusLabel(status: CaixaRegistrationStatus): string {
   return STATUS_LABELS[status];
+}
+
+/** Nome de cada pessoa na ordem do cadastro: 0 = proponente principal. */
+export function caixaPersonLabel(job: Pick<CaixaRegistrationJob, 'people'>, person: number): string {
+  if (person === 0) {
+    return 'Proponente principal';
+  }
+
+  const entry = job.people[person - 1];
+  return entry ? registrationPersonLabel(entry.role) : `Pessoa ${person + 1}`;
+}
+
+/** Dados da pessoa: 0 = proponente principal; 1, 2... = cônjuge / 2º proponente. */
+export function caixaPersonData(
+  job: Pick<CaixaRegistrationJob, 'registrationData' | 'people'>,
+  person: number,
+): CaixaRegistrationJob['registrationData'] {
+  return person === 0 ? job.registrationData : job.people[person - 1]?.registrationData ?? {};
+}
+
+/** O que vai para o robô: os dados de quem ele cadastra agora. */
+export function caixaRobotView(job: CaixaRegistrationJob) {
+  const data = caixaPersonData(job, job.currentPerson);
+
+  return {
+    id: job.id,
+    proposalId: job.proposalId,
+    clientCpf: data['CPF do Cliente'] || (job.currentPerson === 0 ? job.clientCpf : ''),
+    clientName: data['Nome do Cliente Completo'] || (job.currentPerson === 0 ? job.clientName : ''),
+    attempts: job.attempts,
+    data,
+  };
+}
+
+/** Faltam dados de alguém que o robô ainda vai cadastrar (da pessoa atual em diante)? */
+function hasPendingMissing(job: Pick<CaixaRegistrationJob, 'missingFields' | 'people' | 'currentPerson'>): boolean {
+  if (job.currentPerson === 0 && job.missingFields.length > 0) {
+    return true;
+  }
+
+  return job.people.some(
+    (person, index) => index + 1 >= job.currentPerson && !person.completed && person.missingFields.length > 0,
+  );
+}
+
+/** Resumo de quem já foi cadastrado, para a mensagem do pedido. */
+function doneSummary(job: Pick<CaixaRegistrationJob, 'people' | 'principalResultMessage'>, upTo: number): string[] {
+  const lines: string[] = [];
+
+  if (upTo > 0 && job.principalResultMessage) {
+    lines.push(`Proponente principal: ${job.principalResultMessage}`);
+  }
+
+  job.people.slice(0, Math.max(0, upTo - 1)).forEach((person) => {
+    if (person.completed && person.resultMessage) {
+      lines.push(`${registrationPersonLabel(person.role)}: ${person.resultMessage}`);
+    }
+  });
+
+  return lines;
 }
 
 export class CaixaRegistrationService {
@@ -244,18 +307,29 @@ export class CaixaRegistrationService {
     proposalId: string;
     data: Record<string, unknown>;
     sendToRobot: boolean;
+    /** 0 = proponente principal; 1, 2... = cônjuge / 2º proponente. */
+    person?: number;
   }): Promise<CaixaRegistrationJob> {
     const job = await this.requireJob(input.proposalId);
     this.assertStatusIn(job, REQUEUEABLE_STATUSES);
+    const person = input.person ?? 0;
 
-    const registrationData = applyCaixaDefaults(
-      { ...job.registrationData, ...sanitizeRegistrationData(input.data) },
+    if (person < 0 || person > job.people.length) {
+      throw new Error('Pessoa do cadastro não encontrada');
+    }
+
+    const edited = applyCaixaDefaults(
+      { ...caixaPersonData(job, person), ...sanitizeRegistrationData(input.data) },
       this.config.defaults,
     );
-    const missingFields = findMissingCaixaFields(registrationData);
+    const registrationData = person === 0 ? edited : job.registrationData;
+    const missingFields = person === 0 ? findMissingCaixaFields(edited) : job.missingFields;
+    const people = job.people.map((entry, index) =>
+      index === person - 1 ? { ...entry, registrationData: edited, missingFields: findMissingCaixaFields(edited) } : entry,
+    );
     let status: CaixaRegistrationStatus = job.status;
 
-    if (missingFields.length > 0) {
+    if (hasPendingMissing({ missingFields, people, currentPerson: job.currentPerson })) {
       status = 'missing_data';
     } else if (input.sendToRobot) {
       status = 'queued';
@@ -265,11 +339,40 @@ export class CaixaRegistrationService {
 
     return this.store.update(job.id, {
       registrationData,
+      people,
       missingFields,
       clientCpf: registrationData['CPF do Cliente'] || job.clientCpf,
       status,
       resultMessage: status === 'queued' ? null : job.resultMessage,
     });
+  }
+
+  /** Tira o cônjuge / 2º proponente do cadastro (a leitura achou alguém que não é proponente). */
+  async removePerson(input: { proposalId: string; person: number }): Promise<CaixaRegistrationJob> {
+    const job = await this.requireJob(input.proposalId);
+    this.assertStatusIn(job, REQUEUEABLE_STATUSES);
+
+    if (input.person < 1 || input.person > job.people.length) {
+      throw new Error('Pessoa do cadastro não encontrada');
+    }
+
+    const people = job.people.filter((_, index) => index !== input.person - 1);
+    let currentPerson = input.person < job.currentPerson ? job.currentPerson - 1 : job.currentPerson;
+    let status: CaixaRegistrationStatus = job.status;
+    let resultMessage = job.resultMessage;
+
+    if (currentPerson > people.length) {
+      // Era a última pessoa que faltava: quem sobrou já está cadastrado.
+      currentPerson = people.length;
+      status = 'completed';
+      resultMessage = doneSummary({ ...job, people }, currentPerson + 1).join('\n\n') || job.principalResultMessage;
+    } else if (hasPendingMissing({ missingFields: job.missingFields, people, currentPerson })) {
+      status = 'missing_data';
+    } else if (job.status === 'missing_data') {
+      status = 'queued';
+    }
+
+    return this.store.update(job.id, { people, currentPerson, status, resultMessage });
   }
 
   /**
@@ -281,13 +384,20 @@ export class CaixaRegistrationService {
     const job = await this.requireJob(input.proposalId);
     this.assertStatusIn(job, [...REQUEUEABLE_STATUSES, 'completed', 'already_registered']);
 
+    // Tudo já cadastrado: "tentar de novo" recomeça pelo proponente principal.
+    const restart = job.status === 'completed' || job.status === 'already_registered';
+    const currentPerson = restart ? 0 : job.currentPerson;
+    const people = restart ? job.people.map((person) => ({ ...person, completed: false, resultMessage: null })) : job.people;
     const registrationData = applyCaixaDefaults(job.registrationData, this.config.defaults);
     const missingFields = findMissingCaixaFields(registrationData);
 
-    if (missingFields.length > 0) {
+    if (hasPendingMissing({ missingFields, people, currentPerson })) {
       return this.store.update(job.id, {
         registrationData,
         missingFields,
+        people,
+        currentPerson,
+        ...(restart ? { principalResultMessage: null } : {}),
         status: 'missing_data',
         resultMessage: 'Complete os campos que faltam para o robô tentar de novo.',
       });
@@ -302,8 +412,11 @@ export class CaixaRegistrationService {
     return this.store.update(job.id, {
       registrationData,
       missingFields,
+      people,
+      currentPerson,
+      ...(restart ? { principalResultMessage: null } : {}),
       status: 'queued',
-      resultMessage: null,
+      resultMessage: restart ? null : doneSummary(job, currentPerson).join('\n\n') || null,
       claimedAt: null,
       finishedAt: null,
       reviewedAt: null,
@@ -383,9 +496,55 @@ export class CaixaRegistrationService {
         ? await this.agreementLetter.sendForProposal(job.proposalId)
         : '';
 
+    const message = `${input.message}${letterInfo}`;
+    const success = input.status === 'completed' || input.status === 'already_registered';
+    const current = job.currentPerson;
+    const people = job.people.map((person, index) =>
+      index === current - 1 ? { ...person, resultMessage: message, completed: success } : person,
+    );
+    const principalResultMessage = current === 0 && success ? message : job.principalResultMessage;
+
+    // Concluiu uma pessoa e ainda há outra: passa para a próxima (cônjuge / 2º proponente).
+    if (success && current < job.people.length) {
+      const next = current + 1;
+      const advanced = { ...job, people, principalResultMessage, currentPerson: next };
+      const nextMissing = people[next - 1]!.missingFields.length > 0;
+      const updated = await this.store.update(job.id, {
+        status: nextMissing ? 'missing_data' : 'queued',
+        people,
+        currentPerson: next,
+        principalResultMessage,
+        resultMessage: [
+          ...doneSummary(advanced, next),
+          nextMissing
+            ? `Faltam dados de ${caixaPersonLabel(job, next)} para o robô continuar.`
+            : `Agora o robô cadastra: ${caixaPersonLabel(job, next)}.`,
+        ].join('\n\n'),
+        screenshotPath,
+        claimedAt: null,
+        attempts: 0,
+      });
+
+      this.logger.info('Cadastro CAIXA: pessoa concluída, seguindo para a próxima', {
+        proposalId: job.proposalId,
+        concluida: caixaPersonLabel(job, current),
+        proxima: caixaPersonLabel(job, next),
+      });
+
+      if (nextMissing) {
+        await this.notifyResult(updated);
+      }
+
+      return updated;
+    }
+
+    const withPeople = job.people.length > 0;
     const updated = await this.store.update(job.id, {
       status: input.status,
-      resultMessage: `${input.message}${letterInfo}`,
+      ...(withPeople ? { people, principalResultMessage } : {}),
+      resultMessage: withPeople
+        ? [...doneSummary({ ...job, people, principalResultMessage }, current), `${caixaPersonLabel(job, current)}: ${message}`].join('\n\n')
+        : message,
       screenshotPath,
       finishedAt: new Date().toISOString(),
     });
@@ -484,34 +643,64 @@ export class CaixaRegistrationService {
         }
       }
 
+      const session = {
+        id: randomUUID(),
+        chatId: `proposal:${input.proposalId}`,
+        clientName: input.clientName,
+        brokerName: input.brokerName,
+        startedAt: receivedAt,
+        additionalMessages: input.form.additionalInfo ? [input.form.additionalInfo] : [],
+        documentReadings: readings,
+      };
       const { data: extracted, extractionEngine } =
-        await this.registrationExtractor.extractRegistrationData({
-          id: randomUUID(),
-          chatId: `proposal:${input.proposalId}`,
-          clientName: input.clientName,
-          brokerName: input.brokerName,
-          startedAt: receivedAt,
-          additionalMessages: input.form.additionalInfo ? [input.form.additionalInfo] : [],
-          documentReadings: readings,
-        });
+        await this.registrationExtractor.extractRegistrationData(session);
+      const civilCertificate = hasCivilCertificate(readings);
 
-      const registrationData = applyCaixaDefaults(
+      const clientData = applyCaixaDefaults(
         applyCaixaExtractionRules(
           applyProposalFormOverrides(extracted, { ...input.form, name: input.clientName }),
           {
             additionalInfo: input.form.additionalInfo,
-            hasCivilCertificate: hasCivilCertificate(readings),
+            hasCivilCertificate: civilCertificate,
           },
         ),
         this.config.defaults,
       );
+
+      // Cônjuge ou segundo proponente: o principal é quem tem a (maior) renda.
+      const otherExtracted = await this.extractOtherPerson(session, clientData, input.proposalId);
+      const otherData = otherExtracted
+        ? applyCaixaDefaults(
+            applyCaixaExtractionRules(otherExtracted, { hasCivilCertificate: civilCertificate }),
+            this.config.defaults,
+          )
+        : undefined;
+      const arranged = arrangeRegistrationPeople(clientData, otherData);
+      const registrationData = arranged.principal;
+      const people: CaixaRegistrationPerson[] = arranged.second
+        ? [
+            {
+              role: arranged.second.role,
+              registrationData: arranged.second.data,
+              missingFields: findMissingCaixaFields(arranged.second.data),
+              resultMessage: null,
+              completed: false,
+            },
+          ]
+        : [];
       const missingFields = findMissingCaixaFields(registrationData);
-      const status: CaixaRegistrationStatus = missingFields.length > 0 ? 'missing_data' : 'queued';
+      const status: CaixaRegistrationStatus = hasPendingMissing({ missingFields, people, currentPerson: 0 })
+        ? 'missing_data'
+        : 'queued';
       const updated = await this.store.update(job.id, {
         registrationData,
+        people,
+        currentPerson: 0,
+        principalResultMessage: null,
         missingFields,
         extractionEngine,
         clientCpf: registrationData['CPF do Cliente'] || job.clientCpf,
+        clientName: registrationData['Nome do Cliente Completo'] || job.clientName,
         status,
         resultMessage:
           readings.length === 0 ? 'Nenhum documento pôde ser lido (só PDF e imagens são lidos).' : null,
@@ -522,6 +711,7 @@ export class CaixaRegistrationService {
         documentsRead: readings.length,
         status,
         missingFields: missingFields.length,
+        otherPerson: arranged.second?.role ?? null,
       });
 
       if (status === 'missing_data') {
@@ -538,6 +728,26 @@ export class CaixaRegistrationService {
         resultMessage: `Falha ao ler os documentos: ${message}`,
       });
       await this.notifyResult(failed, input.proposalCode);
+    }
+  }
+
+  /** Lê o cônjuge / 2º proponente; falha aqui não derruba o cadastro do principal. */
+  private async extractOtherPerson(
+    session: Parameters<GenerateCustomerRegistrationReportUseCase['extractRegistrationData']>[0],
+    client: CaixaRegistrationJob['registrationData'],
+    proposalId: string,
+  ) {
+    try {
+      return await this.registrationExtractor.extractOtherPersonData(session, {
+        name: client['Nome do Cliente Completo'] ?? session.clientName,
+        cpf: client['CPF do Cliente'] ?? '',
+      });
+    } catch (error) {
+      this.logger.warn('Cadastro CAIXA: não consegui ler o cônjuge / 2º proponente', {
+        proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
     }
   }
 
@@ -576,12 +786,22 @@ export class CaixaRegistrationService {
   }
 
   private async notifyResult(job: CaixaRegistrationJob, proposalCode?: string): Promise<void> {
-    const who = job.clientName || 'cliente';
+    // Com cônjuge / 2º proponente, o aviso fala de quem o robô estava cadastrando.
+    const personName = caixaPersonData(job, job.currentPerson)['Nome do Cliente Completo'];
+    const who =
+      job.people.length > 0
+        ? `${personName || job.clientName || 'cliente'} (${caixaPersonLabel(job, job.currentPerson).toLowerCase()})`
+        : job.clientName || 'cliente';
+    const pendingMissing = job.currentPerson === 0 ? job.missingFields : job.people[job.currentPerson - 1]?.missingFields ?? [];
+    const missingFields = pendingMissing.length > 0 ? pendingMissing : job.people.flatMap((person) => person.missingFields);
     const ref = proposalCode ? ` (proposta ${proposalCode})` : '';
     const messages: Partial<Record<CaixaRegistrationStatus, { title: string; message: string }>> = {
       completed: {
         title: 'Cadastro CAIXA concluído',
-        message: `O robô concluiu o cadastro de ${who}${ref} no CAIXA Aqui. Confira se está tudo certo.`,
+        message:
+          job.people.length > 0
+            ? `O robô concluiu o cadastro de todas as pessoas da proposta${ref} no CAIXA Aqui (proponente principal e ${job.people.map((person) => registrationPersonLabel(person.role).toLowerCase()).join(', ')}). Confira se está tudo certo.`
+            : `O robô concluiu o cadastro de ${who}${ref} no CAIXA Aqui. Confira se está tudo certo.`,
       },
       already_registered: {
         title: 'Cliente já tinha cadastro na CAIXA',
@@ -606,7 +826,7 @@ export class CaixaRegistrationService {
       },
       missing_data: {
         title: 'Cadastro CAIXA: faltam dados',
-        message: `Faltam ${job.missingFields.length} campo(s) para cadastrar ${who}${ref}: ${job.missingFields.slice(0, 5).join(', ')}${job.missingFields.length > 5 ? '…' : ''}.`,
+        message: `Faltam ${missingFields.length} campo(s) para cadastrar ${who}${ref}: ${missingFields.slice(0, 5).join(', ')}${missingFields.length > 5 ? '…' : ''}.`,
       },
     };
     const content = messages[job.status];

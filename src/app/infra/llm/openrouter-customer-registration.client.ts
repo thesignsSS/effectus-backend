@@ -157,10 +157,23 @@ export class OpenRouterCustomerRegistrationClient
   }
 
   private buildUserPrompt(input: CustomerRegistrationExtractionInput): string {
+    const other = input.otherPersonOf;
+
     return [
       'Preencha estes campos com base em todos os textos dos documentos e mensagens:',
       JSON.stringify(CUSTOMER_REGISTRATION_FIELDS),
       '',
+      ...(other
+        ? [
+            'ATENÇÃO: desta vez a "pessoa cliente" é a OUTRA pessoa da proposta: o cônjuge ou o segundo proponente.',
+            `NÃO use os dados de ${other.name} (CPF ${other.cpf || 'não informado'}), que já foi cadastrado como proponente principal.`,
+            'Só preencha se houver documento de identificação próprio dessa outra pessoa (RG, CNH, CPF ou documento de estrangeiro) entre os documentos.',
+            'Use a renda (contracheque, extrato, declaração) e o comprovante de residência somente se estiverem no nome dessa outra pessoa.',
+            'Não use dados de dependentes, filhos, pais, vendedores do imóvel, testemunhas ou cartório.',
+            'Se não houver essa outra pessoa nos documentos, retorne todos os campos vazios.',
+            '',
+          ]
+        : []),
       `Cliente informado no gatilho: ${input.clientName}`,
       `Corretor informado no gatilho: ${input.brokerName}`,
       '',

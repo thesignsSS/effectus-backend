@@ -14,6 +14,11 @@ export interface CustomerRegistrationExtractionInput {
     }>;
   }>;
   additionalMessages: string[];
+  /**
+   * Lê a OUTRA pessoa da proposta (cônjuge ou segundo proponente), não esta.
+   * Sem documento de identificação dessa outra pessoa, o resultado vem vazio.
+   */
+  otherPersonOf?: { name: string; cpf: string };
 }
 
 export interface CustomerRegistrationExtractor {

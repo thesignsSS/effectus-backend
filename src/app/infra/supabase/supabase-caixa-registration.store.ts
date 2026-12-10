@@ -18,7 +18,8 @@ type JobRow = {
   client_cpf: string;
   client_name: string;
   status: CaixaRegistrationJob['status'];
-  registration_data: CaixaRegistrationJob['registrationData'] | null;
+  /** Dados do proponente principal + "_pessoas"/"_pessoaAtual" (cônjuge / 2º proponente). */
+  registration_data: Record<string, unknown> | null;
   missing_fields: string[] | null;
   extraction_engine: string | null;
   result_message: string | null;
@@ -138,9 +139,27 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
   }
 
   async update(id: string, patch: CaixaRegistrationJobPatch): Promise<CaixaRegistrationJob> {
+    const row = toRow(patch);
+
+    // As pessoas extras moram na mesma coluna dos dados: grava a coluna inteira.
+    const packedKeys = ['registrationData', 'people', 'currentPerson', 'principalResultMessage'] as const;
+
+    if (packedKeys.some((key) => patch[key] !== undefined)) {
+      const current = packedKeys.every((key) => patch[key] !== undefined) ? null : await this.getById(id);
+      row.registration_data = packRegistrationData({
+        registrationData: patch.registrationData ?? current?.registrationData ?? {},
+        people: patch.people ?? current?.people ?? [],
+        currentPerson: patch.currentPerson ?? current?.currentPerson ?? 0,
+        principalResultMessage:
+          patch.principalResultMessage !== undefined
+            ? patch.principalResultMessage
+            : current?.principalResultMessage ?? null,
+      });
+    }
+
     const { data, error } = await this.client
       .from(JOBS_TABLE)
-      .update({ ...toRow(patch), updated_at: new Date().toISOString() })
+      .update({ ...row, updated_at: new Date().toISOString() })
       .eq('id', id)
       .select('*')
       .single();
@@ -259,14 +278,52 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
   }
 }
 
+// Cônjuge / 2º proponente ficam na mesma coluna JSON dos dados (sem migração de tabela).
+const PEOPLE_KEY = '_pessoas';
+const CURRENT_PERSON_KEY = '_pessoaAtual';
+const PRINCIPAL_RESULT_KEY = '_resultadoPrincipal';
+
+type PackedFields = Pick<CaixaRegistrationJob, 'registrationData' | 'people' | 'currentPerson' | 'principalResultMessage'>;
+
+export function packRegistrationData(fields: PackedFields): Record<string, unknown> {
+  const packed: Record<string, unknown> = { ...fields.registrationData };
+
+  if (fields.people.length > 0 || fields.currentPerson > 0) {
+    packed[PEOPLE_KEY] = fields.people;
+    packed[CURRENT_PERSON_KEY] = fields.currentPerson;
+  }
+
+  if (fields.principalResultMessage) {
+    packed[PRINCIPAL_RESULT_KEY] = fields.principalResultMessage;
+  }
+
+  return packed;
+}
+
+export function unpackRegistrationData(value: Record<string, unknown> | null): PackedFields {
+  const {
+    [PEOPLE_KEY]: people,
+    [CURRENT_PERSON_KEY]: currentPerson,
+    [PRINCIPAL_RESULT_KEY]: principalResultMessage,
+    ...registrationData
+  } = value ?? {};
+
+  return {
+    registrationData: registrationData as CaixaRegistrationJob['registrationData'],
+    people: Array.isArray(people) ? (people as CaixaRegistrationJob['people']) : [],
+    currentPerson: typeof currentPerson === 'number' ? currentPerson : 0,
+    principalResultMessage: typeof principalResultMessage === 'string' ? principalResultMessage : null,
+  };
+}
+
 function mapJob(row: JobRow): CaixaRegistrationJob {
   return {
+    ...unpackRegistrationData(row.registration_data),
     id: row.id,
     proposalId: row.proposal_id,
     clientCpf: row.client_cpf,
     clientName: row.client_name,
     status: row.status,
-    registrationData: row.registration_data ?? {},
     missingFields: row.missing_fields ?? [],
     extractionEngine: row.extraction_engine,
     resultMessage: row.result_message,
@@ -296,7 +353,6 @@ function toRow(patch: CaixaRegistrationJobPatch): Record<string, unknown> {
     ['status', 'status'],
     ['clientCpf', 'client_cpf'],
     ['clientName', 'client_name'],
-    ['registrationData', 'registration_data'],
     ['missingFields', 'missing_fields'],
     ['extractionEngine', 'extraction_engine'],
     ['resultMessage', 'result_message'],
