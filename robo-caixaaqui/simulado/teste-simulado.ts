@@ -4,7 +4,16 @@
  */
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { incomeProofMonth, isForeignIdentityCard, isIdentityCard, registerClient, toCaixaName, toMoney } from '../src/cadastro.js';
+import {
+  findProofMonths,
+  incomeProofMonth,
+  isForeignIdentityCard,
+  isIdentityCard,
+  isRecentProof,
+  registerClient,
+  toCaixaName,
+  toMoney,
+} from '../src/cadastro.js';
 import type { RobotJob } from '../src/api.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
@@ -137,6 +146,37 @@ assert.equal(ja.registro.campos.instrucao, '1', 'grau de instrução do site sub
 assert.equal(ja.registro.campos.pis, '12345678901', 'PIS da Caixa fica quando o site não tem');
 assert.equal(ja.registro.campos.mae, 'ANA EXEMPLO');
 assert.equal(ja.registro.campos.pai, 'JOSE EXEMPLO', 'campo vazio na Caixa é completado');
+
+// Regra dos 60 dias (contados do último dia do mês do comprovante).
+assert.equal(isRecentProof(10, 2026, new Date(2026, 11, 10)), true, '10/2026 em 10/12/2026: 40 dias');
+assert.equal(isRecentProof(9, 2026, new Date(2026, 11, 10)), false, '09/2026 em 10/12/2026: 71 dias');
+assert.equal(isRecentProof(12, 2026, new Date(2026, 11, 10)), true, 'mês atual');
+assert.deepEqual(findProofMonths('Admissão 01/02/2020\nComprovante 11/2026\nOutro 13/2026'), [{ month: 11, year: 2026 }]);
+
+// Já cadastrado com comprovante de residência recente: não mexe, não conclui e avisa.
+const recente = await rodar('ja_cadastrado_recente', false);
+assert.equal(recente.resultado.status, 'needs_review');
+assert.match(recente.resultado.message, /comprovante de residência de .* \(menos de 60 dias\)/);
+assert.match(recente.resultado.message, /não alterei nada/);
+assert.equal(recente.registro.concluido, false);
+assert.equal(recente.registro.campos.mae, undefined, 'não avançou nem enviou nada');
+
+// Residência antiga, renda recente: para na renda, sem excluir e sem concluir.
+const rendaRecente = await rodar('ja_cadastrado_renda_recente', false);
+assert.equal(rendaRecente.resultado.status, 'needs_review');
+assert.match(rendaRecente.resultado.message, /comprovante de renda de .* \(menos de 60 dias\)/);
+assert.equal(rendaRecente.registro.concluido, false);
+assert.equal(rendaRecente.registro.campos.rendaRemovida, undefined);
+
+// Tudo com mais de 60 dias: atualiza o endereço, exclui a renda antiga e cadastra a nova.
+const antigo = await rodar('ja_cadastrado_antigo', false);
+assert.equal(antigo.resultado.status, 'completed', antigo.resultado.message);
+assert.equal(antigo.registro.concluido, true);
+assert.equal(antigo.registro.campos.rendaRemovida, '1', 'renda antiga excluída');
+assert.equal(antigo.registro.campos.mesComp, '11', 'comprovante de residência novo');
+assert.equal(antigo.registro.campos.anoComp, '2026');
+assert.equal(antigo.registro.campos.bruta, '2969,39', 'renda nova cadastrada');
+assert.match(antigo.resultado.message, /excluí 1 renda/);
 
 assert.equal((await rodar('sessao_cai_no_formulario', false)).resultado.status, 'session_lost');
 
