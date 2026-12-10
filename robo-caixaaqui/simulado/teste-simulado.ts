@@ -152,6 +152,7 @@ assert.equal(isRecentProof(10, 2026, new Date(2026, 11, 10)), true, '10/2026 em 
 assert.equal(isRecentProof(9, 2026, new Date(2026, 11, 10)), false, '09/2026 em 10/12/2026: 71 dias');
 assert.equal(isRecentProof(12, 2026, new Date(2026, 11, 10)), true, 'mês atual');
 assert.deepEqual(findProofMonths('Admissão 01/02/2020\nComprovante 11/2026\nOutro 13/2026'), [{ month: 11, year: 2026 }]);
+assert.deepEqual(findProofMonths('Admissão 10/07/2025\nData da Comprovação de Renda 6/2026'), [{ month: 6, year: 2026 }], 'Caixa mostra o mês sem zero');
 
 // Já cadastrado com comprovante de residência recente: não mexe, não conclui e avisa.
 const recente = await rodar('ja_cadastrado_recente', false);

@@ -166,16 +166,27 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
 }
 
 /** Renda que a Caixa já tinha, com o link de excluir (como o removeRendaFormal da tela real). */
+// Igual à lista da tela real (print de 10/12/2026): a data vem como "6/2026", sem zero.
 const rendaExistente = (comprovante: string) => `
-  <table id="comprovada">
-    <tr><td>Tipo de Fonte</td><td>JURÍDICA</td></tr>
-    <tr><td>CNPJ</td><td>99888777000166</td></tr>
-    <tr><td>Data de Admissão</td><td>01/02/2020</td></tr>
-    <tr><td>Data do Comprovante</td><td>${comprovante}</td></tr>
-    <tr><td><a href="JavaScript:removeRendaFormal(0)">Excluir</a></td><td></td></tr>
+  <table id="comprovada" class="tbBrancoRendas">
+    <tr id="tr1"><td class="textoAzul">Jurídica</td><td colspan="3">07316197000898</td></tr>
+    <tr id="tr2"><td class="textoAzul">Ocupação</td><td colspan="3">AUXILIAR DE ESCRITORIO E ASSEMELHADOS</td></tr>
+    <tr id="tr3"><td class="textoAzul">Admissão</td><td colspan="3">10/07/2025</td></tr>
+    <tr id="tr4"><td class="textoAzul">Característica da Renda</td><td colspan="3">COMPROVADA</td></tr>
+    <tr id="tr5"><td class="textoAzul">Bruta</td><td>2087,76</td><td class="textoAzul">Líquida</td><td>1095,07</td></tr>
+    <tr id="tr6"><td class="textoAzul">Comprovante de Renda</td><td colspan="3">CONTRACHEQUE/HOLLERITH</td></tr>
+    <tr id="tr7"><td class="textoAzul">Data da Comprovação de Renda</td><td colspan="3">${comprovante}</td></tr>
+    <tr id="tr8b"><td class="textoAzul">Valor do Imposto de Renda</td><td colspan="3">0,00</td></tr>
+    <tr id="tr8b"><td class="textoAzul">Tempo no emprego anterior</td><td colspan="3"></td></tr>
+    <tr id="tr8b"><td class="textoAzul">Ano de desligamento do emprego anterior</td><td colspan="3">0</td></tr>
+    <tr id="tr9"><td colspan="4" align="right">
+      <a class="btn-laranja" href="JavaScript:alterarRendaFormal('0');" title="Excluir"> Alterar </a>
+      <a class="btn-azul" href="JavaScript:removeRendaFormal('0');" title="Excluir"> Excluir </a>
+    </td></tr>
   </table>
   <script>
     function removeRendaFormal(index) { location.href = '${BASE}/remove_renda_formal?index=' + index; }
+    function alterarRendaFormal() { document.title = 'alterou'; }
   </script>`;
 
 function parte2(existente = ''): string {
@@ -325,11 +336,11 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
       case '/cadastro_cliente_parte2':
         Object.assign(registro.campos, Object.fromEntries(url.searchParams));
         if (cenario === 'ja_cadastrado_renda_recente') {
-          return html(parte2(rendaExistente(`${MES_ATUAL}/${ANO_ATUAL}`)));
+          return html(parte2(rendaExistente(`${Number(MES_ATUAL)}/${ANO_ATUAL}`)));
         }
 
         if (cenario === 'ja_cadastrado_antigo') {
-          return html(parte2(rendaExistente('01/2025')));
+          return html(parte2(rendaExistente('6/2026')));
         }
 
         return html(parte2());

@@ -1431,9 +1431,12 @@ export function isRecentProof(month: number, year: number, today = new Date(), d
   return today.getTime() - lastDay.getTime() < days * DAY_MS;
 }
 
-/** Datas MM/AAAA soltas no texto (ignora DD/MM/AAAA, como a data de admissão). */
+/**
+ * Datas MM/AAAA ou M/AAAA soltas no texto: a lista de rendas da Caixa mostra
+ * "Data da Comprovação de Renda" como "6/2026". Ignora DD/MM/AAAA, como a admissão.
+ */
 export function findProofMonths(text: string): Array<{ month: number; year: number }> {
-  return Array.from(text.matchAll(/(?<![\d/])(0[1-9]|1[0-2])\/((?:19|20)\d{2})(?![\d/])/g)).map((found) => ({
+  return Array.from(text.matchAll(/(?<![\d/])(0?[1-9]|1[0-2])\/((?:19|20)\d{2})(?![\d/])/g)).map((found) => ({
     month: Number(found[1]),
     year: Number(found[2]),
   }));
