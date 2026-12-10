@@ -433,5 +433,5 @@ export function arrangeRegistrationPeople(
 }
 
 export function registrationPersonLabel(role: 'conjuge' | 'segundo_proponente'): string {
-  return role === 'conjuge' ? 'Cônjuge' : '2º proponente';
+  return role === 'conjuge' ? 'Cônjuge' : 'Segundo proponente';
 }
