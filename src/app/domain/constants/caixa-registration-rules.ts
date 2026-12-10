@@ -226,14 +226,14 @@ export function applyCaixaDefaults(
   setIfEmpty('Ocupação do Imóvel', CAIXA_OPTION.propertyOccupancyOther);
   setIfEmpty('Tipo de Imóvel', CAIXA_OPTION.house);
 
-  // Declaração de propósitos de quem vai financiar imóvel.
-  setIfEmpty('Movimentação de Conta de Depósito/Poupança', 'SIM');
-  setIfEmpty('Empréstimos/Financiamentos', 'SIM');
-  setIfEmpty('Financiamento Habitacional', 'SIM');
-  setIfEmpty('Investimentos', 'NÃO');
-  setIfEmpty('Cartão de Crédito', 'NÃO');
-  setIfEmpty('Seguros/Previdência Privada/Capitalização/Consórcios', 'NÃO');
-  setIfEmpty('Operações Internacionais/Câmbio', 'NÃO');
+  // Declaração de propósitos: regra fixa do escritório (o robô marca sempre assim).
+  result['Movimentação de Conta de Depósito/Poupança'] = 'SIM';
+  result['Empréstimos/Financiamentos'] = 'SIM';
+  result['Financiamento Habitacional'] = 'SIM';
+  result['Investimentos'] = 'NÃO';
+  result['Cartão de Crédito'] = 'SIM';
+  result['Seguros/Previdência Privada/Capitalização/Consórcios'] = 'NÃO';
+  result['Operações Internacionais/Câmbio'] = 'NÃO';
 
   setIfEmpty('Número de Dependentes', '0');
   setIfEmpty('Despesa Mensal com Aluguel', '0,00');

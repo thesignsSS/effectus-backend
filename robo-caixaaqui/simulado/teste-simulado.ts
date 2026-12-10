@@ -285,6 +285,10 @@ const prop580 = await rodar('novo', false, {
   'Órgão Emissor': 'POLICIA FEDERAL',
   'Empréstimos/Financiamentos': 'NÃO',
   'Financiamento Habitacional': 'NÃO',
+  'Movimentação de Conta de Depósito/Poupança': 'NÃO',
+  'Cartão de Crédito': 'NÃO',
+  Investimentos: 'SIM',
+  'Operações Internacionais/Câmbio': 'SIM',
 });
 assert.equal(prop580.resultado.status, 'completed', prop580.resultado.message);
 assert.equal(prop580.registro.campos.ocupInf, '2', 'ocupação fora da lista: usa "OUTROS" da lista INFORMAL');
@@ -292,6 +296,10 @@ assert.equal(prop580.registro.campos.ocup, '', 'lista FORMAL (escondida) fica in
 assert.equal(prop580.registro.campos.orgao, '1', 'CNH: órgão de trânsito');
 assert.equal(prop580.registro.campos.p2, 'on', 'Empréstimos/Financiamentos sempre marcado');
 assert.equal(prop580.registro.campos.fh, 'true', 'Financiamento Habitacional sempre SIM');
+assert.equal(prop580.registro.campos.p1, 'on', 'Movimentação de Conta sempre marcada');
+assert.equal(prop580.registro.campos.p4, 'on', 'Cartão de Crédito sempre marcado');
+assert.equal(prop580.registro.campos.p3, undefined, 'Investimentos sempre desmarcado');
+assert.equal(prop580.registro.campos.p6, undefined, 'Operações Internacionais sempre desmarcado');
 assert.match(prop580.resultado.message, /"DO LAR" não existe em "Ocupação"; usei "OUTROS"/);
 
 // PROP-581: divorciada com CPF do ex lido da certidão: o robô não preenche cônjuge.

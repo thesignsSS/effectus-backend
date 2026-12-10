@@ -116,15 +116,19 @@ describe('findMissingCaixaFields', () => {
 });
 
 describe('applyCaixaDefaults', () => {
-  it('completa propósitos, despesas e agência padrão sem sobrescrever valores lidos', () => {
+  it('propósitos fixos; completa despesas e agência padrão sem sobrescrever valores lidos', () => {
     const result = applyCaixaDefaults(
-      { 'Cartão de Crédito': 'SIM', 'Número de Dependentes': '2' },
+      { 'Cartão de Crédito': 'NÃO', Investimentos: 'SIM', 'Número de Dependentes': '2' },
       { agencyUf: 'ce', agencyCity: 'Fortaleza', agencyCode: '0001 Agencia, CE' },
     );
 
+    expect(result['Movimentação de Conta de Depósito/Poupança']).toBe('SIM');
+    expect(result['Empréstimos/Financiamentos']).toBe('SIM');
     expect(result['Financiamento Habitacional']).toBe('SIM');
     expect(result['Cartão de Crédito']).toBe('SIM');
     expect(result['Investimentos']).toBe('NÃO');
+    expect(result['Seguros/Previdência Privada/Capitalização/Consórcios']).toBe('NÃO');
+    expect(result['Operações Internacionais/Câmbio']).toBe('NÃO');
     expect(result['Número de Dependentes']).toBe('2');
     expect(result['Despesa Mensal com Aluguel']).toBe('0,00');
     expect(result['Agência de Relacionamento UF']).toBe('CE');

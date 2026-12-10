@@ -1026,7 +1026,9 @@ class Filler {
       }
 
       found += 1;
-      const checked = field === 'Empréstimos/Financiamentos' || isYes(this.value(field));
+      // Regra do escritório (print de 10/12/2026): sempre Movimentação de Conta,
+      // Empréstimos/Financiamentos e Cartão de Crédito; os outros sempre desmarcados.
+      const checked = ALWAYS_CHECKED_PURPOSES.has(field);
       await this.page.locator(`[data-robo="${key}"]`).setChecked(checked);
     }
 
@@ -1408,15 +1410,18 @@ function isWithoutIncome(value: string): boolean {
   return simplify(value) === 'SEM RENDA';
 }
 
-function isYes(value: string): boolean {
-  return /^(SIM|S|TRUE|X|1)$/i.test(value.trim());
-}
-
 function onlyDigits(value: string): string {
   return value.replace(/\D/g, '');
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Declaração de Propósitos: marcados sempre, qualquer que seja o dado da proposta. */
+const ALWAYS_CHECKED_PURPOSES = new Set([
+  'Movimentação de Conta de Depósito/Poupança',
+  'Empréstimos/Financiamentos',
+  'Cartão de Crédito',
+]);
 
 /**
  * Comprovante de mês/ano (MM/AAAA) com menos de 60 dias? Conta a partir do último
