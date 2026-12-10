@@ -244,10 +244,24 @@ async function runCadastro(
 
   // 2. Preenche cada parte do formulário até aparecer "Concluir Cadastro"
   const filler = new Filler(page, data, dialogs);
+  filler.prefilled = prefilled;
 
   for (let part = 0; part < 8; part += 1) {
     console.log(`[${new Date().toLocaleString('pt-BR')}]   preenchendo a parte ${part + 1} do formulário`);
     await filler.fillVisibleFields(dryRun);
+
+    // Já cadastrado com comprovante de menos de 60 dias: o escritório quer o cadastro como está.
+    if (filler.keptAsIs) {
+      return {
+        status: 'needs_review',
+        message:
+          `O CPF já tem cadastro preenchido no CAIXA Aqui com ${filler.keptAsIs}. ` +
+          (part === 0
+            ? 'Deixei o cadastro como está: não alterei nada e não cliquei em "Concluir Cadastro".'
+            : 'Parei sem mexer na renda e sem clicar em "Concluir Cadastro": o cadastro não foi concluído.') +
+          ' Confira o cadastro no CAIXA Aqui.',
+      };
+    }
 
     if (await markButton(page, 'concluir', FINISH_BUTTON)) {
       break;
@@ -458,6 +472,10 @@ class Filler {
   /** Escolhas que o robô fez sozinho pelas regras do escritório (vão na mensagem). */
   readonly notes: string[] = [];
   private readonly done = new Set<string>();
+  /** O CPF já tinha dados no CAIXA Aqui (vale a regra dos 60 dias dos comprovantes). */
+  prefilled = false;
+  /** Comprovante já cadastrado com menos de 60 dias: o robô para sem mexer e avisa o admin. */
+  keptAsIs?: string;
 
   constructor(
     private readonly page: Page,
@@ -488,6 +506,12 @@ class Filler {
 
   async fillVisibleFields(dryRun: boolean): Promise<void> {
     const d = (field: string) => this.value(field);
+
+    // Cadastro que já existia: comprovante de residência ou de renda com menos de 60 dias
+    // fica como está; com mais de 60 dias, atualiza o endereço e troca a renda.
+    if (this.prefilled && (await this.keepRecentRegistration())) {
+      return;
+    }
 
     // ---- Dados Cadastrais ----
     await this.text('Nome do Cliente Completo', { label: '^Nome do Cliente \\(Completo' });
@@ -1038,6 +1062,122 @@ class Filler {
     this.done.add('Declaração de Propósitos');
   }
 
+  /**
+   * Confere os comprovantes do cadastro que a Caixa já tinha. Devolve true quando algum
+   * tem menos de 60 dias (o robô para sem mexer). Com mais de 60 dias, exclui as rendas
+   * antigas para cadastrar a nova; o endereço é atualizado pelo preenchimento normal.
+   */
+  private async keepRecentRegistration(): Promise<boolean> {
+    const today = new Date();
+
+    if (
+      !this.done.has('residencia-conferida') &&
+      (await markControls(this.page, 'residencia-existente', { label: '^Comprovante Resid' })) >= 2
+    ) {
+      this.done.add('residencia-conferida');
+      const [month, year] = await Promise.all(
+        [0, 1].map((index) =>
+          this.page.locator(`[data-robo="residencia-existente#${index}"]`).inputValue().catch(() => ''),
+        ),
+      );
+      const shown = `${month.trim().padStart(2, '0')}/${year.trim()}`;
+
+      if (month.trim() && year.trim() && isRecentProof(Number(month), Number(year), today)) {
+        this.keptAsIs = `comprovante de residência de ${shown} (menos de 60 dias)`;
+        return true;
+      }
+
+      if (month.trim() && year.trim()) {
+        this.note(`comprovante de residência na Caixa era de ${shown} (mais de 60 dias): atualizei o endereço`);
+
+        if (!this.value('Mês do Comprovante de Residência')) {
+          this.note('a proposta não tem a data de um comprovante de residência novo');
+        }
+      }
+    }
+
+    if (this.done.has('rendas-conferidas')) {
+      return false;
+    }
+
+    const existing = await this.page.evaluate(() => {
+      const links = Array.from(document.querySelectorAll('[href*="emoveRenda"], [onclick*="emoveRenda"]'));
+      const tables = new Set<Element>();
+      const listed = document.getElementById('comprovada');
+
+      if (listed) {
+        tables.add(listed);
+      }
+
+      links.forEach((link) => {
+        const table = link.closest('table');
+
+        if (table) {
+          tables.add(table);
+        }
+      });
+
+      return {
+        count: links.length,
+        text: Array.from(tables).map((table) => (table as HTMLElement).innerText).join('\n'),
+      };
+    });
+
+    if (existing.count === 0) {
+      return false;
+    }
+
+    this.done.add('rendas-conferidas');
+    const months = findProofMonths(existing.text);
+    const recent = months.find((proof) => isRecentProof(proof.month, proof.year, today));
+
+    if (recent) {
+      this.keptAsIs = `comprovante de renda de ${String(recent.month).padStart(2, '0')}/${recent.year} (menos de 60 dias)`;
+      return true;
+    }
+
+    if (months.length === 0 && !/SEM RENDA/i.test(existing.text)) {
+      this.keptAsIs = 'renda já cadastrada, mas não consegui ler a data do comprovante de renda';
+      return true;
+    }
+
+    await this.removeExistingIncomes(existing.count);
+    return false;
+  }
+
+  /** Exclui as rendas que a Caixa já tinha (comprovante com mais de 60 dias), uma por vez. */
+  private async removeExistingIncomes(total: number): Promise<void> {
+    for (let attempt = 0; attempt < total + 5; attempt += 1) {
+      const call = await this.page.evaluate(() => {
+        const link = document.querySelector('[href*="emoveRenda"], [onclick*="emoveRenda"]');
+        const code = link ? `${link.getAttribute('onclick') ?? ''} ${link.getAttribute('href') ?? ''}` : '';
+        const found = code.match(/(remove\w*Renda\w*)\s*\(\s*'?(\d+)'?\s*\)/i);
+        return found ? { name: found[1], index: Number(found[2]) } : null;
+      });
+
+      if (!call) {
+        this.note(`excluí ${total} renda(s) antiga(s) (comprovante com mais de 60 dias) e cadastrei a renda nova`);
+        return;
+      }
+
+      // Chama a função da própria página (sem o clique, que pode abrir um "Deseja excluir?").
+      const navigation = this.page
+        .waitForEvent('framenavigated', { predicate: (frame) => frame === this.page.mainFrame(), timeout: 15_000 })
+        .catch(() => null);
+      await this.page.evaluate(({ name, index }) => {
+        const remove = (window as unknown as Record<string, unknown>)[name];
+
+        if (typeof remove === 'function') {
+          (remove as (position: number) => void)(index);
+        }
+      }, call);
+      await navigation;
+      await settle(this.page);
+    }
+
+    this.problem('tentei excluir as rendas antigas no CAIXA Aqui, mas elas continuam na lista');
+  }
+
   private async formalIncome(dryRun: boolean): Promise<void> {
     if (this.done.has('renda-formal') || (await markControls(this.page, 'renda-formal-teste', { label: '^Caracter[íi]stica da Renda$' })) === 0) {
       return;
@@ -1274,4 +1414,27 @@ function isYes(value: string): boolean {
 
 function onlyDigits(value: string): string {
   return value.replace(/\D/g, '');
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Comprovante de mês/ano (MM/AAAA) com menos de 60 dias? Conta a partir do último
+ * dia do mês do comprovante (ex.: 10/2026 em 10/12/2026 = 40 dias).
+ */
+export function isRecentProof(month: number, year: number, today = new Date(), days = 60): boolean {
+  if (!(month >= 1 && month <= 12) || !(year >= 2000)) {
+    return false;
+  }
+
+  const lastDay = new Date(year, month, 0);
+  return today.getTime() - lastDay.getTime() < days * DAY_MS;
+}
+
+/** Datas MM/AAAA soltas no texto (ignora DD/MM/AAAA, como a data de admissão). */
+export function findProofMonths(text: string): Array<{ month: number; year: number }> {
+  return Array.from(text.matchAll(/(?<![\d/])(0[1-9]|1[0-2])\/((?:19|20)\d{2})(?![\d/])/g)).map((found) => ({
+    month: Number(found[1]),
+    year: Number(found[2]),
+  }));
 }

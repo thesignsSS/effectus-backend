@@ -16,7 +16,17 @@ export type Cenario =
   /** Sair do número do documento recarrega a página (postback), como na PROP-580. */
   | 'postback_documento'
   /** Formulário abre com o aviso de cliente atendido por outro convênio (PROP-581). */
-  | 'outro_convenio';
+  | 'outro_convenio'
+  /** Já cadastrado com comprovante de residência do mês atual (menos de 60 dias). */
+  | 'ja_cadastrado_recente'
+  /** Já cadastrado: residência antiga, renda com comprovante do mês atual. */
+  | 'ja_cadastrado_renda_recente'
+  /** Já cadastrado: residência e renda com comprovantes de mais de 60 dias. */
+  | 'ja_cadastrado_antigo';
+
+const hoje = new Date();
+const MES_ATUAL = String(hoje.getMonth() + 1).padStart(2, '0');
+const ANO_ATUAL = String(hoje.getFullYear());
 
 /** Depois do postback, a página volta com os valores que o formulário enviou. */
 const restaurarValores = `<script>
@@ -72,7 +82,7 @@ const opcoes = (lista: string[], selecionada = '') =>
     .map((item, index) => `<option value="${index + 1}"${item === selecionada ? ' selected' : ''}>${item}</option>`)
     .join('')}`;
 
-function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao'): string {
+function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao', residencia: [string, string] = ['', '']): string {
   const v = (valor: string) => (preenchido ? valor : '');
   const aoSairDoDocumento =
     postback === 'envia'
@@ -131,7 +141,7 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
     <tr><td>UF</td><td><input id="ufEnd" disabled></td><td>Município</td><td><input id="munEnd" disabled></td></tr>
     <tr><td>Tipo de<br>Imóvel</td><td colspan="3"><select name="tipoImovel">${opcoes(['CASA', 'APARTAMENTO'])}</select></td></tr>
     <tr><td>Ocupação do<br>Imóvel</td><td colspan="3"><select name="ocupImovel">${opcoes(['PROPRIO', 'ALUGADO', 'OUTROS'])}</select></td></tr>
-    <tr><td>Comprovante<br>Residência</td><td colspan="3"><input name="mesComp" size="2"> / <input name="anoComp" size="4"></td></tr>
+    <tr><td>Comprovante<br>Residência</td><td colspan="3"><input name="mesComp" size="2" value="${residencia[0]}"> / <input name="anoComp" size="4" value="${residencia[1]}"></td></tr>
   </table>
   <table><tr><th class="titulo" colspan="2">Telefone</th></tr>
     <tr><td>Telefone Celular</td><td><input name="ddd" size="2"> <input name="cel"></td></tr></table>
@@ -155,7 +165,20 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
   </script>${postback === 'voltou' ? restaurarValores : ''}`);
 }
 
-function parte2(): string {
+/** Renda que a Caixa já tinha, com o link de excluir (como o removeRendaFormal da tela real). */
+const rendaExistente = (comprovante: string) => `
+  <table id="comprovada">
+    <tr><td>Tipo de Fonte</td><td>JURÍDICA</td></tr>
+    <tr><td>CNPJ</td><td>99888777000166</td></tr>
+    <tr><td>Data de Admissão</td><td>01/02/2020</td></tr>
+    <tr><td>Data do Comprovante</td><td>${comprovante}</td></tr>
+    <tr><td><a href="JavaScript:removeRendaFormal(0)">Excluir</a></td><td></td></tr>
+  </table>
+  <script>
+    function removeRendaFormal(index) { location.href = '${BASE}/remove_renda_formal?index=' + index; }
+  </script>`;
+
+function parte2(existente = ''): string {
   return pagina(`
   <form method="get" action="${BASE}/concluir">
   <table>
@@ -172,7 +195,7 @@ function parte2(): string {
     <tr><td>Imposto de Renda Retido</td><td colspan="3"><input name="irRetido" value="0,00"></td></tr>
   </table>
   <input type="button" value="Salvar" onclick="salvarRenda()">
-  <table id="lista"><tr><th class="titulo" colspan="2">Lista de Rendas Formais</th></tr></table>
+  <table id="lista"><tr><th class="titulo" colspan="2">Lista de Rendas Formais</th></tr></table>${existente}
   <table>
     <tr><th class="titulo" colspan="2">Renda Informal</th></tr>
     <tr><td>Nome da Atividade</td><td><select name="atividade">${opcoes(['ACOUGUEIRO', 'ADVOGADO', 'VENDEDOR AUTONOMO'])}</select></td></tr>
@@ -276,6 +299,14 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte1(true).replace('<form', `${aviso}<form`));
         }
 
+        if (cenario === 'ja_cadastrado_recente') {
+          return html(parte1(true, 'nao', [MES_ATUAL, ANO_ATUAL]));
+        }
+
+        if (cenario === 'ja_cadastrado_renda_recente' || cenario === 'ja_cadastrado_antigo') {
+          return html(parte1(true, 'nao', ['01', '2025']));
+        }
+
         return html(parte1(cenario === 'ja_cadastrado', cenario === 'postback_documento' ? 'envia' : 'nao'));
       case '/postback':
         registro.campos.postbacks = String(Number(registro.campos.postbacks ?? 0) + 1);
@@ -293,6 +324,17 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
         return html(parte1(false));
       case '/cadastro_cliente_parte2':
         Object.assign(registro.campos, Object.fromEntries(url.searchParams));
+        if (cenario === 'ja_cadastrado_renda_recente') {
+          return html(parte2(rendaExistente(`${MES_ATUAL}/${ANO_ATUAL}`)));
+        }
+
+        if (cenario === 'ja_cadastrado_antigo') {
+          return html(parte2(rendaExistente('01/2025')));
+        }
+
+        return html(parte2());
+      case '/remove_renda_formal':
+        registro.campos.rendaRemovida = String(Number(registro.campos.rendaRemovida ?? 0) + 1);
         return html(parte2());
       case '/concluir':
         Object.assign(registro.campos, Object.fromEntries(url.searchParams));
