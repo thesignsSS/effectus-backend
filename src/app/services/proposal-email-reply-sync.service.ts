@@ -30,10 +30,24 @@ export function findRepliedMessageId(inReplyTo: string | undefined, references: 
   return [...references].reverse().find((id) => pending.has(id));
 }
 
+export interface EmailSyncActivity {
+  configured: boolean;
+  running: boolean;
+  lastStartedAt: string | null;
+  lastFinishedAt: string | null;
+  /** Respostas registradas na última busca. */
+  lastRecorded: number | null;
+  lastError: string | null;
+}
+
 export class ProposalEmailReplySyncService {
   private readonly client: SupabaseClient | null;
   private lastRun = '';
   private running = false;
+  private lastStartedAt: string | null = null;
+  private lastFinishedAt: string | null = null;
+  private lastRecorded: number | null = null;
+  private lastError: string | null = null;
   private replyListener?: EmailReplyListener;
   constructor(private readonly config: Config, private readonly proposalStore: ProposalStore, private readonly logger: Logger, private readonly notifier?: EmailReplyNotifier) {
     this.client = config.supabaseUrl && config.serviceRoleKey ? createClient(config.supabaseUrl, config.serviceRoleKey) : null;
@@ -41,6 +55,18 @@ export class ProposalEmailReplySyncService {
 
   setReplyListener(listener: EmailReplyListener): void {
     this.replyListener = listener;
+  }
+
+  /** O que o leitor de e-mails está fazendo (sala dos agentes no site). */
+  activity(): EmailSyncActivity {
+    return {
+      configured: this.isConfigured(),
+      running: this.running,
+      lastStartedAt: this.lastStartedAt,
+      lastFinishedAt: this.lastFinishedAt,
+      lastRecorded: this.lastRecorded,
+      lastError: this.lastError,
+    };
   }
 
   start(): void {
@@ -101,7 +127,8 @@ export class ProposalEmailReplySyncService {
     if (!hour || !SYNC_HOURS.includes(hour) || this.lastRun === key || this.running) return;
     this.lastRun = key;
     this.running = true;
-    try { await this.sync(); } finally { this.running = false; }
+    this.lastStartedAt = new Date().toISOString();
+    try { await this.sync(); } finally { this.running = false; this.lastFinishedAt = new Date().toISOString(); }
   }
 
   private async sync(): Promise<void> {
@@ -171,9 +198,14 @@ export class ProposalEmailReplySyncService {
             this.logger.error('Falha ao registrar resposta de e-mail', { messageId: match.replyTo, error: error instanceof Error ? error.message : String(error) });
           }
         }
+        this.lastRecorded = recorded;
+        this.lastError = null;
         this.logger.info('Sincronização de respostas de e-mail concluída', { pendentes: pendingRows.length, candidatos: uids.length, casadas: matches.length, registradas: recorded, duracaoMs: Date.now() - startedAt });
       } finally { lock.release(); }
-    } catch (error) { this.logger.error('Falha ao sincronizar respostas de e-mail', { error: error instanceof Error ? error.message : String(error) }); }
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      this.logger.error('Falha ao sincronizar respostas de e-mail', { error: this.lastError });
+    }
     finally { await imap.logout().catch(() => undefined); }
   }
 }

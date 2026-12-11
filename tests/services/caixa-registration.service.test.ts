@@ -63,6 +63,11 @@ class MemoryStore implements CaixaRegistrationStore {
   async listStaleRunning(olderThan: Date) {
     return this.jobs.filter((job) => job.status === 'running' && job.claimedAt && new Date(job.claimedAt) < olderThan);
   }
+  async listForActivity(since: Date, limit: number) {
+    return this.jobs
+      .filter((job) => new Date(job.updatedAt) >= since || ['extracting', 'queued', 'running'].includes(job.status))
+      .slice(0, limit);
+  }
   async listStaleExtracting(olderThan: Date) {
     return this.jobs.filter((job) => job.status === 'extracting' && new Date(job.updatedAt) < olderThan);
   }
@@ -167,6 +172,26 @@ describe('CaixaRegistrationService', () => {
 
     expect(job.status).toBe('needs_review');
     expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalledOnce();
+  });
+
+  it('sala dos agentes: mostra quem o robô cadastra, quem está sendo lido e a fila', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    const lendo = await store.createForProposal({ proposalId: 'p1', clientName: 'ANA', clientCpf: '' });
+    await store.update(lendo.id, { status: 'extracting' });
+    const cadastrando = await store.createForProposal({ proposalId: 'p2', clientName: 'BRUNO', clientCpf: '' });
+    await store.update(cadastrando.id, { status: 'running', registrationData: { 'Nome do Cliente Completo': 'BRUNO SILVA' } });
+    const fila = await store.createForProposal({ proposalId: 'p3', clientName: 'CARLA', clientCpf: '' });
+    await store.update(fila.id, { status: 'queued' });
+    const feito = await store.createForProposal({ proposalId: 'p4', clientName: 'DANI', clientCpf: '' });
+    await store.update(feito.id, { status: 'completed', finishedAt: new Date().toISOString() });
+
+    const activity = await service.getAgentActivity();
+
+    expect(activity.reading.map((item) => item.clientName)).toEqual(['ANA']);
+    expect(activity.running).toMatchObject({ clientName: 'BRUNO SILVA', person: 'Proponente principal' });
+    expect(activity.counts).toMatchObject({ queued: 1, doneToday: 1 });
+    expect(activity.recent).toHaveLength(4);
   });
 
   it('pedido preso em "Lendo documentos" (servidor reiniciou) vira falha com aviso', async () => {

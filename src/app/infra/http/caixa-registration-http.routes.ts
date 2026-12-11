@@ -16,6 +16,7 @@ import {
   caixaStatusLabel,
 } from '../../services/caixa-registration.service.js';
 import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
+import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
 
 export interface CaixaRegistrationRoutesConfig {
   /** Chave própria do robô (CAIXA_ROBOT_API_KEY); não é a chave do site. */
@@ -56,6 +57,13 @@ export class CaixaRegistrationHttpRoutes {
     private readonly live: CaixaRobotLiveService = new CaixaRobotLiveService(),
   ) {}
 
+  private emailActivity?: () => EmailSyncActivity;
+
+  /** Leitor de e-mails, para aparecer na sala dos agentes. */
+  setEmailActivity(provider: () => EmailSyncActivity): void {
+    this.emailActivity = provider;
+  }
+
   /** Devolve `true` quando a rota é desta área (respondida ou recusada). */
   async handle(
     request: IncomingMessage,
@@ -76,7 +84,8 @@ export class CaixaRegistrationHttpRoutes {
       (method === 'GET' && pathname === '/api/caixa-robot/status') ||
       (method === 'GET' && pathname === '/api/caixa-robot/live') ||
       (method === 'POST' && pathname === '/api/caixa-robot/live/input') ||
-      (method === 'GET' && pathname === '/api/caixa-registrations/statuses');
+      (method === 'GET' && pathname === '/api/caixa-registrations/statuses') ||
+      (method === 'GET' && pathname === '/api/agents/activity');
 
     if (!isRobotRoute && !isSiteRoute) {
       return false;
@@ -188,6 +197,17 @@ export class CaixaRegistrationHttpRoutes {
   ): Promise<void> {
     const method = request.method ?? 'GET';
     const { pathname } = requestUrl;
+
+    if (pathname === '/api/agents/activity') {
+      // Sala dos agentes: o que cada agente está fazendo agora. Somente admin.
+      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      const activity = await this.service.getAgentActivity();
+      sendJson(response, 200, {
+        ok: true,
+        activity: { ...activity, email: this.emailActivity?.() ?? null },
+      });
+      return;
+    }
 
     if (pathname === '/api/caixa-robot/status') {
       await this.requireAdmin(requiredParam(requestUrl, 'userId'));
