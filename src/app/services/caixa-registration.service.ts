@@ -129,8 +129,17 @@ function doneSummary(job: Pick<CaixaRegistrationJob, 'people' | 'principalResult
   return lines;
 }
 
+/** Leitura que passa disto é abandonada (marcada como falha) e a fila segue. */
+export const EXTRACTION_TIMEOUT_MS = 6 * 60_000;
+/** "Lendo documentos" sem atualização por mais que isto: o servidor caiu no meio. */
+export const STALE_EXTRACTING_MS = 10 * 60_000;
+const EXTRACTION_FAILED_MESSAGE =
+  'A leitura dos documentos não terminou (documentos grandes demais ou o servidor reiniciou). Use "Ler documentos de novo" ou complete os dados à mão.';
+
 export class CaixaRegistrationService {
   private extractionChain: Promise<void> = Promise.resolve();
+  /** Pedidos sendo lidos neste processo (os outros em "extracting" ficaram órfãos). */
+  private readonly extractingNow = new Set<string>();
 
   constructor(
     private readonly config: CaixaRegistrationServiceConfig,
@@ -232,7 +241,14 @@ export class CaixaRegistrationService {
   }
 
   async getForProposal(proposalId: string): Promise<CaixaRegistrationJob | null> {
-    return this.store.getByProposalId(proposalId);
+    const job = await this.store.getByProposalId(proposalId);
+
+    if (job?.status === 'extracting') {
+      await this.failStaleExtractingJobs();
+      return this.store.getByProposalId(proposalId);
+    }
+
+    return job;
   }
 
   /**
@@ -448,6 +464,7 @@ export class CaixaRegistrationService {
 
   async claimNextForRobot(): Promise<CaixaRegistrationJob | null> {
     await this.failStaleRunningJobs();
+    await this.failStaleExtractingJobs();
 
     const robotStatus = await this.store.getRobotStatus();
 
@@ -597,7 +614,7 @@ export class CaixaRegistrationService {
   ): void {
     // Uma leitura por vez: OCR e IA são pesados e o servidor é compartilhado com o bot.
     this.extractionChain = this.extractionChain
-      .then(() => this.runExtraction(job, input))
+      .then(() => this.runExtractionWithTimeout(job, input))
       .catch((error) => {
         this.logger.error('Falha inesperada na fila de leitura do cadastro CAIXA', {
           proposalId: input.proposalId,
@@ -606,9 +623,59 @@ export class CaixaRegistrationService {
       });
   }
 
+  private async runExtractionWithTimeout(
+    job: CaixaRegistrationJob,
+    input: Parameters<CaixaRegistrationService['startForProposal']>[0],
+  ): Promise<void> {
+    const run = { abandoned: false };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), EXTRACTION_TIMEOUT_MS);
+    });
+    this.extractingNow.add(job.id);
+
+    try {
+      const result = await Promise.race([
+        this.runExtraction(job, input, run).then(() => 'done' as const),
+        timeout,
+      ]);
+
+      if (result === 'timeout') {
+        run.abandoned = true; // o resultado atrasado, se vier, é ignorado
+        this.logger.error('Cadastro CAIXA: leitura passou do tempo limite', {
+          proposalId: input.proposalId,
+        });
+        await this.failExtraction(job.id, input.proposalCode);
+      }
+    } finally {
+      clearTimeout(timer);
+      this.extractingNow.delete(job.id);
+    }
+  }
+
+  private async failExtraction(jobId: string, proposalCode?: string): Promise<void> {
+    const failed = await this.store.update(jobId, {
+      status: 'failed',
+      resultMessage: EXTRACTION_FAILED_MESSAGE,
+    });
+    await this.notifyResult(failed, proposalCode);
+  }
+
+  /** Servidor reiniciou no meio da leitura: o pedido não fica preso em "Lendo documentos". */
+  private async failStaleExtractingJobs(): Promise<void> {
+    const stale = await this.store.listStaleExtracting(new Date(Date.now() - STALE_EXTRACTING_MS));
+
+    for (const job of stale) {
+      if (!this.extractingNow.has(job.id)) {
+        await this.failExtraction(job.id);
+      }
+    }
+  }
+
   private async runExtraction(
     job: CaixaRegistrationJob,
     input: Parameters<CaixaRegistrationService['startForProposal']>[0],
+    run: { abandoned: boolean } = { abandoned: false },
   ): Promise<void> {
     try {
       const readings: RemittanceDocumentReading[] = [];
@@ -692,6 +759,11 @@ export class CaixaRegistrationService {
       const status: CaixaRegistrationStatus = hasPendingMissing({ missingFields, people, currentPerson: 0 })
         ? 'missing_data'
         : 'queued';
+
+      if (run.abandoned) {
+        return;
+      }
+
       const updated = await this.store.update(job.id, {
         registrationData,
         people,
@@ -723,6 +795,11 @@ export class CaixaRegistrationService {
         proposalId: input.proposalId,
         error: message,
       });
+
+      if (run.abandoned) {
+        return;
+      }
+
       const failed = await this.store.update(job.id, {
         status: 'failed',
         resultMessage: `Falha ao ler os documentos: ${message}`,

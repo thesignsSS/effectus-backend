@@ -63,6 +63,9 @@ class MemoryStore implements CaixaRegistrationStore {
   async listStaleRunning(olderThan: Date) {
     return this.jobs.filter((job) => job.status === 'running' && job.claimedAt && new Date(job.claimedAt) < olderThan);
   }
+  async listStaleExtracting(olderThan: Date) {
+    return this.jobs.filter((job) => job.status === 'extracting' && new Date(job.updatedAt) < olderThan);
+  }
   async getRobotStatus() {
     return this.robot;
   }
@@ -164,6 +167,30 @@ describe('CaixaRegistrationService', () => {
 
     expect(job.status).toBe('needs_review');
     expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalledOnce();
+  });
+
+  it('pedido preso em "Lendo documentos" (servidor reiniciou) vira falha com aviso', async () => {
+    const store = new MemoryStore();
+    const { service, notificationService } = buildService(store);
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'extracting' });
+    job.updatedAt = new Date(Date.now() - 11 * 60_000).toISOString();
+
+    const shown = await service.getForProposal('p1');
+
+    expect(shown?.status).toBe('failed');
+    expect(shown?.resultMessage).toContain('Ler documentos de novo');
+    expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalledOnce();
+  });
+
+  it('"Lendo documentos" recente continua lendo', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'extracting' });
+    job.updatedAt = new Date(Date.now() - 2 * 60_000).toISOString();
+
+    expect((await service.getForProposal('p1'))?.status).toBe('extracting');
   });
 
   it('volta para a fila quando o admin completa os dados que faltavam', async () => {
