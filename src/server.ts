@@ -235,6 +235,7 @@ export function buildApp(): WhatsAppController {
     engineeringRequestStore,
     whatsAppService,
     logger,
+    notificationService,
   );
   const effectusAssistantService = new EffectusAssistantService(
     {

@@ -5,6 +5,7 @@ import {
   formatEngineeringRequestCode,
 } from '../domain/interfaces/engineering-request-store.interface.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
+import { NotificationService } from '../services/notification.service.js';
 import { OneDriveService } from '../services/onedrive.service.js';
 import { WhatsAppService } from '../services/whatsapp.service.js';
 import {
@@ -54,6 +55,7 @@ export class ProcessEngineeringRequestUseCase {
     private readonly engineeringRequestStore: EngineeringRequestStore,
     private readonly whatsAppService: WhatsAppService,
     private readonly logger: Logger,
+    private readonly notificationService?: NotificationService,
   ) {}
 
   async execute(
@@ -128,11 +130,28 @@ export class ProcessEngineeringRequestUseCase {
       documents: documentInputs,
     });
 
+    const requestCode = formatEngineeringRequestCode(requestNumber);
+
+    try {
+      await this.notificationService?.notifyAdminsAboutEngineeringRequest({
+        requestId: id,
+        requestCode,
+        brokerName: input.brokerName,
+        propertyKind: input.propertyKind,
+        excludeUserId: input.brokerUserId,
+      });
+    } catch (error) {
+      this.logger.warn('Aviso de solicitação de engenharia não enviado ao sino dos ADMs', {
+        requestId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
     try {
       await this.whatsAppService.sendTextToConfiguredChat(
         [
           'Nova solicitação de engenharia recebida.',
-          `Solicitação: ${formatEngineeringRequestCode(requestNumber)}`,
+          `Solicitação: ${requestCode}`,
           `Corretor: ${input.brokerName}`,
           `Tipo de imóvel: ${input.propertyKind}`,
           `Acompanhante: ${input.accompanyingName}`,

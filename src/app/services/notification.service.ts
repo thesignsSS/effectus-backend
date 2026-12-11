@@ -113,6 +113,27 @@ export class NotificationService {
     );
   }
 
+  async notifyAdminsAboutEngineeringRequest(input: {
+    requestId: string;
+    requestCode: string;
+    brokerName: string;
+    propertyKind: string;
+    excludeUserId?: string;
+  }): Promise<NotificationItem[]> {
+    const adminIds = await this.store.listUserIdsByRole('admin');
+    const recipients = adminIds.filter((userId) => userId !== input.excludeUserId);
+
+    return this.store.createMany(
+      recipients.map((userId) => ({
+        userId,
+        engineeringRequestId: input.requestId,
+        type: 'engineering_request_submitted' as const,
+        title: 'Nova solicitação de engenharia',
+        message: `${input.brokerName} enviou a solicitação ${input.requestCode} (imóvel ${input.propertyKind.toLowerCase()}).`,
+      })),
+    );
+  }
+
   async listAdminUserIds(): Promise<string[]> {
     return this.store.listUserIdsByRole('admin');
   }
