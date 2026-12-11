@@ -199,6 +199,23 @@ export function applyCaixaExtractionRules(
     result['Ocupação'] = CAIXA_OPTION.withoutIncomeOccupation;
   }
 
+  // RG novo (Carteira de Identidade Nacional, desde 2022, com validade): o
+  // número do documento é o CPF. RG antigo tem número próprio e fica como está.
+  const documentType = (result['Tipo de Documento de Identificação'] ?? '').toUpperCase();
+  const cpf = (result['CPF do Cliente'] ?? '').replace(/\D/g, '');
+  const issueYear = Number((result['Data de Emissão'] ?? '').match(/(\d{4})\s*$/)?.[1] ?? 0);
+  const newIdCard = issueYear >= 2022 || isFilled(result['Data Fim Validade']);
+
+  if (
+    newIdCard &&
+    /^RG\b|IDENTIDADE/.test(documentType) &&
+    !/ESTRANGEIR/.test(documentType) &&
+    !isFilled(result['Número da Carteira Nacional de Habilitação']) &&
+    cpf.length === 11
+  ) {
+    result['Número da Carteira Nacional de Habilitação'] = cpf;
+  }
+
   if (!isFilled(result['Tipo de Imóvel'])) {
     const address = [result['Endereço'], result['Complemento'], context.additionalInfo].join(' ');
     result['Tipo de Imóvel'] = APARTMENT_PATTERN.test(address) ? CAIXA_OPTION.apartment : CAIXA_OPTION.house;
