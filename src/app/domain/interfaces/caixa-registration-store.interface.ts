@@ -117,6 +117,8 @@ export interface CaixaRegistrationStore {
   claimNextQueued(): Promise<CaixaRegistrationJob | null>;
   /** Pedidos em `running` desde antes de `olderThan` (robô travou ou foi desligado). */
   listStaleRunning(olderThan: Date): Promise<CaixaRegistrationJob[]>;
+  /** Pedidos em "Lendo documentos" sem atualização desde olderThan. */
+  listStaleExtracting(olderThan: Date): Promise<CaixaRegistrationJob[]>;
   getRobotStatus(): Promise<CaixaRobotStatus | null>;
   saveRobotStatus(input: {
     state: CaixaRobotState;

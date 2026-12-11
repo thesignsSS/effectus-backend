@@ -24,7 +24,13 @@ export interface DocumentVisionInput {
 const MIN_PDF_TEXT_CHARS_PER_PAGE = 300;
 /** Páginas de um PDF com texto que vão como imagem para a IA conferir. */
 const MAX_PDF_VISION_PAGES = 3;
-const PDF_RENDER_WIDTH = 1800;
+/**
+ * Páginas de um PDF escaneado que passam pelo OCR e vão como imagem. Documento
+ * de cartório com dezenas de páginas derrubava o servidor por falta de memória
+ * (PROP-587); os dados da pessoa ficam nas primeiras páginas.
+ */
+const MAX_SCANNED_PDF_PAGES = 4;
+const PDF_RENDER_WIDTH = 1400;
 
 export class ExtractDocumentInfoUseCase {
   private readonly imageExtensions = new Set<string>([
@@ -174,6 +180,7 @@ export class ExtractDocumentInfoUseCase {
     });
 
     const screenshots = await parser.getScreenshot({
+      first: MAX_SCANNED_PDF_PAGES,
       desiredWidth: PDF_RENDER_WIDTH,
       imageBuffer: true,
       imageDataUrl: false,
@@ -182,7 +189,7 @@ export class ExtractDocumentInfoUseCase {
     const confidences: number[] = [];
     const visionInputs: DocumentVisionInput[] = [];
 
-    for (const page of screenshots.pages) {
+    for (const page of screenshots.pages.slice(0, MAX_SCANNED_PDF_PAGES)) {
       const pageBuffer = Buffer.from(page.data);
       const pageFilename = `${filename}_pagina_${page.pageNumber}.png`;
 
