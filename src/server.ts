@@ -12,6 +12,7 @@ import { CompositeStorageClient } from './app/infra/storage/composite-storage.cl
 import { LocalFolderStorageClient } from './app/infra/storage/local-folder-storage.client.js';
 import { SupabaseBrokerClientStore } from './app/infra/supabase/supabase-broker-client.store.js';
 import { SupabaseEngineeringRequestStore } from './app/infra/supabase/supabase-engineering-request.store.js';
+import { SupabaseOfficeStatsStore } from './app/infra/supabase/supabase-office-stats.store.js';
 import { SupabaseProfileStore } from './app/infra/supabase/supabase-profile.store.js';
 import { SupabaseProposalStore } from './app/infra/supabase/supabase-proposal.store.js';
 import { SupabaseNotificationStore } from './app/infra/supabase/supabase-notification.store.js';
@@ -222,6 +223,11 @@ export function buildApp(): WhatsAppController {
     logger,
   );
   caixaRegistrationRoutes.setEmailActivity(() => proposalEmailReplySyncService.activity());
+  const officeStatsStore = new SupabaseOfficeStatsStore({
+    url: env.supabaseUrl,
+    serviceRoleKey: env.supabaseServiceRoleKey,
+  });
+  caixaRegistrationRoutes.setOfficeStats(() => officeStatsStore.get());
   const processFormSubmission = new ProcessFormSubmissionUseCase(
     oneDriveService,
     brokerClientStore,

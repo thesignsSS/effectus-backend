@@ -17,6 +17,7 @@ import {
 } from '../../services/caixa-registration.service.js';
 import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
 import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
+import type { OfficeStats } from '../supabase/supabase-office-stats.store.js';
 
 export interface CaixaRegistrationRoutesConfig {
   /** Chave própria do robô (CAIXA_ROBOT_API_KEY); não é a chave do site. */
@@ -58,6 +59,13 @@ export class CaixaRegistrationHttpRoutes {
   ) {}
 
   private emailActivity?: () => EmailSyncActivity;
+
+  private officeStats?: () => Promise<OfficeStats>;
+
+  /** Movimento do escritório, para o papo dos agentes na copa. */
+  setOfficeStats(provider: () => Promise<OfficeStats>): void {
+    this.officeStats = provider;
+  }
 
   /** Leitor de e-mails, para aparecer na sala dos agentes. */
   setEmailActivity(provider: () => EmailSyncActivity): void {
@@ -202,9 +210,15 @@ export class CaixaRegistrationHttpRoutes {
       // Sala dos agentes: o que cada agente está fazendo agora. Somente admin.
       await this.requireAdmin(requiredParam(requestUrl, 'userId'));
       const activity = await this.service.getAgentActivity();
+      const office = await (this.officeStats?.() ?? Promise.resolve(null)).catch((error: unknown) => {
+        this.logger.warn('Movimento do escritório indisponível para a sala dos agentes', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      });
       sendJson(response, 200, {
         ok: true,
-        activity: { ...activity, email: this.emailActivity?.() ?? null },
+        activity: { ...activity, email: this.emailActivity?.() ?? null, office },
       });
       return;
     }
