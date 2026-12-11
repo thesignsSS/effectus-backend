@@ -35,8 +35,14 @@ export class GenerateCustomerRegistrationReportUseCase {
     session: RemittanceSession,
   ): Promise<{ data: CustomerRegistrationData; extractionEngine: string }> {
     const localData = this.extractLocally(session);
+    this.lastOpenRouterError = undefined;
     const openRouterData = await this.extractWithOpenRouter(session);
-    const extractionEngine = openRouterData ? 'OpenRouter + Local' : 'Local';
+    const failure = this.lastOpenRouterError as string | undefined; // gravado pela chamada acima
+    const extractionEngine = openRouterData
+      ? 'OpenRouter + Local'
+      : failure
+        ? `Local (a leitura por IA falhou: ${failure.slice(0, 160)})`
+        : 'Local';
     const data = this.normalizeData(
       openRouterData ? this.mergeData(openRouterData, localData) : localData,
     );
@@ -209,6 +215,9 @@ export class GenerateCustomerRegistrationReportUseCase {
     return normalized;
   }
 
+  /** Motivo da última falha da IA, para mostrar em "Lidos por" no site. */
+  private lastOpenRouterError: string | undefined;
+
   private async extractWithOpenRouter(
     session: RemittanceSession,
     otherPersonOf?: { name: string; cpf: string },
@@ -227,9 +236,9 @@ export class GenerateCustomerRegistrationReportUseCase {
         additionalMessages: session.additionalMessages,
       });
     } catch (error) {
-      this.logger.error('Falha ao extrair cadastro com OpenRouter', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      this.lastOpenRouterError = message;
+      this.logger.error('Falha ao extrair cadastro com OpenRouter', { error: message });
       return undefined;
     }
   }
