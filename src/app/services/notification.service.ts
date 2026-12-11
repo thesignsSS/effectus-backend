@@ -134,6 +134,48 @@ export class NotificationService {
     );
   }
 
+  /**
+   * Avisa o corretor dono da solicitação de engenharia quando outra pessoa
+   * muda a etapa ou comenta nela. Quem fez a mudança não recebe aviso.
+   */
+  async notifyBrokerAboutEngineeringRequestUpdate(input: {
+    ownerUserId: string;
+    actorUserId: string;
+    actorName: string;
+    requestId: string;
+    requestCode: string;
+    newStatusLabel?: string;
+    commented?: boolean;
+  }): Promise<NotificationItem[]> {
+    if (input.ownerUserId === input.actorUserId) {
+      return [];
+    }
+
+    const items: CreateNotificationInput[] = [];
+
+    if (input.newStatusLabel) {
+      items.push({
+        userId: input.ownerUserId,
+        engineeringRequestId: input.requestId,
+        type: 'engineering_request_status_changed',
+        title: 'Etapa da engenharia atualizada',
+        message: `A solicitação ${input.requestCode} mudou para ${input.newStatusLabel}.`,
+      });
+    }
+
+    if (input.commented) {
+      items.push({
+        userId: input.ownerUserId,
+        engineeringRequestId: input.requestId,
+        type: 'engineering_request_comment_added',
+        title: 'Novo comentário na engenharia',
+        message: `${input.actorName} comentou na solicitação ${input.requestCode}.`,
+      });
+    }
+
+    return this.store.createMany(items);
+  }
+
   async listAdminUserIds(): Promise<string[]> {
     return this.store.listUserIdsByRole('admin');
   }
