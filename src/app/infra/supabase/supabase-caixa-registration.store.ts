@@ -231,6 +231,21 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
     return ((data as JobRow[] | null) ?? []).map(mapJob);
   }
 
+  async listForActivity(since: Date, limit: number): Promise<CaixaRegistrationJob[]> {
+    const { data, error } = await this.client
+      .from(JOBS_TABLE)
+      .select('*')
+      .or(`updated_at.gte.${since.toISOString()},status.in.(extracting,queued,running)`)
+      .order('updated_at', { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      throw new Error(`Supabase caixa_registration_jobs select failed: ${error.message}`);
+    }
+
+    return ((data as JobRow[] | null) ?? []).map(mapJob);
+  }
+
   async listStaleExtracting(olderThan: Date): Promise<CaixaRegistrationJob[]> {
     const { data, error } = await this.client
       .from(JOBS_TABLE)

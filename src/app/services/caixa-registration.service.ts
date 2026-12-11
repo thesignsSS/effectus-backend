@@ -70,6 +70,25 @@ export function caixaStatusLabel(status: CaixaRegistrationStatus): string {
 }
 
 /** Nome de cada pessoa na ordem do cadastro: 0 = proponente principal. */
+export interface CaixaAgentActivity {
+  robot: { state: string; online: boolean; message: string | null };
+  reading: Array<{ id: string; proposalId: string; clientName: string }>;
+  running: { id: string; proposalId: string; clientName: string; person: string } | null;
+  counts: { queued: number; missingData: number; toReview: number; failed: number; doneToday: number };
+  recent: Array<{
+    id: string;
+    proposalId: string;
+    clientName: string;
+    status: CaixaRegistrationStatus;
+    statusLabel: string;
+    updatedAt: string;
+  }>;
+}
+
+function saoPauloDay(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(date);
+}
+
 export function caixaPersonLabel(job: Pick<CaixaRegistrationJob, 'people'>, person: number): string {
   if (person === 0) {
     return 'Proponente principal';
@@ -590,6 +609,62 @@ export class CaixaRegistrationService {
     }
 
     return saved;
+  }
+
+  /**
+   * Sala dos agentes (site, só admin): o que o robô e a leitura de documentos
+   * estão fazendo agora, a fila e o que aconteceu nas últimas 24 h.
+   */
+  async getAgentActivity(): Promise<CaixaAgentActivity> {
+    const [robot, jobs] = await Promise.all([
+      this.getRobotStatusForSite(),
+      this.store.listForActivity(new Date(Date.now() - 24 * 60 * 60_000), 200),
+    ]);
+    const today = saoPauloDay(new Date());
+    const running = jobs.find((job) => job.status === 'running');
+    const count = (...statuses: CaixaRegistrationStatus[]) =>
+      jobs.filter((job) => statuses.includes(job.status)).length;
+
+    return {
+      robot: {
+        state: robot.state,
+        online: robot.online,
+        message: 'message' in robot ? robot.message : null,
+      },
+      reading: jobs
+        .filter((job) => job.status === 'extracting')
+        .map((job) => ({ id: job.id, proposalId: job.proposalId, clientName: job.clientName })),
+      running: running
+        ? {
+            id: running.id,
+            proposalId: running.proposalId,
+            clientName:
+              caixaPersonData(running, running.currentPerson)['Nome do Cliente Completo'] ||
+              running.clientName,
+            person: caixaPersonLabel(running, running.currentPerson),
+          }
+        : null,
+      counts: {
+        queued: count('queued'),
+        missingData: count('missing_data'),
+        toReview: count('needs_review', 'blocked'),
+        failed: count('failed'),
+        doneToday: jobs.filter(
+          (job) =>
+            (job.status === 'completed' || job.status === 'already_registered') &&
+            job.finishedAt !== null &&
+            saoPauloDay(new Date(job.finishedAt)) === today,
+        ).length,
+      },
+      recent: jobs.slice(0, 10).map((job) => ({
+        id: job.id,
+        proposalId: job.proposalId,
+        clientName: job.clientName,
+        status: job.status,
+        statusLabel: caixaStatusLabel(job.status),
+        updatedAt: job.updatedAt,
+      })),
+    };
   }
 
   async getRobotStatusForSite(): Promise<

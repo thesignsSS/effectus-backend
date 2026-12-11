@@ -119,6 +119,8 @@ export interface CaixaRegistrationStore {
   listStaleRunning(olderThan: Date): Promise<CaixaRegistrationJob[]>;
   /** Pedidos em "Lendo documentos" sem atualização desde olderThan. */
   listStaleExtracting(olderThan: Date): Promise<CaixaRegistrationJob[]>;
+  /** Pedidos mexidos desde `since` ou ainda em andamento (sala dos agentes). */
+  listForActivity(since: Date, limit: number): Promise<CaixaRegistrationJob[]>;
   getRobotStatus(): Promise<CaixaRobotStatus | null>;
   saveRobotStatus(input: {
     state: CaixaRobotState;

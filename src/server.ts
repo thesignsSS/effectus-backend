@@ -221,6 +221,7 @@ export function buildApp(): WhatsAppController {
     proposalStore,
     logger,
   );
+  caixaRegistrationRoutes.setEmailActivity(() => proposalEmailReplySyncService.activity());
   const processFormSubmission = new ProcessFormSubmissionUseCase(
     oneDriveService,
     brokerClientStore,
