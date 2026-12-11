@@ -55,10 +55,12 @@ class MemoryStore implements CaixaRegistrationStore {
     Object.assign(job, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
     return job;
   }
-  async claimNextQueued() {
-    const job = this.jobs.find((item) => item.status === 'queued');
-    if (!job) return null;
-    return this.update(job.id, { status: 'running', claimedAt: new Date().toISOString(), attempts: job.attempts + 1 });
+  async claimNextQueued(canRun?: (job: CaixaRegistrationJob) => Promise<boolean>) {
+    for (const job of this.jobs.filter((item) => item.status === 'queued')) {
+      if (canRun && !(await canRun(job))) continue;
+      return this.update(job.id, { status: 'running', claimedAt: new Date().toISOString(), attempts: job.attempts + 1 });
+    }
+    return null;
   }
   async listStaleRunning(olderThan: Date) {
     return this.jobs.filter((job) => job.status === 'running' && job.claimedAt && new Date(job.claimedAt) < olderThan);
@@ -81,17 +83,24 @@ class MemoryStore implements CaixaRegistrationStore {
   }
 }
 
-function buildService(store: MemoryStore) {
+/** Etapa de cada proposta (padrão: Em análise). */
+function buildService(store: MemoryStore, proposalStatuses: Record<string, string> = {}) {
   const notificationService = {
     notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
     notifyAdminsAboutCaixaRobotSessionLost: vi.fn().mockResolvedValue([]),
+    listAdminUserIds: vi.fn().mockResolvedValue(['admin-1']),
+  };
+  const proposalStore = {
+    getById: vi.fn(async ({ proposalId }: { proposalId: string }) => ({
+      status: proposalStatuses[proposalId] ?? 'em_analise',
+    })),
   };
   const storage = { upload: vi.fn().mockResolvedValue('robo/print.png'), download: vi.fn() };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new CaixaRegistrationService(
     { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
     store,
-    {} as never,
+    proposalStore as never,
     storage as never,
     {} as never,
     {} as never,
@@ -107,6 +116,37 @@ async function queuedJob(store: MemoryStore) {
 }
 
 describe('CaixaRegistrationService', () => {
+  it.each(['em_analise', 'pendente'])('entrega ao robô com a proposta em "%s"', async (status) => {
+    const store = new MemoryStore();
+    const { service } = buildService(store, { p1: status });
+    const job = await queuedJob(store);
+
+    expect((await service.claimNextForRobot())?.id).toBe(job.id);
+  });
+
+  it.each(['aprovado', 'condicionado', 'reprovado', 'finalizado'])(
+    'não mexe no CAIXA Aqui com a proposta em "%s": o pedido fica na fila',
+    async (status) => {
+      const store = new MemoryStore();
+      const { service } = buildService(store, { p1: status });
+      const job = await queuedJob(store);
+
+      expect(await service.claimNextForRobot()).toBeNull();
+      expect((await store.getById(job.id))?.status).toBe('queued');
+    },
+  );
+
+  it('pula o pedido de proposta fora de Em análise/Pendente e pega o próximo da fila', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store, { p1: 'aprovado', p2: 'pendente' });
+    const first = await queuedJob(store);
+    const other = await store.createForProposal({ proposalId: 'p2', clientCpf: '11144477735', clientName: 'JOAO' });
+    await store.update(other.id, { status: 'queued' });
+
+    expect((await service.claimNextForRobot())?.id).toBe(other.id);
+    expect((await store.getById(first.id))?.status).toBe('queued');
+  });
+
   it('devolve o pedido para a fila quando a sessão cai no meio, sem contar tentativa', async () => {
     const store = new MemoryStore();
     const { service, notificationService } = buildService(store);
