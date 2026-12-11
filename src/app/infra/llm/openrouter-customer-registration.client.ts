@@ -39,6 +39,68 @@ type OpenRouterMessageContent =
   | string
   | OpenRouterContentPart[];
 
+interface ImageBudget {
+  /** Máximo de imagens numa chamada. */
+  images: number;
+  /** Máximo de bytes somando as imagens (data URL em base64). */
+  bytes: number;
+}
+
+type ExtractionDocument = CustomerRegistrationExtractionInput['documentTexts'][number];
+type ExtractionImage = ExtractionDocument['visionInputs'][number];
+
+/** Primeira tentativa: cabe com folga no limite de envio da IA. */
+const IMAGE_BUDGET: ImageBudget = { images: 14, bytes: 14_000_000 };
+/** Texto de um documento que vai para a IA (PDF longo é cortado). */
+const MAX_DOCUMENT_TEXT_CHARS = 15_000;
+const REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * Escolhe as imagens dentro do limite. Primeiro os documentos com pouco texto
+ * (escaneados: a IA só os entende pela imagem), e de cada documento a 1ª página
+ * antes das seguintes, para nenhum documento ficar sem imagem.
+ */
+export function selectImages(
+  documents: ExtractionDocument[],
+  budget: ImageBudget,
+): Array<{ document: ExtractionDocument; image: ExtractionImage }> {
+  const ordered = documents
+    .map((document, index) => ({ document, index }))
+    .filter(({ document }) => document.visionInputs.length > 0)
+    .sort(
+      (a, b) =>
+        Number(hasUsefulText(a.document)) - Number(hasUsefulText(b.document)) ||
+        a.index - b.index,
+    )
+    .map(({ document }) => document);
+  const selected: Array<{ document: ExtractionDocument; image: ExtractionImage }> = [];
+  const maxPages = Math.max(0, ...ordered.map((document) => document.visionInputs.length));
+  let bytes = 0;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    for (const document of ordered) {
+      const image = document.visionInputs[page];
+
+      if (!image || selected.length >= budget.images) {
+        continue;
+      }
+
+      if (bytes + image.dataUrl.length > budget.bytes) {
+        continue; // grande demais para o que resta; tenta as próximas
+      }
+
+      bytes += image.dataUrl.length;
+      selected.push({ document, image });
+    }
+  }
+
+  return selected;
+}
+
+function hasUsefulText(document: ExtractionDocument): boolean {
+  return (document.text.match(/[\p{L}\p{N}]/gu) ?? []).length >= 300;
+}
+
 export class OpenRouterCustomerRegistrationClient
   implements CustomerRegistrationExtractor
 {
@@ -55,7 +117,34 @@ export class OpenRouterCustomerRegistrationClient
       return undefined;
     }
 
+    // Proposta com muitos PDFs escaneados vira dezenas de imagens grandes e a
+    // chamada falha. Manda um lote limitado e, se ainda falhar, tenta de novo
+    // com menos imagens e por fim só com o texto.
+    const attempts = [IMAGE_BUDGET, { images: 6, bytes: 6_000_000 }, { images: 0, bytes: 0 }];
+    const errors: string[] = [];
+
+    for (const budget of attempts) {
+      try {
+        return await this.request(input, budget);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        errors.push(`${budget.images} imagens: ${message.slice(0, 200)}`);
+        this.logger.warn('Leitura por IA falhou; tentando com menos imagens', {
+          images: budget.images,
+          error: message,
+        });
+      }
+    }
+
+    throw new Error(errors.join(' | '));
+  }
+
+  private async request(
+    input: CustomerRegistrationExtractionInput,
+    budget: ImageBudget,
+  ): Promise<CustomerRegistrationData | undefined> {
     const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.config.apiKey}`,
@@ -74,7 +163,7 @@ export class OpenRouterCustomerRegistrationClient
           },
           {
             role: 'user',
-            content: this.buildUserContent(input),
+            content: this.buildUserContent(input, budget),
           },
         ],
       }),
@@ -130,6 +219,7 @@ export class OpenRouterCustomerRegistrationClient
 
   private buildUserContent(
     input: CustomerRegistrationExtractionInput,
+    budget: ImageBudget = IMAGE_BUDGET,
   ): OpenRouterMessageContent {
     const content: OpenRouterContentPart[] = [
       {
@@ -138,19 +228,17 @@ export class OpenRouterCustomerRegistrationClient
       },
     ];
 
-    for (const document of input.documentTexts) {
-      for (const image of document.visionInputs) {
-        content.push({
-          type: 'text',
-          text: `Imagem/página do documento ${document.filename}: ${image.filename}`,
-        });
-        content.push({
-          type: 'image_url',
-          image_url: {
-            url: image.dataUrl,
-          },
-        });
-      }
+    for (const { document, image } of selectImages(input.documentTexts, budget)) {
+      content.push({
+        type: 'text',
+        text: `Imagem/página do documento ${document.filename}: ${image.filename}`,
+      });
+      content.push({
+        type: 'image_url',
+        image_url: {
+          url: image.dataUrl,
+        },
+      });
     }
 
     return content;
@@ -189,9 +277,10 @@ export class OpenRouterCustomerRegistrationClient
             `Documento ${index + 1}`,
             `Arquivo: ${document.filename}`,
             `Nome original: ${document.originalName}`,
-            `Imagens anexadas: ${document.visionInputs.length}`,
             'Texto:',
-            document.text || '(sem texto OCR útil; use a imagem anexada)',
+            document.text.length > MAX_DOCUMENT_TEXT_CHARS
+              ? `${document.text.slice(0, MAX_DOCUMENT_TEXT_CHARS)}\n(texto cortado: documento longo)`
+              : document.text || '(sem texto OCR útil; use a imagem anexada, se houver)',
           ].join('\n'),
         )
         .join('\n\n---\n\n'),
