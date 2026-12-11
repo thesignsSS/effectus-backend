@@ -750,11 +750,21 @@ export class FormSubmissionHttpServer {
       const actor = input.commented
         ? await this.profileStore.getById(input.actorUserId)
         : null;
+      const actorName = actor?.fullName?.trim() || 'A equipe Effectus';
+
+      if (input.commented && actor && actor.role !== 'admin') {
+        await this.notificationService.notifyAdminsAboutEngineeringComment({
+          requestId: input.before.id,
+          requestCode: input.before.requestCode,
+          authorName: actor.fullName?.trim() || 'O corretor',
+          excludeUserId: input.actorUserId,
+        });
+      }
 
       await this.notificationService.notifyBrokerAboutEngineeringRequestUpdate({
         ownerUserId: input.before.ownerBrokerUserId,
         actorUserId: input.actorUserId,
-        actorName: actor?.fullName?.trim() || 'A equipe Effectus',
+        actorName,
         requestId: input.before.id,
         requestCode: input.before.requestCode,
         newStatusLabel: statusChanged ? input.newStatus?.statusLabel : undefined,

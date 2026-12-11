@@ -81,3 +81,36 @@ describe('aviso ao corretor da solicitação de engenharia', () => {
     expect(created).toEqual([]);
   });
 });
+
+describe('aviso aos ADMs quando o corretor comenta na engenharia', () => {
+  it('avisa os ADMs com o link para a solicitação', async () => {
+    const { service, created } = build();
+    await service.notifyAdminsAboutEngineeringComment({
+      requestId: 'req-1',
+      requestCode: 'ENG-013',
+      authorName: 'Ana Corretora',
+      excludeUserId: 'broker-1',
+    });
+
+    expect(created).toEqual([
+      expect.objectContaining({
+        userId: 'admin-1',
+        engineeringRequestId: 'req-1',
+        type: 'engineering_request_comment_added',
+        message: 'Ana Corretora comentou na solicitação ENG-013.',
+      }),
+    ]);
+  });
+
+  it('não avisa quem comentou', async () => {
+    const { service, created } = build();
+    await service.notifyAdminsAboutEngineeringComment({
+      requestId: 'req-1',
+      requestCode: 'ENG-013',
+      authorName: 'Admin',
+      excludeUserId: 'admin-1',
+    });
+
+    expect(created).toEqual([]);
+  });
+});
