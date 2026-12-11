@@ -113,8 +113,9 @@ export interface CaixaRegistrationStore {
   /**
    * Passa o pedido mais antigo em `queued` para `running` e o devolve.
    * Só um robô consegue pegar cada pedido (update condicionado ao status).
+   * `canRun`: pula (deixa na fila) os pedidos que ainda não podem ir para o robô.
    */
-  claimNextQueued(): Promise<CaixaRegistrationJob | null>;
+  claimNextQueued(canRun?: (job: CaixaRegistrationJob) => Promise<boolean>): Promise<CaixaRegistrationJob | null>;
   /** Pedidos em `running` desde antes de `olderThan` (robô travou ou foi desligado). */
   listStaleRunning(olderThan: Date): Promise<CaixaRegistrationJob[]>;
   /** Pedidos em "Lendo documentos" sem atualização desde olderThan. */

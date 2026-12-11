@@ -171,24 +171,25 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
     return mapJob(data as JobRow);
   }
 
-  async claimNextQueued(): Promise<CaixaRegistrationJob | null> {
-    // Poucas tentativas bastam: só existe um robô; o laço cobre a corrida rara
-    // em que outro processo pegou o mesmo pedido entre o select e o update.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const { data: candidate, error: selectError } = await this.client
-        .from(JOBS_TABLE)
-        .select('id, attempts')
-        .eq('status', 'queued')
-        .order('created_at', { ascending: true })
-        .limit(1)
-        .maybeSingle();
+  async claimNextQueued(
+    canRun?: (job: CaixaRegistrationJob) => Promise<boolean>,
+  ): Promise<CaixaRegistrationJob | null> {
+    const { data: rows, error: selectError } = await this.client
+      .from(JOBS_TABLE)
+      .select('*')
+      .eq('status', 'queued')
+      .order('created_at', { ascending: true })
+      .limit(20);
 
-      if (selectError) {
-        throw new Error(`Supabase caixa_registration_jobs claim failed: ${selectError.message}`);
-      }
+    if (selectError) {
+      throw new Error(`Supabase caixa_registration_jobs claim failed: ${selectError.message}`);
+    }
 
-      if (!candidate) {
-        return null;
+    // Só existe um robô: se outro processo pegou o pedido entre o select e o update,
+    // o update não acha nada e passa para o próximo.
+    for (const candidate of (rows ?? []) as JobRow[]) {
+      if (canRun && !(await canRun(mapJob(candidate)))) {
+        continue; // fica na fila até poder ir para o robô
       }
 
       const now = new Date().toISOString();
@@ -198,9 +199,9 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
           status: 'running',
           claimed_at: now,
           updated_at: now,
-          attempts: ((candidate as { attempts: number }).attempts ?? 0) + 1,
+          attempts: (candidate.attempts ?? 0) + 1,
         })
-        .eq('id', (candidate as { id: string }).id)
+        .eq('id', candidate.id)
         .eq('status', 'queued')
         .select('*')
         .maybeSingle();

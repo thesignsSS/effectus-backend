@@ -45,6 +45,9 @@ export interface CaixaRegistrationSourceDocument {
 }
 
 /** Status em que o admin pode editar os dados e mandar de novo para o robô. */
+/** Etapas da proposta em que o robô pode mexer no CAIXA Aqui (regra do escritório). */
+const ROBOT_PROPOSAL_STATUSES = new Set<string>(['em_analise', 'pendente']);
+
 const REQUEUEABLE_STATUSES: CaixaRegistrationStatus[] = [
   'missing_data',
   'queued',
@@ -492,7 +495,30 @@ export class CaixaRegistrationService {
       return null;
     }
 
-    return this.store.claimNextQueued();
+    return this.store.claimNextQueued((job) => this.proposalAllowsRobot(job.proposalId));
+  }
+
+  /**
+   * Regra do escritório: o robô só mexe no CAIXA Aqui com a proposta em "Em análise"
+   * ou "Pendente". Nas outras etapas o pedido fica na fila, esperando.
+   */
+  private async proposalAllowsRobot(proposalId: string): Promise<boolean> {
+    try {
+      const [adminUserId] = await this.notificationService.listAdminUserIds();
+
+      if (!adminUserId) {
+        return false;
+      }
+
+      const proposal = await this.proposalStore.getById({ brokerUserId: adminUserId, proposalId });
+      return !!proposal && ROBOT_PROPOSAL_STATUSES.has(proposal.status);
+    } catch (error) {
+      this.logger.warn('caixa_registration.proposal_status_check_failed', {
+        proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
   }
 
   async reportRobotResult(input: {
