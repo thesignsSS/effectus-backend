@@ -687,6 +687,10 @@ export class FormSubmissionHttpServer {
       const payload = await this.readJsonBody(request);
       brokerUserId = readRequiredString(payload, 'brokerUserId', 'corretorUserId');
       requestId = getRequiredPathSegment(requestUrl.pathname, 2, 'requestId');
+      const before = await this.engineeringRequestStore
+        .getById({ brokerUserId, requestId })
+        .catch(() => null);
+      const commentMessage = readOptionalString(payload, 'commentMessage', 'comentario');
 
       const result = await this.engineeringRequestStore.update({
         requestId,
@@ -700,9 +704,18 @@ export class FormSubmissionHttpServer {
           'nomeAcompanhante',
         ),
         status: readOptionalEngineeringStatus(payload),
-        commentMessage: readOptionalString(payload, 'commentMessage', 'comentario'),
+        commentMessage,
         commentScope: readOptionalString(payload, 'commentScope', 'escopoComentario'),
       });
+
+      if (before) {
+        await this.notifyEngineeringOwner({
+          before,
+          actorUserId: brokerUserId,
+          newStatus: result,
+          commented: Boolean(commentMessage?.trim()),
+        });
+      }
 
       this.sendJson(response, 200, {
         ok: true,
@@ -717,6 +730,41 @@ export class FormSubmissionHttpServer {
         brokerUserId,
       });
       this.sendJson(response, this.statusFromError(message), { ok: false, error: message });
+    }
+  }
+
+  private async notifyEngineeringOwner(input: {
+    before: { id: string; requestCode: string; status: string; ownerBrokerUserId: string };
+    actorUserId: string;
+    newStatus: { status: string; statusLabel: string } | undefined;
+    commented: boolean;
+  }): Promise<void> {
+    const statusChanged =
+      input.newStatus !== undefined && input.newStatus.status !== input.before.status;
+
+    if (!statusChanged && !input.commented) {
+      return;
+    }
+
+    try {
+      const actor = input.commented
+        ? await this.profileStore.getById(input.actorUserId)
+        : null;
+
+      await this.notificationService.notifyBrokerAboutEngineeringRequestUpdate({
+        ownerUserId: input.before.ownerBrokerUserId,
+        actorUserId: input.actorUserId,
+        actorName: actor?.fullName?.trim() || 'A equipe Effectus',
+        requestId: input.before.id,
+        requestCode: input.before.requestCode,
+        newStatusLabel: statusChanged ? input.newStatus?.statusLabel : undefined,
+        commented: input.commented,
+      });
+    } catch (error) {
+      this.logger.warn('Aviso da solicitação de engenharia não enviado ao sino do corretor', {
+        requestId: input.before.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
