@@ -15,6 +15,7 @@ type NotificationRow = {
   user_id: string;
   proposal_id: string | null;
   conversation_id: string | null;
+  engineering_request_id: string | null;
   type: NotificationItem['type'];
   title: string;
   message: string;
@@ -52,12 +53,13 @@ export class SupabaseNotificationStore implements NotificationStore {
           user_id: item.userId,
           proposal_id: item.proposalId ?? null,
           conversation_id: item.conversationId ?? null,
+          engineering_request_id: item.engineeringRequestId ?? null,
           type: item.type,
           title: item.title,
           message: item.message,
         })),
       )
-      .select('id, user_id, proposal_id, conversation_id, type, title, message, created_at, read_at');
+      .select('id, user_id, proposal_id, conversation_id, engineering_request_id, type, title, message, created_at, read_at');
 
     if (error) {
       throw new Error(`Supabase notifications create failed: ${error.message}`);
@@ -68,6 +70,7 @@ export class SupabaseNotificationStore implements NotificationStore {
       userId: item.user_id,
       proposalId: item.proposal_id,
       conversationId: item.conversation_id,
+      engineeringRequestId: item.engineering_request_id,
       type: item.type,
       title: item.title,
       message: item.message,
@@ -81,7 +84,7 @@ export class SupabaseNotificationStore implements NotificationStore {
 
     const { data, error } = await this.client
       .from('notifications')
-      .select('id, user_id, proposal_id, conversation_id, type, title, message, created_at, read_at')
+      .select('id, user_id, proposal_id, conversation_id, engineering_request_id, type, title, message, created_at, read_at')
       .eq('user_id', userId)
       .or(`read_at.is.null,read_at.gte.${expiresAfter}`)
       .order('created_at', { ascending: false })
@@ -96,6 +99,7 @@ export class SupabaseNotificationStore implements NotificationStore {
       userId: item.user_id,
       proposalId: item.proposal_id,
       conversationId: item.conversation_id,
+      engineeringRequestId: item.engineering_request_id,
       type: item.type,
       title: item.title,
       message: item.message,

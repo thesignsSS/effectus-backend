@@ -9,6 +9,7 @@ export type NotificationType =
   | 'caixa_registration_completed'
   | 'caixa_registration_attention'
   | 'caixa_robot_session_lost'
+  | 'engineering_request_submitted'
   | 'chat_message';
 
 export interface NotificationItem {
@@ -16,6 +17,7 @@ export interface NotificationItem {
   userId: string;
   proposalId: string | null;
   conversationId: string | null;
+  engineeringRequestId: string | null;
   type: NotificationType;
   title: string;
   message: string;
@@ -27,6 +29,7 @@ export interface CreateNotificationInput {
   userId: string;
   proposalId?: string;
   conversationId?: string;
+  engineeringRequestId?: string;
   type: NotificationType;
   title: string;
   message: string;
