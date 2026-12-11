@@ -1,0 +1,185 @@
+/**
+ * CEP que o CAIXA Aqui não conhece ("CEP não localizado"): procura na base dos
+ * Correios (pelo ViaCEP, serviço público e gratuito com os dados dos Correios)
+ * outros CEPs da mesma rua e escolhe pela faixa de número.
+ *
+ * Ex.: PROP-592, "I CONJUNTO CEARA", 920, CEP 60533-671 (não existe nos Correios):
+ * a Avenida I tem 60533-672 (até 666, lado par) e 60533-674 (de 668 ao fim, lado par),
+ * então o certo para o 920 é o 60533-674.
+ */
+
+export type CepAddress = {
+  cep: string;
+  street: string;
+  number: string;
+  district: string;
+  city: string;
+  uf: string;
+};
+
+export type ViaCepEntry = {
+  cep: string;
+  logradouro: string;
+  complemento?: string;
+  bairro: string;
+  localidade: string;
+  uf: string;
+};
+
+export type CepCandidate = { cep: string; street: string; district: string; range: string; score: number };
+
+type Fetcher = (url: string) => Promise<unknown>;
+
+const VIACEP = 'https://viacep.com.br/ws';
+const STREET_TYPES =
+  /^(RUA|R|AVENIDA|AV|AVN|TRAVESSA|TV|TRAV|ALAMEDA|AL|ESTRADA|EST|RODOVIA|ROD|VILA|VL|PRACA|PC|LARGO|BECO|VIELA|PASSAGEM|LOTEAMENTO|CONJUNTO|QUADRA|SITIO|CORREGO)\b\.?\s*/;
+
+/** Maiúsculas, sem acento nem pontuação. */
+export function plain(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const digits = (text: string) => text.replace(/\D/g, '');
+export const formatCep = (cep: string) => digits(cep).replace(/^(\d{5})(\d{3})$/, '$1-$2');
+
+/** Nome da rua sem o tipo (RUA, AV...) e sem o bairro grudado no fim ("I CONJUNTO CEARA" → "I"). */
+export function streetCore(street: string, district = ''): string {
+  let core = plain(street).replace(STREET_TYPES, '');
+  const bairro = plain(district);
+
+  if (bairro && core.endsWith(` ${bairro}`)) {
+    core = core.slice(0, -bairro.length).trim();
+    // 'Rua 236 do Conjunto Ceará I' sem o bairro fica '236 do': tira o 'do'.
+    core = core.replace(/\s+(DO|DA|DE|DOS|DAS)$/, '').trim();
+  }
+
+  // "Rua 236 do Conjunto Ceará I": tira o "do/da <bairro>" do fim.
+  core = core.replace(/\s+(DO|DA|DE|DOS|DAS)\s+(LOTEAMENTO\s+)?(CONJUNTO|CJ|LOTEAMENTO|BAIRRO)\b.*$/, '').trim();
+  return core;
+}
+
+/** O número cabe na faixa do Correios ("até 666 - lado par", "de 668 ao fim - lado par")? */
+export function numberFits(range: string, number: string): boolean | undefined {
+  const text = plain(range);
+  const value = Number(digits(number));
+
+  if (!text || !digits(number)) {
+    return undefined;
+  }
+
+  if (/LADO PAR/.test(text) && value % 2 !== 0) return false;
+  if (/LADO IMPAR/.test(text) && value % 2 === 0) return false;
+
+  const between = text.match(/DE (\d+) (?:A|ATE) (\d+)/);
+  if (between) return value >= Number(between[1]) && value <= Number(between[2]);
+
+  const from = text.match(/DE (\d+) AO FIM/);
+  if (from) return value >= Number(from[1]);
+
+  const upTo = text.match(/ATE (\d+)/);
+  if (upTo) return value <= Number(upTo[1]);
+
+  return /LADO (PAR|IMPAR)/.test(text) ? true : undefined;
+}
+
+/** Ordena os CEPs da mesma rua: faixa de número que cabe, mesmo bairro, CEP parecido. */
+export function rankCandidates(address: CepAddress, entries: ViaCepEntry[]): CepCandidate[] {
+  const core = streetCore(address.street, address.district);
+  const original = digits(address.cep);
+  const district = plain(address.district);
+  const city = plain(address.city);
+  const seen = new Set<string>();
+  const ranked: CepCandidate[] = [];
+
+  for (const entry of entries) {
+    const cep = digits(entry.cep);
+
+    if (cep.length !== 8 || cep === original || seen.has(cep) || plain(entry.localidade) !== city) {
+      continue;
+    }
+
+    const entryCore = streetCore(entry.logradouro, entry.bairro);
+
+    if (!core || entryCore !== core) {
+      continue; // outra rua
+    }
+
+    const range = entry.complemento ?? '';
+    const fits = numberFits(range, address.number);
+
+    if (fits === false) {
+      continue; // a rua é a mesma, mas o número está em outro trecho
+    }
+
+    const entryDistrict = plain(entry.bairro);
+    let score = fits ? 50 : 0;
+
+    if (district && (entryDistrict.includes(district) || district.includes(entryDistrict))) score += 20;
+    if (original && cep.slice(0, 5) === original.slice(0, 5)) score += 10;
+    if (original) score -= Math.min(9, Math.abs(Number(cep) - Number(original)) / 1000);
+
+    seen.add(cep);
+    ranked.push({ cep, street: entry.logradouro, district: entry.bairro, range, score });
+  }
+
+  return ranked.sort((a, b) => b.score - a.score);
+}
+
+async function viaCep(url: string): Promise<unknown> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  return response.ok ? response.json() : undefined;
+}
+
+const asEntries = (value: unknown): ViaCepEntry[] =>
+  Array.isArray(value) ? (value as ViaCepEntry[]) : value && typeof value === 'object' && !('erro' in value) ? [value as ViaCepEntry] : [];
+
+/**
+ * Até `limit` CEPs dos Correios para o mesmo endereço, do mais provável para o menos.
+ * Sem internet ou sem resultado: lista vazia (o robô avisa o admin).
+ */
+export async function findCepCandidates(address: CepAddress, limit = 4, fetcher: Fetcher = viaCep): Promise<CepCandidate[]> {
+  const uf = plain(address.uf);
+  const city = address.city.trim();
+
+  if (uf.length !== 2 || city.length < 3) {
+    return [];
+  }
+
+  let street = address.street;
+  let district = address.district;
+
+  // O CEP original pode existir nos Correios (só a Caixa não tem): usa a rua de lá.
+  const original = digits(address.cep);
+  if (original.length === 8) {
+    const [known] = asEntries(await fetcher(`${VIACEP}/${original}/json/`).catch(() => undefined));
+    if (known?.logradouro) {
+      street = known.logradouro;
+      district = known.bairro || district;
+    }
+  }
+
+  const core = streetCore(street, district);
+  if (!core) {
+    return [];
+  }
+
+  const typed = plain(street).match(STREET_TYPES)?.[1];
+  const queries = typed
+    ? [`${typed === 'AV' || typed === 'AVN' ? 'AVENIDA' : typed === 'R' ? 'RUA' : typed} ${core}`]
+    : [`RUA ${core}`, `AVENIDA ${core}`, `TRAVESSA ${core}`];
+  if (core.length >= 3) queries.push(core);
+
+  const entries: ViaCepEntry[] = [];
+  for (const query of queries) {
+    const url = `${VIACEP}/${uf}/${encodeURIComponent(city)}/${encodeURIComponent(query)}/json/`;
+    entries.push(...asEntries(await fetcher(url).catch(() => undefined)));
+  }
+
+  return rankCandidates({ ...address, street, district }, entries).slice(0, limit);
+}

@@ -157,6 +157,13 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
       }, 300);
     }
     function consultaCep() {
+      // CEP que a base da Caixa não tem (PROP-592): avisa e apaga o campo, como a tela real.
+      var cep = document.getElementsByName('cep')[0];
+      if (cep.value === '60533671' || cep.value === '99999999') {
+        alert('CEP não localizado.');
+        cep.value = '';
+        return;
+      }
       document.getElementById('logradouro').value = 'RUA DOS CORREIOS';
       document.getElementById('bairro').value = 'CENTRO';
       document.getElementById('ufEnd').value = 'CE';
