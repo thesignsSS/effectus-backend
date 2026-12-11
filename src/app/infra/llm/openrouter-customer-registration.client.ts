@@ -199,6 +199,7 @@ export class OpenRouterCustomerRegistrationClient
       'Documento de estrangeiro (RNE, CRNM/RNM, carteira de registro nacional migratório): preencha Tipo de Documento de Identificação com CARTEIRA DE IDENTIDADE ESTRANGEIRA e Órgão Emissor com POLÍCIA FEDERAL.',
       'Use comprovante de residência para CEP, logradouro, endereço, número, complemento, bairro, município, UF e mês/ano do comprovante.',
       'Se o documento for RG, o número principal de identidade geralmente aparece no topo, e órgão/UF podem aparecer como SSP/SP ou IIRGD/SSP.SP.',
+      'O número do RG (ou da CNH) vai no campo Número da Carteira Nacional de Habilitação. No RG novo (Carteira de Identidade Nacional, CIN) o número do documento é o próprio CPF: use o CPF nesse campo.',
       'Preencha CPF do Cônjuge somente com o CPF do cônjuge (certidão de casamento ou documento do cônjuge); nunca repita o CPF da pessoa cliente.',
       'Para renda informal (autônomo, sem vínculo), preencha Atividade da Renda Informal, Data de Início da Renda Informal e Renda Informal Líquida Mensal; deixe os campos de renda formal vazios se não houver vínculo formal.',
       'Ocupação: use o cargo do contracheque/holerite e escolha a ocupação mais parecida; se a renda for informal, use a atividade informada nas mensagens adicionais/comentários da proposta.',

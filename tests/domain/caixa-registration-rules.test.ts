@@ -115,6 +115,35 @@ describe('findMissingCaixaFields', () => {
   });
 });
 
+describe('applyCaixaExtractionRules: RG novo', () => {
+  it('RG novo sem número (emitido 2025): usa o CPF (Carteira de Identidade Nacional)', () => {
+    const result = applyCaixaExtractionRules(
+      { 'Tipo de Documento de Identificação': 'RG - REGISTRO GERAL', 'CPF do Cliente': '619.105.333-94', 'Data de Emissão': '02/05/2025' },
+      { hasCivilCertificate: false },
+    );
+    expect(result['Número da Carteira Nacional de Habilitação']).toBe('61910533394');
+  });
+
+  it('RG antigo sem número (2015, sem validade): continua faltando', () => {
+    const result = applyCaixaExtractionRules(
+      { 'Tipo de Documento de Identificação': 'RG - REGISTRO GERAL', 'CPF do Cliente': '61910533394', 'Data de Emissão': '10/03/2015' },
+      { hasCivilCertificate: false },
+    );
+    expect(result['Número da Carteira Nacional de Habilitação']).toBeUndefined();
+  });
+
+  it('não mexe em número lido, em CNH nem em documento de estrangeiro', () => {
+    const rules = (data: Record<string, string>) =>
+      applyCaixaExtractionRules({ 'CPF do Cliente': '61910533394', 'Data de Emissão': '02/05/2025', ...data }, { hasCivilCertificate: false })[
+        'Número da Carteira Nacional de Habilitação'
+      ];
+
+    expect(rules({ 'Tipo de Documento de Identificação': 'RG - REGISTRO GERAL', 'Número da Carteira Nacional de Habilitação': '20071234567' })).toBe('20071234567');
+    expect(rules({ 'Tipo de Documento de Identificação': 'CARTEIRA NACIONAL DE HABILITAÇÃO' })).toBeUndefined();
+    expect(rules({ 'Tipo de Documento de Identificação': 'CARTEIRA DE IDENTIDADE ESTRANGEIRA' })).toBeUndefined();
+  });
+});
+
 describe('applyCaixaDefaults', () => {
   it('propósitos fixos; completa despesas e agência padrão sem sobrescrever valores lidos', () => {
     const result = applyCaixaDefaults(
