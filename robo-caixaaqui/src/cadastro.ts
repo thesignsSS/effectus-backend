@@ -1,6 +1,7 @@
 import type { Locator, Page, Request } from 'playwright';
 import type { JobResultStatus, RegistrationData, RobotJob } from './api.js';
 import { CAIXA_BASE_URL, CAIXA_CADASTRO_URL } from './caixa-urls.js';
+import { findCepCandidates, formatCep, type CepAddress, type CepCandidate } from './cep-correios.js';
 import {
   LabelQuery,
   markButton,
@@ -278,6 +279,11 @@ async function runCadastro(
     await ensureLoggedIn(page);
 
     // A Caixa não deixou avançar (falta algo nesta parte): para em vez de repetir a mesma tela.
+    // CEP que a Caixa não achou já tem o motivo certo; o "Digite um CEP válido" da seta só confunde.
+    if (filler.cepNotFound) {
+      break;
+    }
+
     if ((await bodyText(page)) === before) {
       const reason = dialogs.slice(dialogsBefore).join(' / ');
       filler.problem(
@@ -467,6 +473,16 @@ async function looksAlreadyRegistered(page: Page): Promise<boolean> {
 }
 
 /** Preenche os campos que estiverem na parte atual do formulário. */
+type CepFinder = (address: CepAddress) => Promise<CepCandidate[]>;
+let cepFinder: CepFinder = (address) => findCepCandidates(address);
+
+/** Só para o teste simulado: troca a busca nos Correios por uma resposta fixa. */
+export function setCepFinderForTests(finder: CepFinder): void {
+  cepFinder = finder;
+}
+
+const CEP_NOT_FOUND = /CEP n[ãa]o localizado/i;
+
 class Filler {
   readonly problems: string[] = [];
   /** Escolhas que o robô fez sozinho pelas regras do escritório (vão na mensagem). */
@@ -476,6 +492,8 @@ class Filler {
   prefilled = false;
   /** Comprovante já cadastrado com menos de 60 dias: o robô para sem mexer e avisa o admin. */
   keptAsIs?: string;
+  /** A Caixa não achou o CEP e nenhum CEP dos Correios para o endereço serviu. */
+  cepNotFound = false;
 
   constructor(
     private readonly page: Page,
@@ -634,6 +652,11 @@ class Filler {
 
   /** Campos obrigatórios que nenhuma parte do formulário recebeu. */
   checkRequiredWereFilled(): void {
+    // Parou no CEP que a Caixa não achou: o resto do formulário nem foi aberto.
+    if (this.cepNotFound) {
+      return;
+    }
+
     const required = [
       'Nome do Cliente Completo',
       'Data de Nascimento',
@@ -756,7 +779,6 @@ class Filler {
   }
 
   private async textWithConsult(field: string, query: LabelQuery): Promise<void> {
-    const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
     const wasDone = this.done.has(field);
     await this.text(field, query);
 
@@ -764,10 +786,76 @@ class Filler {
       return;
     }
 
+    const messages = await this.consult(field);
+
+    if (field === 'CEP' && messages.some((message) => CEP_NOT_FOUND.test(message))) {
+      await this.cepNotLocated(query);
+    }
+  }
+
+  /** Clica em "Consultar" ao lado do campo e devolve os avisos que a Caixa mostrou. */
+  private async consult(field: string): Promise<string[]> {
+    const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
+    const before = this.dialogs.length;
+
     if (await markButtonNear(this.page, `${key}#0`, /^Consultar$/i)) {
       await clickAndWait(this.page, `[data-robo="${key}#0-botao"]`);
       await ensureLoggedIn(this.page);
+      // O "CEP não localizado" aparece quando a página volta (no init da tela).
+      await this.page.waitForTimeout(300);
     }
+
+    return this.dialogs.slice(before);
+  }
+
+  /**
+   * A Caixa respondeu "CEP não localizado" (CEP novo ou que mudou nos Correios, PROP-592):
+   * procura nos Correios o CEP da mesma rua pela faixa de número e tenta na Caixa.
+   */
+  private async cepNotLocated(query: LabelQuery): Promise<void> {
+    const original = this.value('CEP');
+    const shownOriginal = formatCep(original);
+    const candidates = await cepFinder({
+      cep: original,
+      street: this.value('Endereço'),
+      number: this.value('Número'),
+      district: this.value('Bairro'),
+      city: this.value('Município') || this.value('Agência de Relacionamento Município'),
+      uf: this.value('UF do Endereço') || this.value('Agência de Relacionamento UF'),
+    }).catch(() => [] as CepCandidate[]);
+    const tried: string[] = [];
+
+    for (const candidate of candidates) {
+      tried.push(formatCep(candidate.cep));
+      this.data['CEP'] = candidate.cep;
+      this.done.delete('CEP');
+      await this.text('CEP', query);
+
+      if (!this.done.has('CEP')) {
+        continue;
+      }
+
+      const messages = await this.consult('CEP');
+
+      if (!messages.some((message) => CEP_NOT_FOUND.test(message))) {
+        const range = candidate.range ? `, ${candidate.range.replace(/^\(.*?\)\s*-?\s*/, '')}` : '';
+        this.note(
+          `a Caixa não tem o CEP ${shownOriginal} ("CEP não localizado"); usei o ${formatCep(candidate.cep)}, ` +
+            `que os Correios dão para ${candidate.street}${range} (${candidate.district}). Confira se o CEP está certo`,
+        );
+        return;
+      }
+    }
+
+    this.data['CEP'] = original;
+    this.cepNotFound = true;
+    this.problem(
+      `o CAIXA Aqui não encontrou o CEP ${shownOriginal} na base dela ("CEP não localizado")` +
+        (tried.length > 0
+          ? ` e também não aceitou os CEPs dos Correios para esse endereço (tentei ${tried.join(', ')})`
+          : ' e não achei nos Correios outro CEP para esse endereço') +
+        '. Troque o CEP na aba Cadastro CAIXA (ex.: pergunte à agência) e reenvie ao robô',
+    );
   }
 
   /**

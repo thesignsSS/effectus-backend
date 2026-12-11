@@ -11,10 +11,12 @@ import {
   isIdentityCard,
   isRecentProof,
   registerClient,
+  setCepFinderForTests,
   toCaixaName,
   toMoney,
 } from '../src/cadastro.js';
 import type { RobotJob } from '../src/api.js';
+import { findCepCandidates, numberFits, rankCandidates, streetCore, type ViaCepEntry } from '../src/cep-correios.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
 const dados: Record<string, string> = {
@@ -386,6 +388,54 @@ assert.equal(toMoney("0,00"), "0,00");
   assert.equal(comprovante.registro.campos.comprovante, '2');
   assert.equal(comprovante.registro.campos.dtRefCompr, mesAtual);
   assert.doesNotMatch(comprovante.resultado.message, /Comprovante de Renda/);
+}
+
+// CEP que a Caixa não tem (PROP-592): procura nos Correios o CEP da mesma rua pela faixa de número.
+{
+  // Resposta real do ViaCEP (11/12/2026) para Avenida I, Fortaleza.
+  const avenidaI: ViaCepEntry[] = [
+    { cep: '60533-674', logradouro: 'Avenida I', complemento: '(Cj Ceará) - de 668 ao fim - lado par', bairro: 'Conjunto Ceará II', localidade: 'Fortaleza', uf: 'CE' },
+    { cep: '60533-672', logradouro: 'Avenida I', complemento: '(Cj Ceará) - até 666 - lado par', bairro: 'Conjunto Ceará I', localidade: 'Fortaleza', uf: 'CE' },
+    { cep: '60763-495', logradouro: 'Avenida I', complemento: '', bairro: 'Conjunto Esperança', localidade: 'Fortaleza', uf: 'CE' },
+    { cep: '60531-515', logradouro: 'Rua 236 do Conjunto Ceará I', complemento: '', bairro: 'Conjunto Ceará I', localidade: 'Fortaleza', uf: 'CE' },
+  ];
+  const urls: string[] = [];
+  const correios = async (url: string) => {
+    urls.push(url);
+    return /AVENIDA%20I\//.test(url) ? avenidaI : /\/60533671\//.test(url) ? { erro: 'true' } : [];
+  };
+  const endereco592 = { cep: '60533671', street: 'I CONJUNTO CEARA', number: '920', district: 'CONJUNTO CEARA', city: 'FORTALEZA', uf: 'CE' };
+
+  assert.equal(streetCore('I CONJUNTO CEARA', 'CONJUNTO CEARA'), 'I');
+  assert.equal(streetCore('Avenida I', 'Conjunto Ceará II'), 'I');
+  assert.equal(streetCore('Rua 236 do Conjunto Ceará I', 'Conjunto Ceará I'), '236');
+  assert.equal(numberFits('(Cj Ceará) - até 666 - lado par', '920'), false);
+  assert.equal(numberFits('(Cj Ceará) - de 668 ao fim - lado par', '920'), true);
+  assert.equal(numberFits('(Cj Ceará) - de 668 ao fim - lado par', '921'), false, 'lado ímpar');
+  assert.equal(numberFits('de 1 a 99 - lado ímpar', '51'), true);
+  assert.equal(numberFits('', '920'), undefined);
+
+  const ranking = rankCandidates(endereco592, avenidaI);
+  assert.deepEqual(ranking.map((item) => item.cep), ['60533674', '60763495'], '920 é do trecho de 668 ao fim');
+
+  const achados = await findCepCandidates(endereco592, 4, correios);
+  assert.equal(achados[0]?.cep, '60533674');
+  assert.ok(urls.some((url) => url.includes('/CE/FORTALEZA/AVENIDA%20I/json/')), urls.join('\n'));
+
+  setCepFinderForTests((address) => findCepCandidates(address, 4, correios));
+  const prop592 = await rodar('novo', false, { ...dados, ...{ CEP: '60533671', Endereço: 'I CONJUNTO CEARA', Número: '920', Bairro: 'CONJUNTO CEARA', Município: 'FORTALEZA', 'UF do Endereço': 'CE' } });
+  assert.equal(prop592.resultado.status, 'completed', prop592.resultado.message);
+  assert.equal(prop592.registro.campos.cep, '60533674');
+  assert.equal(prop592.registro.campos.numero, '920');
+  assert.match(prop592.resultado.message, /a Caixa não tem o CEP 60533-671.*usei o 60533-674.*Avenida I, de 668 ao fim - lado par/);
+
+  // Nada nos Correios: para com o motivo certo, sem o "Digite um CEP válido" da seta.
+  setCepFinderForTests(async () => []);
+  const semCep = await rodar('novo', false, { ...dados, CEP: '99999999' });
+  assert.equal(semCep.resultado.status, 'needs_review');
+  assert.equal(semCep.registro.concluido, false);
+  assert.match(semCep.resultado.message, /o CAIXA Aqui não encontrou o CEP 99999-999 na base dela \("CEP não localizado"\) e não achei nos Correios/);
+  assert.doesNotMatch(semCep.resultado.message, /Digite um CEP|seta/);
 }
 
 console.log('\nTodos os cenários simulados passaram.');
