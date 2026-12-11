@@ -176,6 +176,27 @@ export class NotificationService {
     return this.store.createMany(items);
   }
 
+  /** Avisa os ADMs quando um corretor comenta numa solicitação de engenharia. */
+  async notifyAdminsAboutEngineeringComment(input: {
+    requestId: string;
+    requestCode: string;
+    authorName: string;
+    excludeUserId?: string;
+  }): Promise<NotificationItem[]> {
+    const adminIds = await this.store.listUserIdsByRole('admin');
+    const recipients = adminIds.filter((userId) => userId !== input.excludeUserId);
+
+    return this.store.createMany(
+      recipients.map((userId) => ({
+        userId,
+        engineeringRequestId: input.requestId,
+        type: 'engineering_request_comment_added' as const,
+        title: 'Novo comentário na engenharia',
+        message: `${input.authorName} comentou na solicitação ${input.requestCode}.`,
+      })),
+    );
+  }
+
   async listAdminUserIds(): Promise<string[]> {
     return this.store.listUserIdsByRole('admin');
   }
