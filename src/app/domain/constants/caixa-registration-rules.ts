@@ -14,7 +14,7 @@ import { findIncomeIssues } from './caixa-income-rules.js';
  * A lista segue as telas do formulário; se a Caixa recusar algum campo que
  * não está aqui, o robô devolve `needs_review` com o print da tela.
  */
-const ALWAYS_REQUIRED: CustomerRegistrationField[] = [
+export const CAIXA_ALWAYS_REQUIRED_FIELDS: CustomerRegistrationField[] = [
   'CPF do Cliente',
   'Nome do Cliente Completo',
   'Nome do Cliente Reduzido',
@@ -49,12 +49,12 @@ const ALWAYS_REQUIRED: CustomerRegistrationField[] = [
   'Código e Nome da Agência',
 ];
 
-const CNH_REQUIRED: CustomerRegistrationField[] = [
+export const CAIXA_CNH_REQUIRED_FIELDS: CustomerRegistrationField[] = [
   'Data da 1ª Habilitação',
   'Data Fim Validade',
 ];
 
-const FORMAL_INCOME_FIELDS: CustomerRegistrationField[] = [
+export const CAIXA_FORMAL_INCOME_FIELDS: CustomerRegistrationField[] = [
   'Característica da Renda',
   'Tipo de Fonte',
   'CPF/CNPJ da Fonte Pagadora',
@@ -63,7 +63,7 @@ const FORMAL_INCOME_FIELDS: CustomerRegistrationField[] = [
   'Renda Líquida',
 ];
 
-const INFORMAL_INCOME_FIELDS: CustomerRegistrationField[] = [
+export const CAIXA_INFORMAL_INCOME_FIELDS: CustomerRegistrationField[] = [
   'Atividade da Renda Informal',
   'Data de Início da Renda Informal',
   'Renda Informal Líquida Mensal',
@@ -90,10 +90,10 @@ export function isMarried(data: Partial<CustomerRegistrationData>): boolean {
 export function findMissingCaixaFields(
   data: Partial<CustomerRegistrationData>,
 ): string[] {
-  const missing: string[] = ALWAYS_REQUIRED.filter((field) => !isFilled(data[field]));
+  const missing: string[] = CAIXA_ALWAYS_REQUIRED_FIELDS.filter((field) => !isFilled(data[field]));
 
   if (isCnh(data)) {
-    missing.push(...CNH_REQUIRED.filter((field) => !isFilled(data[field])));
+    missing.push(...CAIXA_CNH_REQUIRED_FIELDS.filter((field) => !isFilled(data[field])));
   }
 
   if (isMarried(data) && !isFilled(data['CPF do Cônjuge'])) {
@@ -111,19 +111,19 @@ export function findMissingCaixaFields(
   // Regras de renda da Caixa (comprovante vencido, ocupação fora da lista, alertas da leitura).
   missing.push(...findIncomeIssues(data));
 
-  const hasFormal = FORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
-  const hasInformal = INFORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
+  const hasFormal = CAIXA_FORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
+  const hasInformal = CAIXA_INFORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
 
   if (!hasFormal && !hasInformal) {
     missing.push(MISSING_INCOME_LABEL);
   }
 
   if (hasFormal) {
-    missing.push(...FORMAL_INCOME_FIELDS.filter((field) => !isFilled(data[field])));
+    missing.push(...CAIXA_FORMAL_INCOME_FIELDS.filter((field) => !isFilled(data[field])));
   }
 
   if (hasInformal) {
-    missing.push(...INFORMAL_INCOME_FIELDS.filter((field) => !isFilled(data[field])));
+    missing.push(...CAIXA_INFORMAL_INCOME_FIELDS.filter((field) => !isFilled(data[field])));
   }
 
   return missing;
@@ -196,7 +196,7 @@ export function applyCaixaExtractionRules(
   }
 
   if (WITHOUT_INCOME_PATTERN.test(context.additionalInfo ?? '')) {
-    for (const field of [...FORMAL_INCOME_FIELDS, ...INFORMAL_INCOME_FIELDS, 'Nome da Fonte Pagadora', 'Ocupação da Renda Formal'] as CustomerRegistrationField[]) {
+    for (const field of [...CAIXA_FORMAL_INCOME_FIELDS, ...CAIXA_INFORMAL_INCOME_FIELDS, 'Nome da Fonte Pagadora', 'Ocupação da Renda Formal'] as CustomerRegistrationField[]) {
       result[field] = '';
     }
     result['Característica da Renda'] = CAIXA_OPTION.withoutIncome;
@@ -401,7 +401,7 @@ export function monthlyIncome(data: Partial<CustomerRegistrationData>): number {
 }
 
 function hasIncome(data: Partial<CustomerRegistrationData>): boolean {
-  return [...FORMAL_INCOME_FIELDS, ...INFORMAL_INCOME_FIELDS].some((field) => isFilled(data[field]));
+  return [...CAIXA_FORMAL_INCOME_FIELDS, ...CAIXA_INFORMAL_INCOME_FIELDS].some((field) => isFilled(data[field]));
 }
 
 /**
