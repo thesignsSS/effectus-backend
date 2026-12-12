@@ -20,6 +20,10 @@ import {
   CaixaRobotState,
   CaixaRobotStatus,
 } from '../domain/interfaces/caixa-registration-store.interface.js';
+import {
+  DECLARED_INFORMAL_INCOME_KEY,
+  DECLARED_INFORMAL_START_KEY,
+} from '../domain/constants/caixa-informal-income.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
 import { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
@@ -37,6 +41,29 @@ export interface CaixaRegistrationServiceConfig {
   robotOfflineAfterMs: number;
   /** Pedido em `running` por mais que isso volta como falha. */
   runningTimeoutMs: number;
+}
+
+/** O que o corretor digitou na proposta e entra no cadastro CAIXA. */
+export interface CaixaRegistrationForm {
+  cpf?: string;
+  email?: string;
+  phone?: string;
+  additionalInfo?: string;
+  /** Renda mensal informal que o cliente declarou (Nova Proposta). */
+  informalIncome?: string;
+  /** Desde quando o cliente trabalha na atividade informal (Nova Proposta). */
+  informalStartDate?: string;
+}
+
+/** Renda informal declarada, lida dos campos da Nova Proposta (form_data). */
+export function declaredInformalFromForm(
+  formData: Record<string, unknown> | undefined,
+): Pick<CaixaRegistrationForm, 'informalIncome' | 'informalStartDate'> {
+  const read = (key: string) => (typeof formData?.[key] === 'string' ? (formData[key] as string).trim() : '');
+  return {
+    informalIncome: read(DECLARED_INFORMAL_INCOME_KEY) || undefined,
+    informalStartDate: read(DECLARED_INFORMAL_START_KEY) || undefined,
+  };
 }
 
 export interface CaixaRegistrationSourceDocument {
@@ -188,7 +215,7 @@ export class CaixaRegistrationService {
     proposalCode: string;
     clientName: string;
     brokerName: string;
-    form: { cpf?: string; email?: string; phone?: string; additionalInfo?: string };
+    form: CaixaRegistrationForm;
     documents: CaixaRegistrationSourceDocument[];
   }): Promise<void> {
     if (!this.config.enabled) {
@@ -251,6 +278,7 @@ export class CaixaRegistrationService {
         email: proposal.client.email,
         phone: proposal.client.phone,
         additionalInfo: proposal.additionalInfo,
+        ...declaredInformalFromForm(proposal.formData),
       },
       documents,
     });
@@ -830,6 +858,8 @@ export class CaixaRegistrationService {
           {
             additionalInfo: input.form.additionalInfo,
             hasCivilCertificate: civilCertificate,
+            declaredInformalIncome: input.form.informalIncome,
+            declaredInformalStart: input.form.informalStartDate,
           },
         ),
         this.config.defaults,
