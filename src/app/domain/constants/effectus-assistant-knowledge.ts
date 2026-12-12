@@ -37,6 +37,7 @@ const CAIXA_REGISTRATION_GUIDE = [
   `- Documento CNH: também ${CAIXA_CNH_REQUIRED_FIELDS.join(' e ')}. Casado: CPF do cônjuge e o regime de bens no Estado Civil.`,
   `- Renda formal: ${CAIXA_FORMAL_INCOME_FIELDS.join(', ')}, além do Documento e da Data do Comprovante de Renda. Renda informal (sem comprovante): ${CAIXA_INFORMAL_INCOME_FIELDS.join(', ')}. Sem renda: Ocupação DO LAR.`,
   '- Alertas da Renda: a leitura escreve ali o que impede usar a renda (ex.: benefício não aceito, declaração fora do prazo). Enquanto houver alerta, o cadastro fica em Faltam dados.',
+  '- Renda informal (cliente sem comprovante): a atividade é a da lista informal da Caixa mais parecida com a função que o corretor escreveu nas informações adicionais. Renda mensal e início da atividade são os que o cliente declarou ao corretor (campos "Renda mensal informal declarada" e "Trabalha nisso desde" da Nova Proposta); sem eles, o cadastro fica em Faltam dados pedindo os dois. Nunca estimar nem inventar renda ou data. É um valor só (Renda Líquida Mensal). Cliente só com renda informal: Tipo de Ocupação INFORMAL.',
   '- CEP não encontrado na Caixa: o robô procura outro CEP nos Correios; se não achar, pede para trocar o CEP na aba e reenviar.',
 ];
 

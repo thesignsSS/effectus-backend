@@ -6,6 +6,7 @@ import {
 } from './customer-registration-fields.constants.js';
 
 import { findIncomeIssues } from './caixa-income-rules.js';
+import { applyInformalIncomeRules } from './caixa-informal-income.js';
 /**
  * Regras do cadastro de cliente no CAIXA Aqui
  * (Serviços ao Cliente → Negócios → Cadastro de Clientes).
@@ -179,9 +180,15 @@ export function hasCivilCertificate(documents: Array<{ filename?: string; text?:
  */
 export function applyCaixaExtractionRules(
   data: Partial<CustomerRegistrationData>,
-  context: { additionalInfo?: string; hasCivilCertificate: boolean },
+  context: {
+    additionalInfo?: string;
+    hasCivilCertificate: boolean;
+    /** Renda mensal e início da atividade informal que o cliente declarou ao corretor. */
+    declaredInformalIncome?: string;
+    declaredInformalStart?: string;
+  },
 ): Partial<CustomerRegistrationData> {
-  const result = { ...data };
+  let result = { ...data };
 
   if (isFilled(result['Nome do Cliente Completo'])) {
     result['Nome do Cliente Reduzido'] = buildReducedName(result['Nome do Cliente Completo'] ?? '');
@@ -201,6 +208,15 @@ export function applyCaixaExtractionRules(
     }
     result['Característica da Renda'] = CAIXA_OPTION.withoutIncome;
     result['Ocupação'] = CAIXA_OPTION.withoutIncomeOccupation;
+  } else {
+    result = {
+      ...result,
+      ...applyInformalIncomeRules(result, {
+        income: context.declaredInformalIncome,
+        startDate: context.declaredInformalStart,
+        additionalInfo: context.additionalInfo,
+      }),
+    };
   }
 
   // RG novo (Carteira de Identidade Nacional, desde 2022, com validade): o

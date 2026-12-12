@@ -7,7 +7,7 @@ import {
 import { FileExtension } from '../domain/constants/file.constants.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import { OneDriveService } from '../services/onedrive.service.js';
-import { CaixaRegistrationService } from '../services/caixa-registration.service.js';
+import { CaixaRegistrationService, declaredInformalFromForm } from '../services/caixa-registration.service.js';
 import { WhatsAppService } from '../services/whatsapp.service.js';
 import {
   generateDocumentFileName,
@@ -138,6 +138,7 @@ export class ProcessFormSubmissionUseCase {
             email: findFirstString(input.formData, ['E-mail do Cliente', 'E-mail', 'email']),
             phone: findFirstString(input.formData, ['Telefone do Cliente', 'telefone']),
             additionalInfo: findFirstString(input.formData, ['Informações Adicionais']),
+            ...declaredInformalFromForm(input.formData),
           },
           documents: input.documents.map((document) => ({
             filename: document.filename,
