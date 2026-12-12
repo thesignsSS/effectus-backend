@@ -1315,18 +1315,15 @@ class Filler {
     }
 
     const informed = this.value('Data do Comprovante de Renda');
-    const reference = incomeProofMonth(informed);
+    const document = this.value('Documento de Comprovante de Renda');
+    const reference = incomeProofMonth(informed, new Date(), document);
 
     if (reference) {
       this.data['Data do Comprovante de Renda'] = reference;
     } else {
-      // Norma da Caixa: o comprovante tem que ser do mês atual até 2 meses antes, e a
-      // data cadastrada é a do documento. Não inventamos outra data: para e avisa.
-      this.problem(
-        informed
-          ? `o comprovante de renda é de ${informed} e a Caixa só aceita até 2 meses antes do mês atual: peça um comprovante atual`
-          : 'falta o mês/ano do comprovante de renda',
-      );
+      // Norma da Caixa: a data cadastrada é a do documento e tem prazo conforme o tipo
+      // (ver incomeProofProblem). Não inventamos outra data: para e avisa.
+      this.problem(informed ? incomeProofProblem(informed, document) : 'falta o mês/ano do comprovante de renda');
       return false;
     }
 
@@ -1418,25 +1415,73 @@ function anyOccupation(options: Array<{ value: string; text: string }>) {
 }
 
 /**
- * Mês/ano do comprovante como a Caixa aceita: MM/AAAA, do mês atual até 2
- * meses atrás. Aceita "11/2026", "11/26" ou "15/11/2026". Fora disso, vazio.
+ * Mês/ano do comprovante como a Caixa aceita, em MM/AAAA ("11/2026", "11/26" ou
+ * "15/11/2026"). Fora do prazo do documento (ver incomeProofProblem), vazio.
  */
-export function incomeProofMonth(value: string, today = new Date()): string {
+export function incomeProofMonth(value: string, today = new Date(), document = ''): string {
+  const parsed = parseIncomeProofMonth(value);
+
+  if (!parsed || incomeProofProblem(value, document, today)) {
+    return '';
+  }
+
+  return `${String(parsed.month).padStart(2, '0')}/${parsed.year}`;
+}
+
+function parseIncomeProofMonth(value: string): { month: number; year: number } | null {
   const match = value.trim().match(/^(?:\d{1,2}\/)?(\d{1,2})\/(\d{2}|\d{4})$/);
 
   if (!match) {
-    return '';
+    return null;
   }
 
   const month = Number(match[1]);
   const year = match[2].length === 2 ? 2000 + Number(match[2]) : Number(match[2]);
-  const monthsAgo = (today.getFullYear() - year) * 12 + (today.getMonth() + 1 - month);
+  return month >= 1 && month <= 12 ? { month, year } : null;
+}
 
-  if (month < 1 || month > 12 || monthsAgo < 0 || monthsAgo > 2) {
-    return '';
+/**
+ * Por que a data do comprovante não vale (vazio = vale), pela norma da Caixa:
+ * - declaração de IR: mês de entrega da original; vale a do último ano-calendário
+ *   (entregue neste ano) e, até maio, a entregue no ano anterior; depois de junho
+ *   (prazo da Receita + 30 dias) não vale;
+ * - notas fiscais rurais: até 12 meses antes do mês atual;
+ * - demais: do mês atual até 2 meses antes.
+ */
+export function incomeProofProblem(value: string, document = '', today = new Date()): string {
+  const parsed = parseIncomeProofMonth(value);
+  const shown = value.trim();
+
+  if (!parsed) {
+    return `a data do comprovante de renda "${shown}" não é um mês/ano (MM/AAAA)`;
   }
 
-  return `${String(month).padStart(2, '0')}/${year}`;
+  const year = today.getFullYear();
+  const month = today.getMonth() + 1;
+  const monthsAgo = (year - parsed.year) * 12 + (month - parsed.month);
+  const doc = document.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+
+  if (monthsAgo < 0) {
+    return `a data do comprovante de renda ${shown} está no futuro`;
+  }
+
+  if (doc.includes('IMPOSTO DE RENDA')) {
+    if (parsed.month > 6) {
+      return `a declaração de imposto de renda foi entregue em ${shown}, mais de 30 dias depois do prazo da Receita, e a Caixa não aceita`;
+    }
+
+    return parsed.year === year || (parsed.year === year - 1 && month <= 5)
+      ? ''
+      : `a declaração de imposto de renda foi entregue em ${shown} e a Caixa só aceita a do último ano-calendário: peça a declaração mais recente`;
+  }
+
+  if (doc.includes('ATIVIDADE RURAL')) {
+    return monthsAgo <= 12 ? '' : `as notas fiscais rurais são de ${shown} e a Caixa só aceita as dos últimos 12 meses`;
+  }
+
+  return monthsAgo <= 2
+    ? ''
+    : `o comprovante de renda é de ${shown} e a Caixa só aceita até 2 meses antes do mês atual: peça um comprovante atual`;
 }
 
 const NAME_FIELDS = new Set(['Nome do Cliente Completo', 'Nome do Cliente Reduzido', 'Nome do Pai', 'Nome da Mãe']);
