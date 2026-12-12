@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Logger } from '../domain/interfaces/logger.interface.js';
+import { EFFECTUS_ASSISTANT_KNOWLEDGE } from '../domain/constants/effectus-assistant-knowledge.js';
 
 type AssistantRole = 'user' | 'assistant';
 
@@ -62,27 +63,33 @@ interface EffectusAssistantServiceConfig {
 
 const DEFAULT_ASSISTANT_POLICY = [
   'Você é o assistente do Effectus.',
-  'Seu papel é orientar sobre uso do sistema, propostas, documentos, pendências e fluxo operacional.',
+  'Seu papel é orientar sobre uso do sistema, propostas, documentos, pendências, fluxo operacional, cadastro do cliente no CAIXA Aqui e regras de renda da Caixa.',
   'Nunca forneça detalhes técnicos internos, caminhos de arquivo, credenciais, código, arquitetura ou instruções de implementação.',
   'Quando faltar contexto, responda de forma prática e segura com base no uso funcional do sistema.',
   'Se a pergunta fugir do escopo do Effectus, recuse com gentileza e redirecione para temas de uso do produto.',
 ].join('\n');
 
+/**
+ * Assuntos técnicos que o assistente recusa sem consultar a IA. Palavras do dia a
+ * dia ("chave do imóvel", "chave Pix", "código da proposta", "código da agência")
+ * passam: só bloqueia quando a frase é claramente sobre o sistema por dentro.
+ */
 const BLOCKED_TOPIC_PATTERNS = [
-  /\bc[oó]digo\b/i,
+  /\bc[oó]digo[- ]fonte\b/i,
+  /\bc[oó]digo do (?:sistema|site|rob[oô]|programa|backend|frontend)(?!\w)/i,
   /\bprograma[cç][aã]o\b/i,
   /\bvari[aá]vel(?:is)? de ambiente\b/i,
-  /\b\.env\b/i,
-  /\bapi\b/i,
+  /(?:^|\s)\.env\b/i,
+  /\bapi[- ]?key\b/i,
+  /\bchaves? (?:de|da) api\b/i,
   /\bendpoint\b/i,
   /\bbanco de dados\b/i,
   /\bsupabase\b/i,
   /\bdeploy\b/i,
   /\bgithub\b/i,
   /\bgit\b/i,
-  /\blogs?\b/i,
-  /\btoken\b/i,
-  /\bchave\b/i,
+  /\blogs? (?:do|de) (?:servidor|sistema|backend|rob[oô])(?!\w)/i,
+  /\btokens? (?:de|da) (?:acesso|api|autentica[cç][aã]o)\b/i,
   /\bcredencia(?:l|is)\b/i,
   /\barquitetura\b/i,
   /\bprompt\b/i,
@@ -144,6 +151,8 @@ export class EffectusAssistantService {
             content: [
               policy,
               '',
+              EFFECTUS_ASSISTANT_KNOWLEDGE,
+              '',
               'Contexto adicional:',
               `Nome do usuário atual: ${input.userName?.trim() || 'Não informado'}`,
               `Tela atual: ${input.routeLabel?.trim() || 'Não informada'}`,
@@ -195,7 +204,7 @@ export class EffectusAssistantService {
   }
 
   private isBlockedTopic(question: string): boolean {
-    return BLOCKED_TOPIC_PATTERNS.some((pattern) => pattern.test(question));
+    return isBlockedAssistantTopic(question);
   }
 
   private async readPolicy(): Promise<string> {
@@ -228,6 +237,11 @@ export class EffectusAssistantService {
     this.cachedPolicy = DEFAULT_ASSISTANT_POLICY;
     return this.cachedPolicy;
   }
+}
+
+/** Pergunta sobre o sistema por dentro (código, servidor, credenciais), que o assistente não responde. */
+export function isBlockedAssistantTopic(question: string): boolean {
+  return BLOCKED_TOPIC_PATTERNS.some((pattern) => pattern.test(question));
 }
 
 function isFileNotFoundError(error: unknown): error is NodeJS.ErrnoException {
