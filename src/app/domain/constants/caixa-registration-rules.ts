@@ -5,6 +5,7 @@ import {
   emptyCustomerRegistrationData,
 } from './customer-registration-fields.constants.js';
 
+import { findIncomeIssues } from './caixa-income-rules.js';
 /**
  * Regras do cadastro de cliente no CAIXA Aqui
  * (Serviços ao Cliente → Negócios → Cadastro de Clientes).
@@ -106,6 +107,9 @@ export function findMissingCaixaFields(
   if (isWithoutIncome(data)) {
     return missing;
   }
+
+  // Regras de renda da Caixa (comprovante vencido, ocupação fora da lista, alertas da leitura).
+  missing.push(...findIncomeIssues(data));
 
   const hasFormal = FORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
   const hasInformal = INFORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));

@@ -55,6 +55,7 @@ export const CUSTOMER_REGISTRATION_FIELDS = [
   'Renda Líquida',
   'Documento de Comprovante de Renda',
   'Data do Comprovante de Renda',
+  'Alertas da Renda',
   'Atividade da Renda Informal',
   'Data de Início da Renda Informal',
   'Renda Informal Líquida Mensal',
