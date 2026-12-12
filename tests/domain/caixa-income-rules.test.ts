@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   findIncomeIssues,
   INCOME_RULES_PROMPT,
+  proofDateProblem,
   proofMonthIsValid,
 } from '../../src/app/domain/constants/caixa-income-rules.js';
 
@@ -16,6 +17,37 @@ describe('regras de renda da Caixa', () => {
     expect(proofMonthIsValid('09/2026', today)).toBe(false);
     expect(proofMonthIsValid('01/2027', today)).toBe(false);
     expect(proofMonthIsValid('', today)).toBe(false);
+  });
+
+  it('declaração de IR: mês de entrega da do último ano-calendário, até 30 dias depois do prazo', () => {
+    const ir = 'DECLARAÇÃO DE IMPOSTO DE RENDA';
+    expect(proofMonthIsValid('05/2026', today, ir)).toBe(true);
+    expect(proofMonthIsValid('06/2026', today, ir)).toBe(true);
+    expect(proofDateProblem('08/2026', ir, today)).toContain('mais de 30 dias depois do prazo');
+    expect(proofDateProblem('04/2025', ir, today)).toContain('último ano-calendário');
+    // Até maio ainda vale a entregue no ano anterior.
+    expect(proofMonthIsValid('04/2026', new Date(2027, 3, 10), ir)).toBe(true);
+    expect(proofMonthIsValid('04/2026', new Date(2027, 6, 10), ir)).toBe(false);
+  });
+
+  it('notas fiscais rurais valem por 12 meses', () => {
+    const rural = 'NOTAS FISCAIS DE VENDAS (ATIVIDADE RURAL)';
+    expect(proofMonthIsValid('12/2025', today, rural)).toBe(true);
+    expect(proofMonthIsValid('11/2025', today, rural)).toBe(false);
+  });
+
+  it('a declaração de IR antiga não cai na regra dos 2 meses', () => {
+    expect(
+      findIncomeIssues(
+        {
+          'Renda Bruta': '5000,00',
+          'Renda Líquida': '5000,00',
+          'Documento de Comprovante de Renda': 'DECLARAÇÃO DE IMPOSTO DE RENDA',
+          'Data do Comprovante de Renda': '05/2026',
+        },
+        today,
+      ),
+    ).toEqual([]);
   });
 
   it('pede comprovante atual quando o de renda está vencido', () => {
@@ -67,5 +99,8 @@ describe('regras de renda da Caixa', () => {
     expect(prompt).toContain('EXTRATO DE FGTS');
     expect(prompt).toContain('PROPRIETARIO DE IMOVEL, RECEBENDO RENDIMENTO DE ALUGUEL');
     expect(prompt).toContain('CABELEIREIRO(A)');
+    expect(prompt).toContain('Limite de 20% sobre a receita bruta total');
+    expect(prompt).toContain('Livro caixa');
+    expect(prompt).toContain('Declaração conjunta');
   });
 });

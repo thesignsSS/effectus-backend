@@ -12,6 +12,22 @@ import type { CustomerRegistrationData } from './customer-registration-fields.co
  * conferência antes do robô.
  */
 
+/** Declaração de imposto de renda (DIRPF): como achar a renda mensal. */
+const IR_RULES_PROMPT: string[] = [
+  '- Declaração de imposto de renda: documento DECLARAÇÃO DE IMPOSTO DE RENDA. Vale a declaração do último ano-calendário com o recibo de entrega (enquanto a Receita ainda recebe a do ano, a do ano anterior vale até o fim do prazo). Toda renda anual achada abaixo é dividida por 12 e vai igual em Renda Bruta e Renda Líquida. Só contam rendimentos do próprio ano-calendário e que continuam (renda que parou no ano não entra). Cada fonte pagadora é uma renda separada (some só o que for da mesma fonte e mesma ocupação); como a ficha guarda uma renda, use a de maior valor e, se houver outras rendas aceitas, escreva em Alertas da Renda "a declaração tem outras rendas aceitas: <fonte e valor mensal de cada>".',
+  '  · Salário/pró-labore: "Rendimentos tributáveis recebidos de pessoa jurídica pelo titular", valor de cada fonte (CNPJ e nome da fonte pagadora).',
+  '  · Autônomo/profissional liberal: total de "Rendimentos tributáveis recebidos de pessoa física e do exterior pelo titular" (trabalho não assalariado, aluguéis e exterior; o item "Outros" não conta), tipo de fonte FÍSICA e fonte pagadora = CPF do cliente. Aluguéis dessa aba vão na ocupação PROPRIETARIO DE IMOVEL, RECEBENDO RENDIMENTO DE ALUGUEL.',
+  '  · Livro caixa: tire as deduções de livro caixa dos rendimentos de pessoa física. Se o livro caixa for maior, o que sobrar dele sai das fontes pessoa jurídica, começando pela de maior valor e seguindo para a próxima; a renda que sobra fica no CNPJ da primeira fonte usada (as fontes não tocadas continuam com seus valores).',
+  '  · Atividade rural: quadro "Apuração do resultado". Renda Bruta = "Limite de 20% sobre a receita bruta total" ÷ 12 e Renda Líquida = "Resultado tributável" ÷ 12 quando o resultado for positivo e menor que o limite; resultado zerado ou igual ao limite: as duas = limite ÷ 12; resultado maior que o limite: as duas = resultado ÷ 12. Fonte pagadora = CPF do cliente, ocupação PROPRIETARIO DE ESTABELECIMENTO AGRICOLA DA PECUARIA FLORESTAL.',
+  '  · Lucros e dividendos (rendimentos isentos): ocupação PROPRIETARIO DE ESTABELECIMENTO (conforme a empresa), fonte pagadora = CNPJ da empresa que pagou. Juros sobre capital próprio também valem, no CNPJ da fonte.',
+  '  · Pensão alimentícia (rendimentos isentos): só vale com sentença judicial; ocupação PENSIONISTA, fonte pagadora = CPF do cliente. Pensão de alimentado menor de idade ou incapaz não vale sem autorização judicial.',
+  '  · Também valem: rendimento isento de sócio de ME/EPP do Simples (fora pró-labore, aluguel e serviços); parcela isenta de aposentadoria de quem tem 65 anos ou mais; aposentadoria/pensão por moléstia grave ou acidente em serviço; até 90% do transporte de carga ou com trator/máquinas; até 40% do transporte de passageiros; bolsas de estudo e pesquisa caracterizadas como doação; 75% do salário em moeda estrangeira de servidor no exterior. Sem CNPJ da fonte, use o CPF do cliente.',
+  '  · NÃO contam: 13º, PLR, rendimentos recebidos acumuladamente, rendimentos com exigibilidade suspensa, rendimentos de aplicações financeiras, poupança, LCI/LCA/CRI/CRA, ganhos em bolsa, ouro ou moeda, ganho de capital, doações, heranças, partilhas, indenizações (rescisão, PDV, FGTS, acidente), seguros e pecúlios, restituição de imposto, parcela isenta da atividade rural, bonificações em ações e qualquer item "Outros".',
+  '  · Declaração conjunta: renda do cônjuge ou de dependente não é renda do titular (use só a do titular; o cônjuge que for proponente usa a sua).',
+  '  · Data do Comprovante de Renda = mês/ano da entrega da declaração ORIGINAL (recibo de entrega ou rodapé).',
+  '  · Escreva em Alertas da Renda quando: a declaração original foi entregue mais de 30 dias depois do prazo da Receita ("declaração entregue fora do prazo não é aceita"); veio retificadora sem a original e as anteriores ("falta a declaração original para comparar com a retificadora"); a declaração não é do último ano-calendário; falta o recibo de entrega; renda de MEI acima do que a Receita permite ou declarada de forma diferente da regra do MEI ("renda de MEI em desacordo com a Receita"); pensão alimentícia sem sentença judicial.',
+];
+
 /** Instruções de renda para a leitura de documentos (IA). */
 export const INCOME_RULES_PROMPT: string[] = [
   'RENDA: identifique o tipo de comprovante e calcule a renda mensal como a Caixa manda:',
@@ -25,9 +41,9 @@ export const INCOME_RULES_PROMPT: string[] = [
   '- Extrato de conta salário/aposentadoria na Caixa: documento EXTRATO DE CONTA SALÁRIO/APOSENTADORIA, com 6 meses seguidos de crédito de salário: descarte o maior e o menor e use a média dos 4 restantes (bruta = líquida); fonte pagadora = CNPJ do empregador.',
   '- Aluguel recebido: documento CONTRATO DE ALUGUEL, renda = o MENOR valor entre o do contrato e a média dos 4 últimos recibos; tipo de fonte FÍSICA, fonte pagadora = CPF do próprio cliente (locador); ocupação PROPRIETARIO DE IMOVEL, RECEBENDO RENDIMENTO DE ALUGUEL.',
   '- Aplicação financeira/poupança: documento EXTRATO APLICAÇÃO FINANCEIRA / POUPANÇA, renda = rendimento bruto do mês; fonte pagadora = CPF do cliente; ocupação CAPITALISTA RECEBENDO RENDIMENTO DE APLICACAO DE CAPITAL EM ATIVOS FINANCEIROS.',
-  '- Declaração de imposto de renda: documento DECLARAÇÃO DE IMPOSTO DE RENDA, renda = rendimento anual do último ano-calendário ÷ 12 (cada fonte pagadora separada; use a de maior valor nos campos de renda). Trabalho não assalariado/autônomo: rendimentos de pessoa física menos livro caixa. 13º, PLR, rendimentos acumulados, doações, heranças, indenizações e ganhos de capital não contam. Data do comprovante = mês da entrega (recibo).',
+  ...IR_RULES_PROMPT,
   '- Notas fiscais de produtor rural: documento NOTAS FISCAIS DE VENDAS (ATIVIDADE RURAL), renda = 30% da média mensal das vendas dos últimos 12 meses.',
-  '- Data do Comprovante de Renda = mês/ano de referência do documento (MM/AAAA). Nunca troque pela data de hoje nem por outro mês.',
+  '- Data do Comprovante de Renda = mês/ano de referência do documento (MM/AAAA). Nunca troque pela data de hoje nem por outro mês. Prazo da Caixa: até 2 meses antes do mês atual; notas fiscais rurais até 12 meses; declaração de IR = mês da entrega da declaração do último ano-calendário. Aluguel: mês do recibo mais recente.',
   `- Documento de Comprovante de Renda: use exatamente uma destas opções: ${CAIXA_INCOME_PROOF_DOCUMENTS.join('; ')}.`,
   `- Ocupação e Ocupação da Renda Formal: use exatamente uma destas opções da Caixa (escolha a que melhor descreve o cargo/atividade): ${CAIXA_FORMAL_OCCUPATIONS.join('; ')}.`,
   `- Atividade da Renda Informal (renda sem comprovante, de quem não tem ocupação formal): use exatamente uma destas opções: ${CAIXA_INFORMAL_ACTIVITIES.join('; ')}.`,
@@ -44,12 +60,70 @@ export function parseProofMonth(value: string | undefined): { month: number; yea
   return { month, year };
 }
 
-/** A Caixa aceita comprovante do mês corrente até 2 meses antes. */
-export function proofMonthIsValid(value: string | undefined, today = new Date()): boolean {
+/**
+ * Por que a data do comprovante não vale pela norma da Caixa (null = vale).
+ * - Declaração de IR: a data é o mês de entrega da original. Vale a do último
+ *   ano-calendário (entregue neste ano) e, até o fim do prazo da Receita (maio),
+ *   a entregue no ano anterior. Entregue depois de junho (prazo + 30 dias) não vale.
+ * - Notas fiscais rurais: até 12 meses antes do mês atual.
+ * - Demais comprovantes: do mês atual até 2 meses antes.
+ */
+export function proofDateProblem(
+  value: string | undefined,
+  document: string | undefined,
+  today = new Date(),
+): string | null {
   const parsed = parseProofMonth(value);
-  if (!parsed) return false;
-  const diff = (today.getFullYear() - parsed.year) * 12 + (today.getMonth() + 1 - parsed.month);
-  return diff >= 0 && diff <= 2;
+  const shown = (value ?? '').trim();
+  const kind = proofKind(document);
+
+  if (!parsed) {
+    return `Data do Comprovante de Renda "${shown}" não é um mês/ano (MM/AAAA)`;
+  }
+
+  const year = today.getFullYear();
+  const month = today.getMonth() + 1;
+  const monthsAgo = (year - parsed.year) * 12 + (month - parsed.month);
+
+  if (monthsAgo < 0) {
+    return `Data do Comprovante de Renda ${shown} está no futuro`;
+  }
+
+  if (kind === 'ir') {
+    if (parsed.month > 6) {
+      return `Declaração de imposto de renda entregue em ${shown}: entregue mais de 30 dias depois do prazo da Receita não é aceita`;
+    }
+    const current = parsed.year === year || (parsed.year === year - 1 && month <= 5);
+    return current
+      ? null
+      : `Declaração de imposto de renda entregue em ${shown}: a Caixa só aceita a do último ano-calendário (peça a declaração mais recente)`;
+  }
+
+  if (kind === 'rural') {
+    return monthsAgo <= 12
+      ? null
+      : `Notas fiscais rurais de ${shown}: a Caixa só aceita notas dos últimos 12 meses`;
+  }
+
+  return monthsAgo <= 2
+    ? null
+    : `Comprovante de renda de ${shown}: a Caixa só aceita até 2 meses antes do mês atual (peça um comprovante atual)`;
+}
+
+/** A data do comprovante vale pela norma da Caixa para esse documento? */
+export function proofMonthIsValid(
+  value: string | undefined,
+  today = new Date(),
+  document?: string,
+): boolean {
+  return proofDateProblem(value, document, today) === null;
+}
+
+function proofKind(document: string | undefined): 'ir' | 'rural' | 'other' {
+  const doc = plain(document ?? '');
+  if (doc.includes('IMPOSTO DE RENDA')) return 'ir';
+  if (doc.includes('ATIVIDADE RURAL')) return 'rural';
+  return 'other';
 }
 
 const plain = (text: string) =>
@@ -82,10 +156,9 @@ export function findIncomeIssues(
 
     if (!filled(proofDate)) {
       issues.push('Data do Comprovante de Renda (mês/ano do documento)');
-    } else if (!proofMonthIsValid(proofDate, today)) {
-      issues.push(
-        `Comprovante de renda de ${proofDate?.trim()}: a Caixa só aceita até 2 meses antes do mês atual (peça um comprovante atual)`,
-      );
+    } else {
+      const problem = proofDateProblem(proofDate, data['Documento de Comprovante de Renda'], today);
+      if (problem) issues.push(problem);
     }
 
     const occupation = data['Ocupação da Renda Formal'];

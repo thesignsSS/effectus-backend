@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {
   findProofMonths,
   incomeProofMonth,
+  incomeProofProblem,
   isForeignIdentityCard,
   isIdentityCard,
   isRecentProof,
@@ -378,6 +379,12 @@ assert.equal(toMoney("0,00"), "0,00");
   assert.equal(incomeProofMonth('09/2026', hoje), '', 'mais de 2 meses atrás');
   assert.equal(incomeProofMonth('01/2027', hoje), '', 'mês futuro');
   assert.equal(incomeProofMonth('', hoje), '');
+  const ir = 'DECLARAÇÃO DE IMPOSTO DE RENDA';
+  assert.equal(incomeProofMonth('05/2026', hoje, ir), '05/2026', 'IR do último ano-calendário');
+  assert.equal(incomeProofMonth('08/2026', hoje, ir), '', 'IR entregue fora do prazo');
+  assert.equal(incomeProofMonth('05/2025', hoje, ir), '', 'IR de ano antigo');
+  assert.match(incomeProofProblem('08/2026', ir, hoje), /30 dias depois do prazo/);
+  assert.equal(incomeProofMonth('01/2026', hoje, 'NOTAS FISCAIS DE VENDAS (ATIVIDADE RURAL)'), '01/2026', 'notas rurais: 12 meses');
 }
 
 // Documento e data do comprovante informados na proposta: o robô usa esses.
