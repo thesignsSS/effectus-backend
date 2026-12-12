@@ -307,6 +307,7 @@ describe('CaixaRegistrationService', () => {
     'CPF/CNPJ da Fonte Pagadora': '11222333000181',
     'Data de Admissão': '06/10/2025',
     'Renda Bruta': '2969,39',
+    'Data do Comprovante de Renda': `${String(new Date().getMonth() + 1).padStart(2, '0')}/${new Date().getFullYear()}`,
     'Renda Líquida': '2025,37',
   };
 
@@ -470,6 +471,7 @@ describe('cônjuge / segundo proponente', () => {
     'E-mail': 'MARIA@EXEMPLO.COM',
     'Característica da Renda': 'COMPROVADA',
     'Renda Bruta': '2969,39',
+    'Data do Comprovante de Renda': `${String(new Date().getMonth() + 1).padStart(2, '0')}/${new Date().getFullYear()}`,
     'Agência de Relacionamento UF': 'CE',
     'Agência de Relacionamento Município': 'FORTALEZA',
     'Código e Nome da Agência': '0001',

@@ -3,6 +3,7 @@ import {
   CustomerRegistrationData,
   emptyCustomerRegistrationData,
 } from '../../domain/constants/customer-registration-fields.constants.js';
+import { INCOME_RULES_PROMPT } from '../../domain/constants/caixa-income-rules.js';
 import {
   CustomerRegistrationExtractionInput,
   CustomerRegistrationExtractor,
@@ -195,14 +196,14 @@ export class OpenRouterCustomerRegistrationClient
       'Em certidão de casamento, quando houver quadros CPF à direita de cada nome, capture o CPF que está na mesma linha do nome da pessoa cliente. Não confunda com CPF do cônjuge.',
       'Use contrato de trabalho/CTPS para ocupação, empregador/fonte pagadora, CNPJ, data de admissão, remuneração e município/UF do vínculo.',
       'Use holerite para renda bruta, renda líquida, cargo/ocupação, empregador, CNPJ e data de admissão.',
-      'Quando a renda vier de holerite/contracheque, preencha Documento de Comprovante de Renda com CONTRACHEQUE/HOLLERITH e Data do Comprovante de Renda com o mês/ano de referência do holerite no formato MM/AAAA.',
+      ...INCOME_RULES_PROMPT,
       'Documento de estrangeiro (RNE, CRNM/RNM, carteira de registro nacional migratório): preencha Tipo de Documento de Identificação com CARTEIRA DE IDENTIDADE ESTRANGEIRA e Órgão Emissor com POLÍCIA FEDERAL.',
       'Use comprovante de residência para CEP, logradouro, endereço, número, complemento, bairro, município, UF e mês/ano do comprovante.',
       'Se o documento for RG, o número principal de identidade geralmente aparece no topo, e órgão/UF podem aparecer como SSP/SP ou IIRGD/SSP.SP.',
       'O número do RG (ou da CNH) vai no campo Número da Carteira Nacional de Habilitação. No RG novo (Carteira de Identidade Nacional, CIN) o número do documento é o próprio CPF: use o CPF nesse campo.',
       'Preencha CPF do Cônjuge somente com o CPF do cônjuge (certidão de casamento ou documento do cônjuge); nunca repita o CPF da pessoa cliente.',
       'Para renda informal (autônomo, sem vínculo), preencha Atividade da Renda Informal, Data de Início da Renda Informal e Renda Informal Líquida Mensal; deixe os campos de renda formal vazios se não houver vínculo formal.',
-      'Ocupação: use o cargo do contracheque/holerite e escolha a ocupação mais parecida; se a renda for informal, use a atividade informada nas mensagens adicionais/comentários da proposta.',
+      'Ocupação: use o cargo do contracheque/holerite e escolha na lista da Caixa a ocupação que melhor o descreve; se a renda for informal, use a atividade informada nas mensagens adicionais/comentários da proposta.',
       'Boleto, fatura e cobrança não são comprovante de renda: nunca use o cedente/beneficiário de um boleto como fonte pagadora ou empregador.',
       'Prefira dados da pessoa cliente, não dados de dependentes, cônjuge, cartório, empregador, banco ou operador.',
       'Não use o nome informado no gatilho como verdade se os documentos indicarem outro nome completo.',

@@ -280,7 +280,7 @@ async function runCadastro(
 
     // A Caixa não deixou avançar (falta algo nesta parte): para em vez de repetir a mesma tela.
     // CEP que a Caixa não achou já tem o motivo certo; o "Digite um CEP válido" da seta só confunde.
-    if (filler.cepNotFound) {
+    if (filler.cepNotFound || filler.stopped) {
       break;
     }
 
@@ -494,6 +494,8 @@ class Filler {
   keptAsIs?: string;
   /** A Caixa não achou o CEP e nenhum CEP dos Correios para o endereço serviu. */
   cepNotFound = false;
+  /** Parou de propósito por uma regra da Caixa (ex.: comprovante de renda vencido). */
+  stopped = false;
 
   constructor(
     private readonly page: Page,
@@ -653,7 +655,7 @@ class Filler {
   /** Campos obrigatórios que nenhuma parte do formulário recebeu. */
   checkRequiredWereFilled(): void {
     // Parou no CEP que a Caixa não achou: o resto do formulário nem foi aberto.
-    if (this.cepNotFound) {
+    if (this.cepNotFound || this.stopped) {
       return;
     }
 
@@ -1287,20 +1289,24 @@ class Filler {
     await this.text('Data de Admissão', { label: '^Data de Admiss[ãa]o$', after: section });
     await this.text('Renda Bruta', { label: '^Bruta$', after: section });
     await this.text('Renda Líquida', { label: '^L[íi]quida$', after: section });
-    await this.incomeProof();
+    if (!(await this.incomeProof())) {
+      // Comprovante sem data válida: não salva a renda e para o cadastro aqui.
+      this.stopped = true;
+      return;
+    }
     await this.saveFormalIncome(dryRun);
   }
 
   /**
    * Renda COMPROVADA: a Caixa só salva com o documento e o mês/ano do comprovante
-   * (de no máximo 2 meses atrás). Sem esses dados na proposta, usa contracheque
-   * do mês passado e avisa na mensagem.
+   * (de no máximo 2 meses atrás). Sem documento informado usa contracheque; sem
+   * data válida do comprovante, para e avisa (não inventa outra data).
    */
-  private async incomeProof(): Promise<void> {
+  private async incomeProof(): Promise<boolean> {
     const section = '^Renda Formal$';
 
     if ((await markControls(this.page, 'comprovante-teste', { label: '^Documento de Comprovante de Renda$', after: section })) === 0) {
-      return;
+      return true;
     }
 
     if (!this.value('Documento de Comprovante de Renda')) {
@@ -1314,15 +1320,14 @@ class Filler {
     if (reference) {
       this.data['Data do Comprovante de Renda'] = reference;
     } else {
-      const now = new Date();
-      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      const fallback = `${String(lastMonth.getMonth() + 1).padStart(2, '0')}/${lastMonth.getFullYear()}`;
-      this.data['Data do Comprovante de Renda'] = fallback;
-      this.note(
+      // Norma da Caixa: o comprovante tem que ser do mês atual até 2 meses antes, e a
+      // data cadastrada é a do documento. Não inventamos outra data: para e avisa.
+      this.problem(
         informed
-          ? `"Data do Comprovante de Renda" ${informed} fora dos 2 últimos meses que a Caixa aceita: usei ${fallback} (mês passado)`
-          : `"Data do Comprovante de Renda": usei ${fallback} (mês passado)`,
+          ? `o comprovante de renda é de ${informed} e a Caixa só aceita até 2 meses antes do mês atual: peça um comprovante atual`
+          : 'falta o mês/ano do comprovante de renda',
       );
+      return false;
     }
 
     await this.select(
@@ -1341,6 +1346,8 @@ class Filler {
         await ir.fill('0,00').catch(() => undefined);
       }
     }
+
+    return true;
   }
 
   private async saveFormalIncome(dryRun: boolean): Promise<void> {

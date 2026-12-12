@@ -19,6 +19,12 @@ import type { RobotJob } from '../src/api.js';
 import { findCepCandidates, numberFits, rankCandidates, streetCore, type ViaCepEntry } from '../src/cep-correios.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
+/** Mês passado (MM/AAAA): comprovante de renda dentro dos 2 meses que a Caixa aceita. */
+const MES_PASSADO = (() => {
+  const d = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+})();
+
 const dados: Record<string, string> = {
   'CPF do Cliente': '52998224725',
   'Nome do Cliente Completo': 'MARIA EXEMPLO DA SILVA',
@@ -69,6 +75,7 @@ const dados: Record<string, string> = {
   'Data de Admissão': '06/10/2025',
   'Renda Bruta': '2969,39',
   'Renda Líquida': '2025,37',
+  'Data do Comprovante de Renda': MES_PASSADO,
   'Número de Dependentes': '0',
   'Despesa Mensal com Aluguel': '0,00',
   'Despesa Mensal com Condomínio': '0,00',
@@ -125,10 +132,8 @@ assert.equal(c.ocupRenda, '1');
 assert.equal(c.bruta, '2969,39');
 assert.equal(c.cnpjFonte, '11222333000181', 'CNPJ da fonte pagadora no campo "CNPJ"');
 {
-  const mesPassado = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
-  const referencia = `${String(mesPassado.getMonth() + 1).padStart(2, '0')}/${mesPassado.getFullYear()}`;
   assert.equal(c.comprovante, '1', 'sem comprovante na proposta: contracheque');
-  assert.equal(c.dtRefCompr, referencia, 'sem data do comprovante na proposta: mês passado');
+  assert.equal(c.dtRefCompr, MES_PASSADO, 'data do comprovante da proposta');
   assert.equal(c.irRetido, '0,00');
 }
 assert.equal(c.agencia, '9');
@@ -388,6 +393,18 @@ assert.equal(toMoney("0,00"), "0,00");
   assert.equal(comprovante.registro.campos.comprovante, '2');
   assert.equal(comprovante.registro.campos.dtRefCompr, mesAtual);
   assert.doesNotMatch(comprovante.resultado.message, /Comprovante de Renda/);
+}
+
+// Comprovante de renda vencido (mais de 2 meses): norma da Caixa, não troca a data, para e avisa.
+{
+  const vencido = await rodar('novo', false, { ...dados, 'Data do Comprovante de Renda': '01/2020' });
+  assert.equal(vencido.resultado.status, 'needs_review', vencido.resultado.message);
+  assert.match(vencido.resultado.message, /comprovante de renda é de 01\/2020 .* peça um comprovante atual/);
+  assert.notEqual(vencido.registro.campos.dtRefCompr, '01/2020');
+  assert.doesNotMatch(vencido.resultado.message, /não avançou|não recebeu/);
+  const semData = await rodar('novo', false, { ...dados, 'Data do Comprovante de Renda': '' });
+  assert.equal(semData.resultado.status, 'needs_review', semData.resultado.message);
+  assert.match(semData.resultado.message, /falta o mês\/ano do comprovante de renda/);
 }
 
 // CEP que a Caixa não tem (PROP-592): procura nos Correios o CEP da mesma rua pela faixa de número.
