@@ -390,6 +390,10 @@ Rotas (em `src/app/infra/http/caixa-registration-http.routes.ts`):
 | `POST /api/proposals/:id/caixa-registration/reviewed` `{brokerUserId}` | site (admin) | chave do site |
 | `GET /api/proposals/:id/caixa-registration/screenshot?brokerUserId=` | site (admin) | chave do site; PNG |
 | `GET /api/proposals/:id/caixa-registration/itbi?brokerUserId=` | site (admin) | chave do site; dados do requerimento de ITBI (espelho da proposta + Cadastro CAIXA) |
+| `POST /api/caixa-robot/laudo/claim` `{state: ready\|logged_out, message}` → `{job: {id, matricula, cartorio, attempts} \| null}` | robô (SIOPI) | `x-robot-key`; só entrega pedido com o SIOPI logado |
+| `POST /api/caixa-robot/laudo/:id/result` `{status, message, result?, screenshotBase64?}` | robô (SIOPI) | idem; `completed` anexa o print e comenta valor atribuído e validade |
+| `GET\|POST /api/laudo-consultations` (`userId`; POST `{matricula, cartorio, referencia?}`) | site (admin) | chave do site; lista traz `siopi` (sessão na janela do robô) |
+| `GET /api/laudo-consultations/:id?userId=` · `POST …/:id/comments\|attachments\|retry` · `GET …/:id/attachments/:attachmentId?userId=` | site (admin) | chave do site; anexo em base64 até 10 MB |
 | `GET /api/caixa-registrations/statuses?userId=&proposalIds=a,b` | site (admin) | chave do site; até 500 ids |
 | `GET /api/caixa-robot/status?userId=` | site (admin) | chave do site; `online` = sinal nos últimos 3 min |
 

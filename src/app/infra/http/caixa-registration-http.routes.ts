@@ -18,6 +18,7 @@ import {
 import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
 import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
 import type { ItbiService } from '../../services/itbi.service.js';
+import type { LaudoConsultationHttpRoutes } from './laudo-consultation-http.routes.js';
 import type { OfficeStats } from '../supabase/supabase-office-stats.store.js';
 
 export interface CaixaRegistrationRoutesConfig {
@@ -65,6 +66,13 @@ export class CaixaRegistrationHttpRoutes {
 
   private itbi?: Pick<ItbiService, 'getForProposal'>;
 
+  private laudo?: LaudoConsultationHttpRoutes;
+
+  /** Consulta de laudo no SIOPI: mesmas chaves (robô e site) destas rotas. */
+  setLaudo(routes: LaudoConsultationHttpRoutes): void {
+    this.laudo = routes;
+  }
+
   /** Dados do requerimento de ITBI (espelho da proposta + Cadastro CAIXA). */
   setItbi(service: Pick<ItbiService, 'getForProposal'>): void {
     this.itbi = service;
@@ -89,6 +97,19 @@ export class CaixaRegistrationHttpRoutes {
   ): Promise<boolean> {
     const { pathname } = requestUrl;
     const method = request.method ?? 'GET';
+
+    if (this.laudo && (this.laudo.isRobotRoute(method, pathname) || this.laudo.isSiteRoute(pathname))) {
+      const asRobot = this.laudo.isRobotRoute(method, pathname);
+
+      if (asRobot ? !this.isRobotAuthorized(request) : !isSiteAuthorized()) {
+        sendJson(response, 401, { ok: false, error: 'Não autorizado' });
+        return true;
+      }
+
+      await this.laudo.handle(request, requestUrl, response, asRobot);
+      return true;
+    }
+
     const isRobotRoute =
       (method === 'POST' &&
         (pathname === '/api/caixa-robot/heartbeat' ||

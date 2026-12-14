@@ -5,6 +5,7 @@ import { claimJob, reportResult, sendHeartbeat, type RobotState } from './api.js
 import { isLoggedIn, keepAlive, registerClient } from './cadastro.js';
 import { CAIXA_BASE_URL, config, ROBOT_VERSION } from './config.js';
 import { runLiveView } from './live.js';
+import { runSiopiLoop } from './siopi.js';
 
 const LOGIN_MESSAGE =
   'Sessão do CAIXA Aqui fechada. Qualquer admin pode entrar pelo site (Propostas → "Entrar no CAIXA Aqui") ou na janela do robô.';
@@ -95,6 +96,9 @@ async function main(): Promise<void> {
 
   // Tela ao vivo no site: admins entram no CAIXA Aqui sem estar neste computador.
   void runLiveView(page, () => busy, () => stopping);
+
+  // Consulta de laudo no SIOPI: aba própria, independente da sessão do CAIXA Aqui.
+  void runSiopiLoop(context, () => stopping);
 
   while (!stopping) {
     try {
