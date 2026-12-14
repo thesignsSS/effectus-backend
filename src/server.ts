@@ -23,7 +23,7 @@ import { CaixaRegistrationService } from './app/services/caixa-registration.serv
 import { ItbiService } from './app/services/itbi.service.js';
 import { LaudoConsultationService } from './app/services/laudo-consultation.service.js';
 import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation-http.routes.js';
-import { SupabaseLaudoConsultationStore } from './app/infra/supabase/supabase-laudo-consultation.store.js';
+import { SupabaseLaudoConsultationStore, SupabaseSiopiCartorioStore } from './app/infra/supabase/supabase-laudo-consultation.store.js';
 import { SupabaseChatStore } from './app/infra/supabase/supabase-chat.store.js';
 import { SupabaseStorageClient } from './app/infra/supabase/supabase-storage.client.js';
 import { SupabaseWhatsAppSessionStore } from './app/infra/supabase/supabase-whatsapp-session.store.js';
@@ -243,6 +243,8 @@ export function buildApp(): WhatsAppController {
         new SupabaseLaudoConsultationStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
         oneDriveService,
         logger,
+        undefined,
+        new SupabaseSiopiCartorioStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
       ),
       profileStore,
       logger,

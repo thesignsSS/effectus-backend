@@ -6,6 +6,8 @@ import {
   LaudoConsultationPatch,
   LaudoConsultationStore,
   LaudoResult,
+  SiopiCartorio,
+  SiopiCartorioStore,
 } from '../../domain/interfaces/laudo-consultation-store.interface.js';
 
 const TABLE = 'laudo_consultations';
@@ -14,6 +16,9 @@ type Row = {
   id: string;
   matricula: string;
   cartorio: string;
+  uf?: string | null;
+  municipio?: string | null;
+  cartorio_nome?: string | null;
   referencia: string | null;
   status: LaudoConsultation['status'];
   result_message: string | null;
@@ -56,6 +61,9 @@ export class SupabaseLaudoConsultationStore implements LaudoConsultationStore {
   async create(input: {
     matricula: string;
     cartorio: string;
+    uf: string | null;
+    municipio: string | null;
+    cartorioNome: string | null;
     referencia: string | null;
     requestedBy: string;
     requestedByName: string;
@@ -65,6 +73,9 @@ export class SupabaseLaudoConsultationStore implements LaudoConsultationStore {
       .insert({
         matricula: input.matricula,
         cartorio: input.cartorio,
+        uf: input.uf,
+        municipio: input.municipio,
+        cartorio_nome: input.cartorioNome,
         referencia: input.referencia,
         requested_by: input.requestedBy,
         requested_by_name: input.requestedByName,
@@ -185,6 +196,9 @@ function mapRow(row: Row): LaudoConsultation {
     id: row.id,
     matricula: row.matricula,
     cartorio: row.cartorio,
+    uf: row.uf ?? null,
+    municipio: row.municipio ?? null,
+    cartorioNome: row.cartorio_nome ?? null,
     referencia: row.referencia,
     status: row.status,
     resultMessage: row.result_message,
@@ -199,4 +213,57 @@ function mapRow(row: Row): LaudoConsultation {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+export class SupabaseSiopiCartorioStore implements SiopiCartorioStore {
+  private readonly client: SupabaseClient;
+
+  constructor(config: { url?: string; serviceRoleKey?: string }) {
+    if (!config.url || !config.serviceRoleKey) {
+      throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for SIOPI cartórios');
+    }
+
+    this.client = createClient(config.url, config.serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+
+  async get(uf: string, municipio: string): Promise<{ cartorios: SiopiCartorio[]; updatedAt: string } | null> {
+    const { data, error } = await this.client
+      .from('siopi_cartorios')
+      .select('cartorios, updated_at')
+      .eq('uf', uf)
+      .eq('municipio', municipio)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Supabase siopi_cartorios select failed: ${error.message}`);
+    }
+
+    return data ? { cartorios: (data.cartorios as SiopiCartorio[]) ?? [], updatedAt: data.updated_at as string } : null;
+  }
+
+  async save(uf: string, municipio: string, cartorios: SiopiCartorio[]): Promise<void> {
+    const { error } = await this.client
+      .from('siopi_cartorios')
+      .upsert({ uf, municipio, cartorios, updated_at: new Date().toISOString() }, { onConflict: 'uf,municipio' });
+
+    if (error) {
+      throw new Error(`Supabase siopi_cartorios upsert failed: ${error.message}`);
+    }
+  }
+
+  async listMunicipios(uf: string, since: Date): Promise<string[]> {
+    const { data, error } = await this.client
+      .from('siopi_cartorios')
+      .select('municipio')
+      .eq('uf', uf)
+      .gte('updated_at', since.toISOString());
+
+    if (error) {
+      throw new Error(`Supabase siopi_cartorios list failed: ${error.message}`);
+    }
+
+    return (data as Array<{ municipio: string }>).map((row) => row.municipio);
+  }
 }
