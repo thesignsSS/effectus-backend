@@ -389,6 +389,7 @@ Rotas (em `src/app/infra/http/caixa-registration-http.routes.ts`):
 | `POST /api/proposals/:id/caixa-registration/reextract` `{brokerUserId}` | site (admin) | chave do site; cria o pedido se não existir |
 | `POST /api/proposals/:id/caixa-registration/reviewed` `{brokerUserId}` | site (admin) | chave do site |
 | `GET /api/proposals/:id/caixa-registration/screenshot?brokerUserId=` | site (admin) | chave do site; PNG |
+| `GET /api/proposals/:id/caixa-registration/itbi?brokerUserId=` | site (admin) | chave do site; dados do requerimento de ITBI (espelho da proposta + Cadastro CAIXA) |
 | `GET /api/caixa-registrations/statuses?userId=&proposalIds=a,b` | site (admin) | chave do site; até 500 ids |
 | `GET /api/caixa-robot/status?userId=` | site (admin) | chave do site; `online` = sinal nos últimos 3 min |
 
