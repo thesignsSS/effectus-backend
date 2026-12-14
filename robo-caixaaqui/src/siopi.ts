@@ -56,7 +56,66 @@ export async function isSiopiLoggedIn(page: Page): Promise<boolean> {
     .isVisible({ timeout: 1_000 })
     .catch(() => false);
 
-  return !hasPassword;
+  if (hasPassword) {
+    return false;
+  }
+
+  // Sessão vencida (ou aberta em outro lugar): o SIOPI mostra "Sessão expirada!" e usuário ANONIMO.
+  const text = await page
+    .locator('body')
+    .innerText({ timeout: 2_000 })
+    .catch(() => '');
+  return !/Sess[ãa]o expirada|Usu[áa]rio:\s*ANONIMO/i.test(text);
+}
+
+type TableRow = { cells: string[]; call: string };
+
+/**
+ * Linhas da tabela de resultado (`table.tb_lista`) que têm link para `fn(...)`.
+ * Espera a tabela aparecer e monta a chamada a partir dos argumentos do link.
+ */
+async function readRows(page: Page, fn: string): Promise<TableRow[]> {
+  // Espera a página terminar e a tabela trazer o rodapé ("N itens encontrados").
+  await page
+    .waitForFunction(
+      () => document.readyState === 'complete' && Boolean(document.querySelector('table.tb_lista tfoot')),
+      undefined,
+      { timeout: 15_000 },
+    )
+    .catch(() => undefined);
+  const rows = await page.evaluate((name) => {
+    const pattern = new RegExp(`${name}\\s*\\(([^)]*)\\)`);
+    return Array.from(document.querySelectorAll('table.tb_lista tr'))
+      .map((tr) => {
+        const cells = Array.from((tr as HTMLTableRowElement).cells).map(
+          (cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+        );
+        const handler = Array.from(tr.querySelectorAll('[onclick]'))
+          .map((element) => element.getAttribute('onclick') ?? '')
+          .find((value) => pattern.test(value));
+        const args = handler?.match(pattern)?.[1] ?? null;
+        return { cells, args };
+      })
+      .filter((row) => row.args !== null);
+  }, fn);
+
+  return rows
+    .map((row) => {
+      const args = [...(row.args ?? '').matchAll(/'([^']*)'/g)].map((item) => item[1]);
+      return { cells: row.cells, call: `${fn}(${args.map((value) => `'${value}'`).join(', ')});` };
+    })
+    .filter((row) => /\('\d+'/.test(row.call));
+}
+
+async function keepPagePrint(page: Page, job: LaudoJob, label: string): Promise<void> {
+  try {
+    await mkdir('prints', { recursive: true });
+    const name = path.join('prints', `${new Date().toISOString().replace(/[:.]/g, '-')}_laudo_${label}_${job.id}`);
+    await writeFile(`${name}.png`, await page.screenshot({ fullPage: true }));
+    await writeFile(`${name}.html`, await page.content());
+  } catch {
+    // Só para conferência local.
+  }
 }
 
 async function ensureSession(page: Page): Promise<void> {
@@ -158,14 +217,9 @@ export async function consultarLaudo(
     await page.locator('input[name="nuCnj"]').fill(job.cartorio);
     await step(page, 'consultar();', /method=consultar/);
 
-    const imoveis = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('table.tb_lista tbody tr'))
-        .map((tr) => {
-          const cells = Array.from((tr as HTMLTableRowElement).cells).map((cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? '');
-          const call = tr.querySelector('a[onclick*="exibirDetalhe("]')?.getAttribute('onclick') ?? '';
-          return { cells, call };
-        })
-        .filter((row) => /^exibirDetalhe\('\d+'\);?$/.test(row.call.trim())),
+    // A matrícula e o "Id. Complementar" levam ao mesmo imóvel: um por código.
+    const imoveis = (await readRows(page, 'exibirDetalhe')).filter(
+      (row, index, all) => all.findIndex((other) => other.call === row.call) === index,
     );
 
     if (imoveis.length === 0) {
@@ -187,15 +241,12 @@ export async function consultarLaudo(
     await step(page, imoveis[0].call, /method=exibirDetalhe/);
     await step(page, 'consultarOrdensServicoPorImovel();', /avaliacaoImovel\.do/);
 
-    const ordens = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('table.tb_lista tbody tr'))
-        .map((tr) => {
-          const cells = Array.from((tr as HTMLTableRowElement).cells).map((cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? '');
-          const call = tr.querySelector('a[onclick*="detalharOrdemServico("]')?.getAttribute('onclick') ?? '';
-          return { identificacao: cells[0] ?? '', abertura: cells[2] ?? '', laudo: cells[4] ?? '', call };
-        })
-        .filter((row) => /^detalharOrdemServico\('\d+',\s*'\d+',\s*'[\w]*'\);?$/.test(row.call.trim())),
-    );
+    const ordens = (await readRows(page, 'detalharOrdemServico')).map((row) => ({
+      identificacao: row.cells[0] ?? '',
+      abertura: row.cells[2] ?? '',
+      laudo: row.cells[4] ?? '',
+      call: row.call,
+    }));
     const chosen = pickOrdemServico(ordens);
 
     if (!chosen) {
@@ -242,6 +293,7 @@ export async function consultarLaudo(
     return { status: 'completed', message: `Laudo ${chosen.row.identificacao} lido.`, result, screenshot };
   } catch (error) {
     if (error instanceof Outcome) {
+      await keepPagePrint(page, job, error.status);
       return { status: error.status, message: error.message };
     }
 
@@ -249,6 +301,7 @@ export async function consultarLaudo(
       return { status: 'session_lost', message: 'A sessão do SIOPI caiu durante a consulta.' };
     }
 
+    await keepPagePrint(page, job, 'erro');
     return { status: 'failed', message: `Erro na consulta: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}` };
   }
 }
