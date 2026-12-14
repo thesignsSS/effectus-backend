@@ -6,7 +6,11 @@ import {
   CaixaRobotState,
   CaixaRobotStatus,
 } from '../../src/app/domain/interfaces/caixa-registration-store.interface.js';
-import { CaixaRegistrationService, caixaRobotView } from '../../src/app/services/caixa-registration.service.js';
+import {
+  CaixaRegistrationService,
+  caixaRobotView,
+  extractionTimeoutMs,
+} from '../../src/app/services/caixa-registration.service.js';
 
 class MemoryStore implements CaixaRegistrationStore {
   jobs: CaixaRegistrationJob[] = [];
@@ -246,6 +250,65 @@ describe('CaixaRegistrationService', () => {
     expect(shown?.status).toBe('failed');
     expect(shown?.resultMessage).toContain('Ler documentos de novo');
     expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalledOnce();
+  });
+
+  it('proposta esperando a vez na fila de leitura não vira falha (PROP-594)', async () => {
+    const store = new MemoryStore();
+    let release: () => void = () => undefined;
+    const firstReading = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const extractor = {
+      extractRegistrationData: vi.fn(async (session: { chatId: string }) => {
+        if (session.chatId === 'proposal:p1') {
+          await firstReading;
+        }
+        return { data: {}, extractionEngine: 'teste' };
+      }),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const notificationService = {
+      notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+      listAdminUserIds: vi.fn().mockResolvedValue([]),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      {} as never,
+      extractor as never,
+      notificationService as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+    const start = (proposalId: string) =>
+      service.startForProposal({
+        proposalId,
+        proposalCode: proposalId,
+        clientName: 'MARIA',
+        brokerName: 'CORRETOR',
+        form: {} as never,
+        documents: [],
+      });
+
+    await start('p1');
+    await start('p2');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // p2 espera há mais de 10 min enquanto p1 é lida.
+    const waiting = (await store.getByProposalId('p2'))!;
+    waiting.updatedAt = new Date(Date.now() - 11 * 60_000).toISOString();
+
+    expect((await service.getForProposal('p2'))?.status).toBe('extracting');
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await store.getByProposalId('p2'))?.status).not.toBe('failed');
+  });
+
+  it('limite da leitura cresce com o número de documentos', () => {
+    expect(extractionTimeoutMs(3)).toBe(6 * 60_000);
+    expect(extractionTimeoutMs(20)).toBe(12 * 60_000);
+    expect(extractionTimeoutMs(100)).toBe(20 * 60_000);
   });
 
   it('"Lendo documentos" recente continua lendo', async () => {

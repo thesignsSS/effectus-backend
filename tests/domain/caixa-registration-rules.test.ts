@@ -4,6 +4,7 @@ import {
   applyCaixaExtractionRules,
   applyProposalFormOverrides,
   buildReducedName,
+  clearImpossibleDocumentDates,
   findMissingCaixaFields,
   hasCivilCertificate,
   MISSING_INCOME_LABEL,
@@ -276,5 +277,52 @@ describe('helpers', () => {
     expect(sanitizeRegistrationData({ CEP: ' 60000000 ', hack: 'x', Número: 10 })).toEqual({
       CEP: '60000000',
     });
+  });
+});
+
+describe('datas impossíveis do documento de identificação', () => {
+  const today = new Date(2026, 11, 14);
+
+  it('validade anterior à emissão: limpa as duas para o admin conferir', () => {
+    const result = clearImpossibleDocumentDates(
+      { 'Data de Emissão': '12/12/2026', 'Data Fim Validade': '30/06/2024', 'Data da 1ª Habilitação': '08/06/2011' },
+      today,
+    );
+    expect(result['Data de Emissão']).toBe('');
+    expect(result['Data Fim Validade']).toBe('');
+    expect(result['Data da 1ª Habilitação']).toBe('08/06/2011');
+  });
+
+  it('emissão no futuro é descartada', () => {
+    const result = clearImpossibleDocumentDates({ 'Data de Emissão': '20/12/2026' }, today);
+    expect(result['Data de Emissão']).toBe('');
+  });
+
+  it('datas coerentes ficam como estão', () => {
+    const data = {
+      'Data de Nascimento': '01/01/1990',
+      'Data de Emissão': '30/06/2019',
+      'Data Fim Validade': '30/06/2029',
+      'Data da 1ª Habilitação': '08/06/2011',
+    };
+    expect(clearImpossibleDocumentDates(data, today)).toEqual(data);
+  });
+
+  it('1ª habilitação depois da emissão é descartada', () => {
+    const result = clearImpossibleDocumentDates(
+      { 'Data de Emissão': '30/06/2019', 'Data Fim Validade': '30/06/2029', 'Data da 1ª Habilitação': '01/01/2020' },
+      today,
+    );
+    expect(result['Data da 1ª Habilitação']).toBe('');
+    expect(result['Data de Emissão']).toBe('30/06/2019');
+  });
+
+  it('aplica a checagem na leitura do cadastro', () => {
+    const result = applyCaixaExtractionRules(
+      { 'Data de Emissão': '12/12/2026', 'Data Fim Validade': '30/06/2024' },
+      { hasCivilCertificate: false, today },
+    );
+    expect(result['Data de Emissão']).toBe('');
+    expect(result['Data Fim Validade']).toBe('');
   });
 });
