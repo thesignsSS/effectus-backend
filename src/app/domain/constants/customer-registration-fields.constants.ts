@@ -79,3 +79,20 @@ export function emptyCustomerRegistrationData(): CustomerRegistrationData {
     return data;
   }, {} as CustomerRegistrationData);
 }
+
+/**
+ * PIS/PASEP/NIS/NIT válido (11 dígitos com dígito verificador). Evita mandar
+ * para a Caixa o número ou a série da carteira de trabalho no lugar do PIS.
+ */
+export function isValidPis(value: string | undefined): boolean {
+  const digits = (value ?? '').replace(/\D/g, '');
+
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) {
+    return false;
+  }
+
+  const weights = [3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  const sum = weights.reduce((total, weight, index) => total + weight * Number(digits[index]), 0);
+  const rest = 11 - (sum % 11);
+  return (rest >= 10 ? 0 : rest) === Number(digits[10]);
+}

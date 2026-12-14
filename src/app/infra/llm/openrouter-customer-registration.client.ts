@@ -57,9 +57,11 @@ const MAX_DOCUMENT_TEXT_CHARS = 15_000;
 const REQUEST_TIMEOUT_MS = 120_000;
 
 /**
- * Escolhe as imagens dentro do limite. Primeiro os documentos com pouco texto
- * (escaneados: a IA só os entende pela imagem), e de cada documento a 1ª página
- * antes das seguintes, para nenhum documento ficar sem imagem.
+ * Escolhe as imagens dentro do limite. Na frente, os documentos de
+ * identificação (CNH, RG, CTPS: datas e números pequenos que o OCR erra) e as
+ * fotos; depois os com pouco texto (escaneados: a IA só os entende pela
+ * imagem). De cada documento a 1ª página antes das seguintes, para nenhum
+ * documento ficar sem imagem.
  */
 export function selectImages(
   documents: ExtractionDocument[],
@@ -70,6 +72,7 @@ export function selectImages(
     .filter(({ document }) => document.visionInputs.length > 0)
     .sort(
       (a, b) =>
+        imagePriority(a.document) - imagePriority(b.document) ||
         Number(hasUsefulText(a.document)) - Number(hasUsefulText(b.document)) ||
         a.index - b.index,
     )
@@ -96,6 +99,19 @@ export function selectImages(
   }
 
   return selected;
+}
+
+const IDENTITY_DOCUMENT =
+  /HABILITA[ÇC][ÃA]O|\bCNH\b|DETRAN|RENACH|CARTEIRA DE IDENTIDADE|REGISTRO GERAL|IDENTIDADE|CARTEIRA DE TRABALHO|\bCTPS\b|PIS\s*\/\s*PASEP/i;
+const PHOTO_FILE = /\.(jpe?g|png|heic|heif|webp)$/i;
+
+/** 0 = identificação, 1 = foto (no WhatsApp costuma ser documento pessoal), 2 = o resto. */
+function imagePriority(document: ExtractionDocument): number {
+  if (IDENTITY_DOCUMENT.test(`${document.filename} ${document.originalName ?? ''} ${document.text.slice(0, 3000)}`)) {
+    return 0;
+  }
+
+  return PHOTO_FILE.test(document.originalName ?? document.filename) ? 1 : 2;
 }
 
 function hasUsefulText(document: ExtractionDocument): boolean {
@@ -214,6 +230,7 @@ export class OpenRouterCustomerRegistrationClient
       'Se um campo não estiver nos documentos, use string vazia.',
       'Não invente dados.',
       'Normalize datas como DD/MM/AAAA quando possível.',
+      'PIS/NIS: na frente da carteira de trabalho (CTPS) é o número do quadro PIS/PASEP, no formato 000.00000.00-0 (11 dígitos), logo abaixo de CARTEIRA DE TRABALHO E PREVIDÊNCIA SOCIAL. Nunca use o número da CTPS, a série nem o CPF como PIS. Também vale o PIS/PASEP/NIT/NIS de holerite, extrato do FGTS ou cartão cidadão.',
       'Para CPF, CNPJ, CEP, telefone, PIS/NIS e CNH, retorne somente dígitos.',
       'Para valores monetários, use formato brasileiro com vírgula decimal, sem R$.',
       'Não deixe CPF do Cliente vazio se houver CPF visível em RG, CPF, CNH ou certidão de casamento da pessoa cliente.',

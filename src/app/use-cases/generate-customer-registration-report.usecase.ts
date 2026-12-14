@@ -3,6 +3,7 @@ import {
   CUSTOMER_REGISTRATION_FIELDS,
   CustomerRegistrationData,
   emptyCustomerRegistrationData,
+  isValidPis,
 } from '../domain/constants/customer-registration-fields.constants.js';
 import { Document } from '../domain/entities/document.entity.js';
 import { CustomerRegistrationExtractor } from '../domain/interfaces/customer-registration-extractor.interface.js';
@@ -134,6 +135,10 @@ export class GenerateCustomerRegistrationReportUseCase {
       merged[field] = primary[field] || fallback[field] || '';
     }
 
+    // PIS: fica o que passa no dígito verificador (a IA às vezes pega o número da CTPS).
+    const pis = [primary['PIS/NIS'], fallback['PIS/NIS']].find((value) => isValidPis(value));
+    merged['PIS/NIS'] = pis ? pis.replace(/\D/g, '') : '';
+
     return merged;
   }
 
@@ -151,6 +156,10 @@ export class GenerateCustomerRegistrationReportUseCase {
       'CPF do Cônjuge',
     ] as const) {
       normalized[field] = onlyDigits(normalized[field]);
+    }
+
+    if (!isValidPis(normalized['PIS/NIS'])) {
+      normalized['PIS/NIS'] = '';
     }
 
     for (const field of [
@@ -582,8 +591,19 @@ export class GenerateCustomerRegistrationReportUseCase {
     return text.match(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu)?.[0] ?? '';
   }
 
+  /** PIS/PASEP/NIS/NIT, também formatado como na frente da CTPS ("201.39994.46-1"). */
   private findPisNis(text: string): string {
-    return text.match(/\b(?:PIS|NIS)\D{0,20}(\d{10,11})\b/iu)?.[1] ?? '';
+    const pattern = /\b(?:PIS|PASEP|NIS|NIT)\b[^\d]{0,25}(\d{3}\.?\d{5}\.?\d{2}[-.\s]?\d)\b/giu;
+
+    for (const match of text.matchAll(pattern)) {
+      const digits = match[1].replace(/\D/g, '');
+
+      if (isValidPis(digits)) {
+        return digits;
+      }
+    }
+
+    return '';
   }
 
   private findCnh(text: string): string {

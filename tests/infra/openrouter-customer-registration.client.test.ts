@@ -50,6 +50,22 @@ describe('selectImages', () => {
     ]);
   });
 
+  it('CNH e fotos entram antes dos PDFs escaneados (PROP-594)', () => {
+    const docs = [
+      ...Array.from({ length: 6 }, (_, index) => document(`comprovante${index}.pdf`, 2)),
+      document('PHOTO-2026-12-12-17-21-18.jpg.jpeg', 1, 'REPUBLICA FEDERATIVA DO BRASIL CARTEIRA NACIONAL DE HABILITAÇÃO'),
+      document('PHOTO-2026-12-12-18-19-21.jpg.jpeg', 1),
+    ];
+
+    const picked = selectImages(docs, { images: 3, bytes: 1_000_000 }).map(({ image }) => image.filename);
+
+    expect(picked).toEqual([
+      'PHOTO-2026-12-12-17-21-18.jpg.jpeg_pagina_1',
+      'PHOTO-2026-12-12-18-19-21.jpg.jpeg_pagina_1',
+      'comprovante0.pdf_pagina_1',
+    ]);
+  });
+
   it('respeita o limite de bytes e pula a imagem que não cabe', () => {
     const docs = [document('grande.pdf', 1, '', 500), document('pequeno.pdf', 2, '', 10)];
 
