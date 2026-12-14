@@ -87,6 +87,45 @@ class MemoryStore implements CaixaRegistrationStore {
   }
 }
 
+const COMPLETE_DATA = {
+  'CPF do Cliente': '52998224725',
+  'Nome do Cliente Completo': 'MARIA EXEMPLO DA SILVA',
+  'Nome do Cliente Reduzido': 'MARIA E DA SILVA',
+  'Data de Nascimento': '10/04/1985',
+  Sexo: 'FEMININO',
+  Nacionalidade: 'BRASILEIRA',
+  'Naturalidade UF': 'CE',
+  'Naturalidade Município': 'FORTALEZA',
+  'Nome da Mãe': 'ANA EXEMPLO',
+  'Grau de Instrução': 'ENSINO MEDIO COMPLETO',
+  'Tipo de Documento de Identificação': 'DOCUMENTO DE IDENTIFICAÇÃO',
+  'Número da Carteira Nacional de Habilitação': '2001234567',
+  'Órgão Emissor': 'SSP',
+  'UF do Documento': 'CE',
+  'Data de Emissão': '01/01/2023',
+  'Estado Civil': 'CASADO (A) COM COMUNHÃO PARCIAL DE BENS',
+  'CPF do Cônjuge': '11144477735',
+  'Tipo de Ocupação': 'FORMAL',
+  Ocupação: 'ELETRICISTA E ASSEMELHADOS',
+  CEP: '60000000',
+  Endereço: 'RUA EXEMPLO',
+  Número: '100',
+  Bairro: 'CENTRO',
+  'Tipo de Imóvel': 'CASA',
+  'Ocupação do Imóvel': 'OUTROS',
+  'Mês do Comprovante de Residência': '11',
+  'Ano do Comprovante de Residência': '2026',
+  'Telefone Celular DDD': '85',
+  'Telefone Celular Número': '999999999',
+  'E-mail': 'MARIA@EXEMPLO.COM',
+  'Característica da Renda': 'COMPROVADA',
+  'Renda Bruta': '2969,39',
+  'Data do Comprovante de Renda': `${String(new Date().getMonth() + 1).padStart(2, '0')}/${new Date().getFullYear()}`,
+  'Agência de Relacionamento UF': 'CE',
+  'Agência de Relacionamento Município': 'FORTALEZA',
+  'Código e Nome da Agência': '0001',
+};
+
 /** Etapa de cada proposta (padrão: Em análise). */
 function buildService(store: MemoryStore, proposalStatuses: Record<string, string> = {}) {
   const notificationService = {
@@ -303,6 +342,44 @@ describe('CaixaRegistrationService', () => {
     release();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect((await store.getByProposalId('p2'))?.status).not.toBe('failed');
+  });
+
+  it('ler de novo depois de cadastrado: lê e para em "Conferir", sem voltar sozinho ao robô', async () => {
+    const store = new MemoryStore();
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'completed', resultMessage: 'Cadastro concluído. Protocolo 123.' });
+    const proposal = {
+      id: 'p1',
+      proposalCode: 'PROP-1',
+      client: { name: 'MARIA', cpf: '529.982.247-25', email: 'maria@exemplo.com', phone: '85999999999' },
+      brokerName: 'CORRETOR',
+      additionalInfo: '',
+      formData: {},
+      documents: [{ displayName: 'rg.pdf', originalFilename: 'rg.pdf', storageLocation: 'x' }],
+      incomeValidationDocuments: [],
+    };
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({ data: { ...COMPLETE_DATA, 'Tipo de Fonte': 'JURÍDICA', 'CPF/CNPJ da Fonte Pagadora': '11222333000181', 'Nome da Fonte Pagadora': 'EMPRESA EXEMPLO', 'Data de Admissão': '01/01/2020', 'Renda Líquida': '2500,00' }, extractionEngine: 'teste' })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      { getById: vi.fn().mockResolvedValue(proposal) } as never,
+      { download: vi.fn().mockResolvedValue(Buffer.from('x')) } as never,
+      { execute: vi.fn().mockResolvedValue({ text: 'RG', confidence: 1, visionInputs: [] }) } as never,
+      extractor as never,
+      { notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]), listAdminUserIds: vi.fn() } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+
+    expect((await service.reextract({ proposalId: 'p1', adminUserId: 'admin-1' })).status).toBe('extracting');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const after = (await store.getByProposalId('p1'))!;
+    expect(after.missingFields).toEqual([]);
+    expect(after.status).toBe('needs_review');
+    expect(after.resultMessage).toContain('Cadastro anterior: Cadastro concluído. Protocolo 123.');
   });
 
   it('limite da leitura cresce com o número de documentos', () => {
