@@ -22,6 +22,8 @@ export interface UserProfile {
   appearsInChat: boolean;
   avatarPath: string | null;
   canViewPreferencesInsights: boolean;
+  /** Admin ou usuário liberado para Engenharia → Consulta de laudo. */
+  canConsultLaudo: boolean;
   preferencesSnapshot: StoredUserPreferences | null;
   preferencesUpdatedAt: string | null;
   updatedAt: string | null;

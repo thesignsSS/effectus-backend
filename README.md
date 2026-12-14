@@ -392,10 +392,10 @@ Rotas (em `src/app/infra/http/caixa-registration-http.routes.ts`):
 | `GET /api/proposals/:id/caixa-registration/itbi?brokerUserId=` | site (admin) | chave do site; dados do requerimento de ITBI (espelho da proposta + Cadastro CAIXA) |
 | `POST /api/caixa-robot/laudo/claim` `{state: ready\|logged_out, message}` → `{job: {id, matricula, cartorio, uf, municipio, attempts} \| null}` | robô (SIOPI) | `x-robot-key`; só entrega pedido com o SIOPI logado |
 | `POST /api/caixa-robot/laudo/:id/result` `{status, message, result?, screenshotBase64?}` | robô (SIOPI) | idem; `completed` anexa o print e comenta valor atribuído e validade |
-| `GET\|POST /api/laudo-consultations` (`userId`; POST `{matricula, uf, municipio, cartorio, cartorioNome}`) | site (admin) | chave do site; lista traz `siopi` (sessão na janela do robô) |
-| `GET /api/laudo-consultations/cartorios?userId=&uf=&municipio=` → `{status: pending\|running\|done\|failed, cartorios: [{codigo, nome}]}` | site (admin) | lista da lupa do Cartório no SIOPI; sem lista guardada, pede ao robô (o site pergunta de novo) |
+| `GET\|POST /api/laudo-consultations` (`userId`; POST `{matricula, uf, municipio, cartorio, cartorioNome}`) | site (admin ou `can_consult_laudo`) | chave do site; lista traz `siopi` (sessão na janela do robô) |
+| `GET /api/laudo-consultations/cartorios?userId=&uf=&municipio=` → `{status: pending\|running\|done\|failed, cartorios: [{codigo, nome}]}` | site (admin ou `can_consult_laudo`) | lista da lupa do Cartório no SIOPI; sem lista guardada, pede ao robô (o site pergunta de novo) |
 | `POST /api/caixa-robot/laudo/cartorios/claim` · `…/cartorios/known {uf}` · `…/cartorios/result {uf, municipio, ok, cartorios, message}` | robô (SIOPI) | busca de cartório pela lupa; parado, o robô monta a lista do CE (tabela `siopi_cartorios`) |
-| `GET /api/laudo-consultations/:id?userId=` · `POST …/:id/comments\|attachments\|retry` · `GET …/:id/attachments/:attachmentId?userId=` | site (admin) | chave do site; anexo em base64 até 10 MB |
+| `GET /api/laudo-consultations/:id?userId=` · `POST …/:id/comments\|attachments\|retry` · `GET …/:id/attachments/:attachmentId?userId=` | site (admin ou `can_consult_laudo`) | chave do site; anexo em base64 até 10 MB |
 | `GET /api/caixa-registrations/statuses?userId=&proposalIds=a,b` | site (admin) | chave do site; até 500 ids |
 | `GET /api/caixa-robot/status?userId=` | site (admin) | chave do site; `online` = sinal nos últimos 3 min |
 

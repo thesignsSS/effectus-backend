@@ -32,7 +32,7 @@ export class SupabaseProfileStore implements ProfileStore {
   async getById(userId: string): Promise<UserProfile | null> {
     const { data, error } = await this.client
       .from('profiles')
-      .select('id, full_name, role, is_active, appears_in_chat, avatar_path, can_view_preferences_insights, ux_preferences, ux_preferences_updated_at, updated_at')
+      .select('id, full_name, role, is_active, appears_in_chat, avatar_path, can_view_preferences_insights, can_consult_laudo, ux_preferences, ux_preferences_updated_at, updated_at')
       .eq('id', userId)
       .single();
 
@@ -56,6 +56,7 @@ export class SupabaseProfileStore implements ProfileStore {
       avatarPath: data.avatar_path ?? null,
       canViewPreferencesInsights:
         role === 'admin' || data.can_view_preferences_insights === true,
+      canConsultLaudo: role === 'admin' || data.can_consult_laudo === true,
       preferencesSnapshot: this.parseStoredUserPreferences(data.ux_preferences),
       preferencesUpdatedAt: data.ux_preferences_updated_at ?? null,
       updatedAt: data.updated_at ?? null,
@@ -69,7 +70,7 @@ export class SupabaseProfileStore implements ProfileStore {
   }): Promise<UserProfile[]> {
     let query = this.client
       .from('profiles')
-      .select('id, full_name, role, is_active, appears_in_chat, avatar_path, can_view_preferences_insights, ux_preferences, ux_preferences_updated_at, updated_at')
+      .select('id, full_name, role, is_active, appears_in_chat, avatar_path, can_view_preferences_insights, can_consult_laudo, ux_preferences, ux_preferences_updated_at, updated_at')
       .eq('is_active', true)
       .ilike('full_name', `%${input.query.replace(/[,%]/g, '')}%`)
       .limit(Math.min(20, Math.max(1, input.limit ?? 10)));
@@ -92,6 +93,7 @@ export class SupabaseProfileStore implements ProfileStore {
       appears_in_chat: boolean | null;
       avatar_path: string | null;
       can_view_preferences_insights: boolean | null;
+      can_consult_laudo?: boolean | null;
       ux_preferences: unknown;
       ux_preferences_updated_at: string | null;
       updated_at: string | null;
@@ -108,6 +110,7 @@ export class SupabaseProfileStore implements ProfileStore {
         avatarPath: item.avatar_path ?? null,
         canViewPreferencesInsights:
           role === 'admin' || item.can_view_preferences_insights === true,
+        canConsultLaudo: role === 'admin' || item.can_consult_laudo === true,
         preferencesSnapshot: this.parseStoredUserPreferences(item.ux_preferences),
         preferencesUpdatedAt: item.ux_preferences_updated_at ?? null,
         updatedAt: item.updated_at ?? null,
@@ -118,7 +121,7 @@ export class SupabaseProfileStore implements ProfileStore {
   async listPreferenceInsights(): Promise<UserProfile[]> {
     const { data, error } = await this.client
       .from('profiles')
-      .select('id, full_name, role, is_active, appears_in_chat, avatar_path, can_view_preferences_insights, ux_preferences, ux_preferences_updated_at, updated_at')
+      .select('id, full_name, role, is_active, appears_in_chat, avatar_path, can_view_preferences_insights, can_consult_laudo, ux_preferences, ux_preferences_updated_at, updated_at')
       .order('full_name', { ascending: true });
 
     if (error) {
@@ -133,6 +136,7 @@ export class SupabaseProfileStore implements ProfileStore {
       appears_in_chat: boolean | null;
       avatar_path: string | null;
       can_view_preferences_insights: boolean | null;
+      can_consult_laudo?: boolean | null;
       ux_preferences: unknown;
       ux_preferences_updated_at: string | null;
       updated_at: string | null;
@@ -149,6 +153,7 @@ export class SupabaseProfileStore implements ProfileStore {
         avatarPath: item.avatar_path ?? null,
         canViewPreferencesInsights:
           role === 'admin' || item.can_view_preferences_insights === true,
+        canConsultLaudo: role === 'admin' || item.can_consult_laudo === true,
         preferencesSnapshot: this.parseStoredUserPreferences(item.ux_preferences),
         preferencesUpdatedAt: item.ux_preferences_updated_at ?? null,
         updatedAt: item.updated_at ?? null,

@@ -1010,6 +1010,7 @@ export class FormSubmissionHttpServer {
         appearsInChat: profile.appearsInChat,
         avatarPath: profile.avatarPath,
         canViewPreferencesInsights: profile.canViewPreferencesInsights,
+        canConsultLaudo: profile.canConsultLaudo,
         updatedAt: profile.updatedAt,
       });
     } catch (error) {
