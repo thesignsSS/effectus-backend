@@ -180,7 +180,21 @@ function doneSummary(job: Pick<CaixaRegistrationJob, 'people' | 'principalResult
 
 /** Leitura que passa disto é abandonada (marcada como falha) e a fila segue. */
 export const EXTRACTION_TIMEOUT_MS = 6 * 60_000;
-/** "Lendo documentos" sem atualização por mais que isto: o servidor caiu no meio. */
+/** Tempo extra por documento (OCR de PDF escaneado é lento) e o teto da leitura. */
+export const EXTRACTION_TIMEOUT_PER_DOCUMENT_MS = 30_000;
+export const EXTRACTION_TIMEOUT_MAX_MS = 20 * 60_000;
+
+/** Limite da leitura de uma proposta: cresce com o número de documentos. */
+export function extractionTimeoutMs(documentCount: number): number {
+  return Math.min(
+    EXTRACTION_TIMEOUT_MAX_MS,
+    Math.max(EXTRACTION_TIMEOUT_MS, 2 * 60_000 + documentCount * EXTRACTION_TIMEOUT_PER_DOCUMENT_MS),
+  );
+}
+/**
+ * "Lendo documentos" sem atualização por mais que isto e fora da fila deste
+ * servidor: o servidor reiniciou no meio.
+ */
 export const STALE_EXTRACTING_MS = 10 * 60_000;
 const EXTRACTION_FAILED_MESSAGE =
   'A leitura dos documentos não terminou (documentos grandes demais ou o servidor reiniciou). Use "Ler documentos de novo" ou complete os dados à mão.';
@@ -189,6 +203,9 @@ export class CaixaRegistrationService {
   private extractionChain: Promise<void> = Promise.resolve();
   /** Pedidos sendo lidos neste processo (os outros em "extracting" ficaram órfãos). */
   private readonly extractingNow = new Set<string>();
+
+  /** Pedidos esperando a vez na fila de leitura (uma proposta por vez). */
+  private readonly waitingExtraction = new Set<string>();
 
   constructor(
     private readonly config: CaixaRegistrationServiceConfig,
@@ -742,8 +759,13 @@ export class CaixaRegistrationService {
     input: Parameters<CaixaRegistrationService['startForProposal']>[0],
   ): void {
     // Uma leitura por vez: OCR e IA são pesados e o servidor é compartilhado com o bot.
+    // Quem espera a vez não conta como "travado" (ver failStaleExtractingJobs).
+    this.waitingExtraction.add(job.id);
     this.extractionChain = this.extractionChain
-      .then(() => this.runExtractionWithTimeout(job, input))
+      .then(() => {
+        this.waitingExtraction.delete(job.id);
+        return this.runExtractionWithTimeout(job, input);
+      })
       .catch((error) => {
         this.logger.error('Falha inesperada na fila de leitura do cadastro CAIXA', {
           proposalId: input.proposalId,
@@ -759,7 +781,7 @@ export class CaixaRegistrationService {
     const run = { abandoned: false };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), EXTRACTION_TIMEOUT_MS);
+      timer = setTimeout(() => resolve('timeout'), extractionTimeoutMs(input.documents.length));
     });
     this.extractingNow.add(job.id);
 
@@ -773,6 +795,8 @@ export class CaixaRegistrationService {
         run.abandoned = true; // o resultado atrasado, se vier, é ignorado
         this.logger.error('Cadastro CAIXA: leitura passou do tempo limite', {
           proposalId: input.proposalId,
+          documents: input.documents.length,
+          timeoutMs: extractionTimeoutMs(input.documents.length),
         });
         await this.failExtraction(job.id, input.proposalCode);
       }
@@ -795,7 +819,7 @@ export class CaixaRegistrationService {
     const stale = await this.store.listStaleExtracting(new Date(Date.now() - STALE_EXTRACTING_MS));
 
     for (const job of stale) {
-      if (!this.extractingNow.has(job.id)) {
+      if (!this.extractingNow.has(job.id) && !this.waitingExtraction.has(job.id)) {
         await this.failExtraction(job.id);
       }
     }

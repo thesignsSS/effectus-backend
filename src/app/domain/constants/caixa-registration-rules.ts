@@ -178,6 +178,56 @@ export function hasCivilCertificate(documents: Array<{ filename?: string; text?:
  * - ocupação do imóvel sempre OUTROS;
  * - "sem renda" nas informações da proposta: cadastra como SEM RENDA, ocupação DO LAR.
  */
+function parseBrDate(value: string | undefined): Date | null {
+  const match = (value ?? '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+
+  if (!match) {
+    return null;
+  }
+
+  const date = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
+  return date.getDate() === Number(match[1]) ? date : null;
+}
+
+/**
+ * Datas do documento de identificação que não podem estar certas viram campo
+ * vazio (o site pede para o admin conferir no documento), em vez de irem para
+ * a Caixa e voltarem recusadas ("Data de emissão não pode ser maior ou igual
+ * que data de validade"). A leitura às vezes troca as datas da CNH ou pega a
+ * data em que a CNH digital foi exportada/fotografada.
+ */
+export function clearImpossibleDocumentDates(
+  data: Partial<CustomerRegistrationData>,
+  today: Date,
+): Partial<CustomerRegistrationData> {
+  const result = { ...data };
+  const endOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const issue = parseBrDate(result['Data de Emissão']);
+  const validity = parseBrDate(result['Data Fim Validade']);
+  const firstLicense = parseBrDate(result['Data da 1ª Habilitação']);
+  const birth = parseBrDate(result['Data de Nascimento']);
+
+  // Emissão no futuro ou antes do nascimento: impossível.
+  if (issue && (issue >= endOfToday || (birth && issue < birth))) {
+    result['Data de Emissão'] = '';
+  }
+
+  // Validade igual ou anterior à emissão: uma das duas está errada; não dá para saber qual.
+  if (issue && validity && validity <= issue && result['Data de Emissão']) {
+    result['Data de Emissão'] = '';
+    result['Data Fim Validade'] = '';
+  }
+
+  // 1ª habilitação no futuro ou depois da emissão da CNH.
+  const issueNow = parseBrDate(result['Data de Emissão']);
+
+  if (firstLicense && (firstLicense >= endOfToday || (issueNow && firstLicense > issueNow))) {
+    result['Data da 1ª Habilitação'] = '';
+  }
+
+  return result;
+}
+
 export function applyCaixaExtractionRules(
   data: Partial<CustomerRegistrationData>,
   context: {
@@ -186,9 +236,11 @@ export function applyCaixaExtractionRules(
     /** Renda mensal e início da atividade informal que o cliente declarou ao corretor. */
     declaredInformalIncome?: string;
     declaredInformalStart?: string;
+    /** Data de hoje (testes); padrão: agora. */
+    today?: Date;
   },
 ): Partial<CustomerRegistrationData> {
-  let result = { ...data };
+  let result = clearImpossibleDocumentDates({ ...data }, context.today ?? new Date());
 
   if (isFilled(result['Nome do Cliente Completo'])) {
     result['Nome do Cliente Reduzido'] = buildReducedName(result['Nome do Cliente Completo'] ?? '');
