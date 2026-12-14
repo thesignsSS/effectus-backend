@@ -41,7 +41,8 @@ const RESULT_KEYS: Array<keyof LaudoResult> = [
 ];
 
 /**
- * Consulta de laudo no SIOPI (Engenharia → Consulta de laudo). Somente admin.
+ * Consulta de laudo no SIOPI (Engenharia → Consulta de laudo). Admin ou usuário
+ * com a permissão "Consulta de laudo" (profiles.can_consult_laudo).
  *
  * - Site (chave do site): `/api/laudo-consultations…`.
  * - Robô (`CAIXA_ROBOT_API_KEY`): `/api/caixa-robot/laudo/claim` e `/:id/result`;
@@ -169,7 +170,7 @@ export class LaudoConsultationHttpRoutes {
     const { pathname } = requestUrl;
 
     if (pathname === CARTORIOS_ROUTE && method === 'GET') {
-      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      await this.requireAccess(requiredParam(requestUrl, 'userId'));
       const lookup = await this.service.cartorios(requiredParam(requestUrl, 'uf'), requiredParam(requestUrl, 'municipio'));
       sendJson(response, 200, {
         ok: true,
@@ -182,7 +183,7 @@ export class LaudoConsultationHttpRoutes {
     }
 
     if (pathname === LIST_ROUTE && method === 'GET') {
-      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      await this.requireAccess(requiredParam(requestUrl, 'userId'));
       const items = await this.service.list();
       sendJson(response, 200, { ok: true, items: items.map(serialize), siopi: this.service.siopiStatus() });
       return;
@@ -190,7 +191,7 @@ export class LaudoConsultationHttpRoutes {
 
     if (pathname === LIST_ROUTE && method === 'POST') {
       const body = await this.readJsonBody(request);
-      const admin = await this.requireAdmin(requiredBodyString(body, 'userId'));
+      const admin = await this.requireAccess(requiredBodyString(body, 'userId'));
       const created = await this.service.create({
         matricula: requiredBodyString(body, 'matricula'),
         cartorio: requiredBodyString(body, 'cartorio'),
@@ -208,7 +209,7 @@ export class LaudoConsultationHttpRoutes {
     const attachmentMatch = pathname.match(ATTACHMENT_ROUTE);
 
     if (attachmentMatch && method === 'GET') {
-      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      await this.requireAccess(requiredParam(requestUrl, 'userId'));
       const { file, attachment } = await this.service.downloadAttachment(attachmentMatch[1], attachmentMatch[2]);
       response.writeHead(200, {
         'Content-Type': attachment.contentType,
@@ -226,7 +227,7 @@ export class LaudoConsultationHttpRoutes {
     }
 
     if (method === 'GET' && !action) {
-      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      await this.requireAccess(requiredParam(requestUrl, 'userId'));
       sendJson(response, 200, { ok: true, item: serialize(await this.service.get(id)) });
       return;
     }
@@ -236,7 +237,7 @@ export class LaudoConsultationHttpRoutes {
     }
 
     const body = await this.readJsonBody(request);
-    const admin = await this.requireAdmin(requiredBodyString(body, 'userId'));
+    const admin = await this.requireAccess(requiredBodyString(body, 'userId'));
     let updated: LaudoConsultation;
 
     if (action === 'retry') {
@@ -244,7 +245,7 @@ export class LaudoConsultationHttpRoutes {
     } else if (action === 'comments') {
       updated = await this.service.addComment(
         id,
-        { id: admin.id, name: admin.name, role: 'admin' },
+        { id: admin.id, name: admin.name, role: admin.isAdmin ? 'admin' : 'broker' },
         requiredBodyString(body, 'message'),
       );
     } else {
@@ -261,14 +262,15 @@ export class LaudoConsultationHttpRoutes {
     sendJson(response, 200, { ok: true, item: serialize(updated) });
   }
 
-  private async requireAdmin(userId: string): Promise<{ id: string; name: string }> {
+  /** Admin ou usuário liberado em Administração (permissão "Consulta de laudo"). */
+  private async requireAccess(userId: string): Promise<{ id: string; name: string; isAdmin: boolean }> {
     const profile = await this.profileStore.getById(userId);
 
-    if (!profile?.isAdmin || !profile.isActive) {
-      throw new HttpError(403, 'Apenas administradores podem consultar laudos');
+    if (!profile?.isActive || !(profile.isAdmin || profile.canConsultLaudo)) {
+      throw new HttpError(403, 'Sem permissão para a consulta de laudo');
     }
 
-    return { id: userId, name: profile.fullName || 'Administrador' };
+    return { id: userId, name: profile.fullName || 'Usuário', isAdmin: profile.isAdmin };
   }
 
   private async readJsonBody(request: IncomingMessage): Promise<JsonObject> {
