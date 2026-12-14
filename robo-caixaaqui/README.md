@@ -89,6 +89,17 @@ não expirar por inatividade. Confirme com o convênio que esse uso é permitido
 Com `DRY_RUN=true` ele faz tudo até o passo 5, **salva as rendas (a Caixa exige para avançar), mas não clica
 em Concluir**. Use para conferir na tela se os campos foram parar no lugar certo.
 
+## Consulta de laudo no SIOPI
+
+O robô abre uma segunda aba, **Habitação Caixa** (SIOPI), na mesma janela. Um admin entra no SIOPI nessa aba
+no computador do robô (o robô não digita senha; a tela ao vivo do site mostra só o CAIXA Aqui). Enquanto o
+SIOPI estiver deslogado, as consultas ficam na fila e o site avisa.
+
+Para cada pedido de **Engenharia → Consulta de laudo** o robô só consulta: Imóvel Individual → matrícula +
+cartório → Avaliação do Imóvel → ordem de serviço com laudo *Válido* mais recente → Dados de Engenharia. Lê
+"Dados da Atribuição de Valor", tira o print dessa parte e devolve ao site. As ações que ele pode acionar no
+SIOPI estão numa lista fechada em `src/siopi.ts`; Alterar, Excluir, Finalizar Laudo e Revisão ficam de fora.
+
 ## Como o robô acha os campos
 
 Pelo texto que aparece ao lado de cada campo na tela (ex.: "Nome da Mãe"),

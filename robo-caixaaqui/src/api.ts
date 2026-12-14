@@ -79,3 +79,46 @@ export async function liveSync(input: {
   const payload = await call<{ viewerActive?: boolean; commands?: LiveInput[] }>('/caixa-robot/live/sync', input);
   return { viewerActive: payload.viewerActive === true, commands: payload.commands ?? [] };
 }
+
+// ---- Consulta de laudo no SIOPI ---------------------------------------------
+
+export type LaudoResultStatus = 'completed' | 'not_found' | 'needs_review' | 'failed' | 'session_lost';
+
+export interface LaudoJob {
+  id: string;
+  matricula: string;
+  cartorio: string;
+  attempts: number;
+}
+
+export interface LaudoResult {
+  ordemServico: string | null;
+  situacaoLaudo: string | null;
+  dataPecaTecnica: string | null;
+  dataValidade: string | null;
+  prazoValidade: string | null;
+  valorAtribuido: string | null;
+  valorCompraVenda: string | null;
+  cidadeUf: string | null;
+}
+
+/** Avisa como está o SIOPI e, se logado, recebe a próxima consulta de laudo. */
+export async function claimLaudo(state: 'ready' | 'logged_out', message: string | null): Promise<LaudoJob | null> {
+  const payload = await call<{ job: LaudoJob | null }>('/caixa-robot/laudo/claim', { state, message });
+  return payload.job;
+}
+
+export async function reportLaudo(input: {
+  id: string;
+  status: LaudoResultStatus;
+  message: string;
+  result?: LaudoResult;
+  screenshotBase64?: string;
+}): Promise<void> {
+  await call(`/caixa-robot/laudo/${encodeURIComponent(input.id)}/result`, {
+    status: input.status,
+    message: input.message.slice(0, 2000),
+    result: input.result,
+    screenshotBase64: input.screenshotBase64,
+  });
+}

@@ -1,0 +1,311 @@
+import type { BrowserContext, Page } from 'playwright';
+import path from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { claimLaudo, reportLaudo, type LaudoJob, type LaudoResult, type LaudoResultStatus } from './api.js';
+import { config } from './config.js';
+
+/**
+ * Consulta de laudo no SIOPI (Engenharia → Consulta de laudo no site).
+ *
+ * Roda numa aba própria da janela do robô, ao lado do CAIXA Aqui. O login do
+ * SIOPI é feito por um admin nessa aba (o robô não digita senha). Só consulta:
+ *   Imóvel Individual → matrícula + cartório → Avaliação do Imóvel →
+ *   OS com laudo "Válido" mais recente → Dados de Engenharia →
+ *   lê e fotografa "Dados da Atribuição de Valor".
+ * Nunca aciona Alterar, Excluir, Finalizar Laudo, Revisão nem Registrar.
+ */
+
+export const SIOPI_BASE = 'https://habitacao.caixa.gov.br/siopiweb-web';
+const SIOPI_HOME = `${SIOPI_BASE}/`;
+const CONSULTA_URL = `${SIOPI_BASE}/mantemCadastroImovelIndividual.do?method=iniciarCasoUso`;
+const STEP_TIMEOUT = 60_000;
+
+export const SIOPI_LOGIN_MESSAGE =
+  'Sessão do SIOPI fechada. Um admin precisa entrar no SIOPI na aba "Habitação Caixa" da janela do robô.';
+
+class SessionLost extends Error {}
+class Outcome extends Error {
+  constructor(
+    readonly status: Exclude<LaudoResultStatus, 'completed' | 'session_lost'>,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function log(message: string, extra?: unknown): void {
+  const time = new Date().toLocaleString('pt-BR');
+  console.log(`[${time}] [SIOPI] ${message}`, extra ?? '');
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Logado = página do SIOPI sem tela de senha. Sem sessão o robô não mexe na aba. */
+export async function isSiopiLoggedIn(page: Page): Promise<boolean> {
+  const url = page.url();
+
+  if (!url.startsWith(SIOPI_BASE) || /login|auth|openid/i.test(url)) {
+    return false;
+  }
+
+  const hasPassword = await page
+    .locator('input[type="password"]')
+    .first()
+    .isVisible({ timeout: 1_000 })
+    .catch(() => false);
+
+  return !hasPassword;
+}
+
+async function ensureSession(page: Page): Promise<void> {
+  if (!(await isSiopiLoggedIn(page))) {
+    throw new SessionLost('A sessão do SIOPI caiu durante a consulta.');
+  }
+}
+
+/** Únicas funções do SIOPI que o robô aciona: todas de consulta. */
+const ALLOWED_CALLS = new Set([
+  'consultar',
+  'exibirDetalhe',
+  'consultarOrdensServicoPorImovel',
+  'detalharOrdemServico',
+  'exibirLaudoEngenharia',
+]);
+
+/** "nome('a', 'b')" → { name, args }, só para as funções permitidas. */
+export function parseCall(call: string): { name: string; args: string[] } {
+  const match = call.trim().match(/^(\w+)\(((?:\s*'[^']*'\s*,?)*)\);?$/);
+
+  if (!match || !ALLOWED_CALLS.has(match[1])) {
+    throw new Error(`Ação do SIOPI não permitida: ${call.slice(0, 80)}`);
+  }
+
+  if (match[1] === 'exibirLaudoEngenharia' && !/'false'/.test(match[2])) {
+    // 'true' abre a inclusão de registro; o robô só lê.
+    throw new Error('Ação do SIOPI não permitida: inclusão de laudo');
+  }
+
+  return { name: match[1], args: [...match[2].matchAll(/'([^']*)'/g)].map((item) => item[1]) };
+}
+
+/** Roda uma função da própria página do SIOPI (a mesma do clique) e espera a próxima tela. */
+async function step(page: Page, call: string, urlPart: RegExp): Promise<void> {
+  const { name, args } = parseCall(call);
+  await Promise.all([
+    page.waitForURL(urlPart, { timeout: STEP_TIMEOUT, waitUntil: 'domcontentloaded' }),
+    page.evaluate(
+      ({ fn, values }) => {
+        const target = (window as unknown as Record<string, unknown>)[fn];
+
+        if (typeof target !== 'function') {
+          throw new Error(`Função ${fn} não existe nesta tela do SIOPI`);
+        }
+
+        (target as (...input: string[]) => void)(...values);
+      },
+      { fn: name, values: args },
+    ),
+  ]);
+  await page.waitForLoadState('load', { timeout: STEP_TIMEOUT }).catch(() => undefined);
+  await ensureSession(page);
+}
+
+type OsRow = { identificacao: string; abertura: string; laudo: string; call: string };
+
+/** Laudo "Válido" mais recente; sem válido, o mais recente (para conferência). */
+export function pickOrdemServico(rows: OsRow[]): { row: OsRow; valid: boolean } | null {
+  const dateKey = (value: string) => {
+    const [d, m, y] = value.split('/');
+    return `${y ?? ''}${m ?? ''}${d ?? ''}`;
+  };
+  const sorted = [...rows].sort((a, b) => dateKey(b.abertura).localeCompare(dateKey(a.abertura)));
+  const valid = sorted.find((row) => /^v[áa]lido$/i.test(row.laudo.trim()));
+
+  if (valid) {
+    return { row: valid, valid: true };
+  }
+
+  return sorted[0] ? { row: sorted[0], valid: false } : null;
+}
+
+/** "Dados da Atribuição de Valor" (rótulo → valor) no formato do resultado. */
+export function toLaudoResult(fields: Record<string, string>, os: OsRow, cidadeUf: string | null): LaudoResult {
+  const get = (label: RegExp) => Object.entries(fields).find(([key]) => label.test(key))?.[1]?.trim() || null;
+  return {
+    ordemServico: os.identificacao || null,
+    situacaoLaudo: os.laudo || null,
+    dataPecaTecnica: get(/^data pe[çc]a t[ée]cnica$/i),
+    dataValidade: get(/^data de validade$/i),
+    prazoValidade: get(/^prazo de validade$/i),
+    valorAtribuido: get(/^valor atribu[íi]do$/i),
+    valorCompraVenda: get(/^valor da compra e venda$/i),
+    cidadeUf,
+  };
+}
+
+export async function consultarLaudo(
+  page: Page,
+  job: LaudoJob,
+): Promise<{ status: LaudoResultStatus; message: string; result?: LaudoResult; screenshot?: Buffer }> {
+  try {
+    await page.goto(CONSULTA_URL, { waitUntil: 'load', timeout: STEP_TIMEOUT });
+    await ensureSession(page);
+
+    // 1. Consulta por matrícula + cartório.
+    await page.locator('input[name="nuMatricula"]').fill(job.matricula);
+    await page.locator('input[name="nuCnj"]').fill(job.cartorio);
+    await step(page, 'consultar();', /method=consultar/);
+
+    const imoveis = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('table.tb_lista tbody tr'))
+        .map((tr) => {
+          const cells = Array.from((tr as HTMLTableRowElement).cells).map((cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+          const call = tr.querySelector('a[onclick*="exibirDetalhe("]')?.getAttribute('onclick') ?? '';
+          return { cells, call };
+        })
+        .filter((row) => /^exibirDetalhe\('\d+'\);?$/.test(row.call.trim())),
+    );
+
+    if (imoveis.length === 0) {
+      throw new Outcome('not_found', `Nenhum imóvel no SIOPI com matrícula ${job.matricula} e cartório ${job.cartorio}.`);
+    }
+
+    if (imoveis.length > 1) {
+      throw new Outcome(
+        'needs_review',
+        `Mais de um imóvel com matrícula ${job.matricula} e cartório ${job.cartorio} (${imoveis
+          .map((row) => row.cells[5])
+          .join(', ')}). Consulte manualmente.`,
+      );
+    }
+
+    const cidadeUf = imoveis[0].cells[5] || null;
+
+    // 2. Detalhe do imóvel → Avaliação do Imóvel (lista de ordens de serviço).
+    await step(page, imoveis[0].call, /method=exibirDetalhe/);
+    await step(page, 'consultarOrdensServicoPorImovel();', /avaliacaoImovel\.do/);
+
+    const ordens = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('table.tb_lista tbody tr'))
+        .map((tr) => {
+          const cells = Array.from((tr as HTMLTableRowElement).cells).map((cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+          const call = tr.querySelector('a[onclick*="detalharOrdemServico("]')?.getAttribute('onclick') ?? '';
+          return { identificacao: cells[0] ?? '', abertura: cells[2] ?? '', laudo: cells[4] ?? '', call };
+        })
+        .filter((row) => /^detalharOrdemServico\('\d+',\s*'\d+',\s*'[\w]*'\);?$/.test(row.call.trim())),
+    );
+    const chosen = pickOrdemServico(ordens);
+
+    if (!chosen) {
+      throw new Outcome('not_found', `Imóvel encontrado (${cidadeUf ?? 'cidade não informada'}), mas sem ordem de serviço de avaliação.`);
+    }
+
+    // 3. Detalhe da OS → "Dados de Engenharia" (só leitura).
+    await step(page, chosen.row.call, /method=detalharOrdemServico/);
+    await step(page, "exibirLaudoEngenharia('false');", /exibirDetalheRegistroComOrdemServico/);
+
+    const section = page.locator('table', { has: page.locator('th', { hasText: /DADOS DA ATRIBUI/i }) }).first();
+    await section.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
+    const fields = await section.evaluate((table) => {
+      const map: Record<string, string> = {};
+      const cells = Array.from(table.querySelectorAll('td'));
+
+      for (let index = 0; index < cells.length - 1; index += 1) {
+        const label = cells[index].textContent?.replace(/\s+/g, ' ').trim() ?? '';
+
+        if (/[:?]$/.test(label)) {
+          map[label.replace(/[:?]$/, '').trim()] = cells[index + 1].textContent?.replace(/\s+/g, ' ').trim() ?? '';
+        }
+      }
+
+      return map;
+    });
+    const screenshot = await section.screenshot();
+    await keepLocalCopy(job, screenshot);
+    const result = toLaudoResult(fields, chosen.row, cidadeUf);
+
+    if (!result.valorAtribuido && !result.dataValidade) {
+      return { status: 'needs_review', message: 'Tela do laudo aberta, mas sem valor atribuído nem data de validade.', result, screenshot };
+    }
+
+    if (!chosen.valid) {
+      return {
+        status: 'needs_review',
+        message: `Nenhum laudo válido: lido o mais recente (${chosen.row.identificacao}, laudo ${chosen.row.laudo || 'sem situação'}).`,
+        result,
+        screenshot,
+      };
+    }
+
+    return { status: 'completed', message: `Laudo ${chosen.row.identificacao} lido.`, result, screenshot };
+  } catch (error) {
+    if (error instanceof Outcome) {
+      return { status: error.status, message: error.message };
+    }
+
+    if (error instanceof SessionLost || !(await isSiopiLoggedIn(page))) {
+      return { status: 'session_lost', message: 'A sessão do SIOPI caiu durante a consulta.' };
+    }
+
+    return { status: 'failed', message: `Erro na consulta: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}` };
+  }
+}
+
+async function keepLocalCopy(job: LaudoJob, buffer: Buffer): Promise<void> {
+  try {
+    await mkdir('prints', { recursive: true });
+    const name = path.join('prints', `${new Date().toISOString().replace(/[:.]/g, '-')}_laudo_${job.id}.png`);
+    await writeFile(name, buffer);
+  } catch {
+    // Cópia local é só conveniência.
+  }
+}
+
+/** Ciclo do SIOPI: aba própria, independente do cadastro no CAIXA Aqui. */
+export async function runSiopiLoop(context: BrowserContext, isStopping: () => boolean): Promise<void> {
+  const page = await context.newPage();
+  await page.goto(SIOPI_HOME, { waitUntil: 'domcontentloaded', timeout: STEP_TIMEOUT }).catch(() => undefined);
+  let lastLogged: boolean | null = null;
+  let lastActivity = Date.now();
+
+  while (!isStopping()) {
+    try {
+      const loggedIn = await isSiopiLoggedIn(page);
+
+      if (loggedIn !== lastLogged) {
+        log(loggedIn ? 'Sessão do SIOPI aberta.' : SIOPI_LOGIN_MESSAGE);
+        lastLogged = loggedIn;
+      }
+
+      const job = await claimLaudo(loggedIn ? 'ready' : 'logged_out', loggedIn ? null : SIOPI_LOGIN_MESSAGE);
+
+      if (!job) {
+        // Mantém a sessão viva recarregando a tela de consulta (só com sessão aberta).
+        if (loggedIn && Date.now() - lastActivity > config.keepAliveMs) {
+          await page.goto(CONSULTA_URL, { waitUntil: 'domcontentloaded', timeout: STEP_TIMEOUT }).catch(() => undefined);
+          lastActivity = Date.now();
+        }
+
+        await sleep(config.pollMs);
+        continue;
+      }
+
+      log(`Consultando laudo da matrícula ${job.matricula} (cartório ${job.cartorio}).`);
+      const outcome = await consultarLaudo(page, job);
+      lastActivity = Date.now();
+      await reportLaudo({
+        id: job.id,
+        status: outcome.status,
+        message: outcome.message,
+        result: outcome.result,
+        screenshotBase64: outcome.screenshot?.toString('base64'),
+      });
+      log(`Resultado: ${outcome.status} — ${outcome.message}`);
+    } catch (error) {
+      log('Erro no ciclo do SIOPI', error instanceof Error ? error.message : error);
+      await sleep(config.pollMs);
+    }
+  }
+}

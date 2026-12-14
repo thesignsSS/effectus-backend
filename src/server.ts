@@ -21,6 +21,9 @@ import { CaixaRegistrationHttpRoutes } from './app/infra/http/caixa-registration
 import { CaixaAgreementLetterService } from './app/services/caixa-agreement-letter.service.js';
 import { CaixaRegistrationService } from './app/services/caixa-registration.service.js';
 import { ItbiService } from './app/services/itbi.service.js';
+import { LaudoConsultationService } from './app/services/laudo-consultation.service.js';
+import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation-http.routes.js';
+import { SupabaseLaudoConsultationStore } from './app/infra/supabase/supabase-laudo-consultation.store.js';
 import { SupabaseChatStore } from './app/infra/supabase/supabase-chat.store.js';
 import { SupabaseStorageClient } from './app/infra/supabase/supabase-storage.client.js';
 import { SupabaseWhatsAppSessionStore } from './app/infra/supabase/supabase-whatsapp-session.store.js';
@@ -233,6 +236,19 @@ export function buildApp(): WhatsAppController {
     serviceRoleKey: env.supabaseServiceRoleKey,
   });
   caixaRegistrationRoutes.setOfficeStats(() => officeStatsStore.get());
+  caixaRegistrationRoutes.setLaudo(
+    new LaudoConsultationHttpRoutes(
+      new LaudoConsultationService(
+        { runningTimeoutMs: 10 * 60 * 1000, robotOfflineAfterMs: 3 * 60 * 1000, maxAttempts: 3 },
+        new SupabaseLaudoConsultationStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+        oneDriveService,
+        logger,
+      ),
+      profileStore,
+      logger,
+      15 * 1024 * 1024,
+    ),
+  );
   const processFormSubmission = new ProcessFormSubmissionUseCase(
     oneDriveService,
     brokerClientStore,
