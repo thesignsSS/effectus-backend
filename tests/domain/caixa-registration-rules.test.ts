@@ -12,7 +12,7 @@ import {
   sanitizeRegistrationData,
   splitBrazilianPhone,
 } from '../../src/app/domain/constants/caixa-registration-rules.js';
-import { CustomerRegistrationData } from '../../src/app/domain/constants/customer-registration-fields.constants.js';
+import { CustomerRegistrationData, isValidPis } from '../../src/app/domain/constants/customer-registration-fields.constants.js';
 
 function completeData(): Partial<CustomerRegistrationData> {
   return {
@@ -324,5 +324,19 @@ describe('datas impossíveis do documento de identificação', () => {
     );
     expect(result['Data de Emissão']).toBe('');
     expect(result['Data Fim Validade']).toBe('');
+  });
+});
+
+describe('PIS/NIS', () => {
+  it('aceita PIS com dígito verificador certo, com ou sem pontuação', () => {
+    expect(isValidPis('201.39994.46-1')).toBe(true);
+    expect(isValidPis('20139994461')).toBe(true);
+  });
+
+  it('recusa número/série da CTPS, dígito errado e repetidos', () => {
+    expect(isValidPis('1469474')).toBe(false);
+    expect(isValidPis('20139994462')).toBe(false);
+    expect(isValidPis('11111111111')).toBe(false);
+    expect(isValidPis('')).toBe(false);
   });
 });
