@@ -75,6 +75,9 @@ export interface CaixaRegistrationSourceDocument {
 /** Etapas da proposta em que o robô pode mexer no CAIXA Aqui (regra do escritório). */
 const ROBOT_PROPOSAL_STATUSES = new Set<string>(['em_analise', 'pendente']);
 
+/** Cadastro já feito no CAIXA Aqui. */
+const DONE_STATUSES: CaixaRegistrationStatus[] = ['completed', 'already_registered'];
+
 const REQUEUEABLE_STATUSES: CaixaRegistrationStatus[] = [
   'missing_data',
   'queued',
@@ -234,6 +237,8 @@ export class CaixaRegistrationService {
     brokerName: string;
     form: CaixaRegistrationForm;
     documents: CaixaRegistrationSourceDocument[];
+    /** Cadastro já concluído antes: a leitura nova para em "Conferir" (não volta sozinha ao robô). */
+    previousResult?: string | null;
   }): Promise<void> {
     if (!this.config.enabled) {
       return;
@@ -269,7 +274,9 @@ export class CaixaRegistrationService {
         clientCpf: proposal.client.cpf.replace(/\D/g, ''),
         clientName: proposal.client.name,
       }));
-    this.assertStatusIn(job, [...REQUEUEABLE_STATUSES, 'extracting']);
+    this.assertStatusIn(job, [...REQUEUEABLE_STATUSES, 'extracting', ...DONE_STATUSES]);
+    const alreadyDone = DONE_STATUSES.includes(job.status);
+    const previousResult = alreadyDone ? job.resultMessage || job.principalResultMessage || 'Cadastro concluído.' : null;
 
     const documents: CaixaRegistrationSourceDocument[] = [];
 
@@ -298,6 +305,7 @@ export class CaixaRegistrationService {
         ...declaredInformalFromForm(proposal.formData),
       },
       documents,
+      previousResult,
     });
 
     return updated;
@@ -911,9 +919,12 @@ export class CaixaRegistrationService {
           ]
         : [];
       const missingFields = findMissingCaixaFields(registrationData);
-      const status: CaixaRegistrationStatus = hasPendingMissing({ missingFields, people, currentPerson: 0 })
-        ? 'missing_data'
-        : 'queued';
+      const missing = hasPendingMissing({ missingFields, people, currentPerson: 0 });
+      // Já cadastrado antes: o admin confere e decide se manda atualizar no CAIXA Aqui.
+      const status: CaixaRegistrationStatus = missing ? 'missing_data' : input.previousResult ? 'needs_review' : 'queued';
+      const rereadMessage = input.previousResult
+        ? `Documentos lidos de novo depois do cadastro. Confira os dados e, se quiser atualizar no CAIXA Aqui, use "Tentar cadastrar de novo no CAIXA Aqui". Cadastro anterior: ${input.previousResult}`
+        : null;
 
       if (run.abandoned) {
         return;
@@ -930,7 +941,7 @@ export class CaixaRegistrationService {
         clientName: registrationData['Nome do Cliente Completo'] || job.clientName,
         status,
         resultMessage:
-          readings.length === 0 ? 'Nenhum documento pôde ser lido (só PDF e imagens são lidos).' : null,
+          readings.length === 0 ? 'Nenhum documento pôde ser lido (só PDF e imagens são lidos).' : rereadMessage,
       });
 
       this.logger.info('Cadastro CAIXA: leitura concluída', {
