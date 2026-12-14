@@ -20,6 +20,7 @@ import { SupabaseCaixaRegistrationStore } from './app/infra/supabase/supabase-ca
 import { CaixaRegistrationHttpRoutes } from './app/infra/http/caixa-registration-http.routes.js';
 import { CaixaAgreementLetterService } from './app/services/caixa-agreement-letter.service.js';
 import { CaixaRegistrationService } from './app/services/caixa-registration.service.js';
+import { ItbiService } from './app/services/itbi.service.js';
 import { SupabaseChatStore } from './app/infra/supabase/supabase-chat.store.js';
 import { SupabaseStorageClient } from './app/infra/supabase/supabase-storage.client.js';
 import { SupabaseWhatsAppSessionStore } from './app/infra/supabase/supabase-whatsapp-session.store.js';
@@ -187,6 +188,10 @@ export function buildApp(): WhatsAppController {
       logger,
     ),
   );
+  const caixaRegistrationStore = new SupabaseCaixaRegistrationStore({
+    url: env.supabaseUrl,
+    serviceRoleKey: env.supabaseServiceRoleKey,
+  });
   const caixaRegistrationService = new CaixaRegistrationService(
     {
       enabled: env.caixaRobotEnabled,
@@ -198,10 +203,7 @@ export function buildApp(): WhatsAppController {
       robotOfflineAfterMs: 3 * 60 * 1000,
       runningTimeoutMs: 20 * 60 * 1000,
     },
-    new SupabaseCaixaRegistrationStore({
-      url: env.supabaseUrl,
-      serviceRoleKey: env.supabaseServiceRoleKey,
-    }),
+    caixaRegistrationStore,
     proposalStore,
     oneDriveService,
     extractDocumentInfo,
@@ -223,6 +225,9 @@ export function buildApp(): WhatsAppController {
     logger,
   );
   caixaRegistrationRoutes.setEmailActivity(() => proposalEmailReplySyncService.activity());
+  caixaRegistrationRoutes.setItbi(
+    new ItbiService(proposalStore, oneDriveService, caixaRegistrationStore, logger),
+  );
   const officeStatsStore = new SupabaseOfficeStatsStore({
     url: env.supabaseUrl,
     serviceRoleKey: env.supabaseServiceRoleKey,

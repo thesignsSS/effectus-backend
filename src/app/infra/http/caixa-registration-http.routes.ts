@@ -17,6 +17,7 @@ import {
 } from '../../services/caixa-registration.service.js';
 import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
 import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
+import type { ItbiService } from '../../services/itbi.service.js';
 import type { OfficeStats } from '../supabase/supabase-office-stats.store.js';
 
 export interface CaixaRegistrationRoutesConfig {
@@ -36,7 +37,7 @@ class HttpError extends Error {
   }
 }
 
-const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot|remove-person))?$/;
+const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot|remove-person|itbi))?$/;
 const ROBOT_RESULT_ROUTE = /^\/api\/caixa-robot\/jobs\/([^/]+)\/result$/;
 const ROBOT_STATES: CaixaRobotState[] = ['ready', 'busy', 'logged_out'];
 
@@ -61,6 +62,13 @@ export class CaixaRegistrationHttpRoutes {
   private emailActivity?: () => EmailSyncActivity;
 
   private officeStats?: () => Promise<OfficeStats>;
+
+  private itbi?: Pick<ItbiService, 'getForProposal'>;
+
+  /** Dados do requerimento de ITBI (espelho da proposta + Cadastro CAIXA). */
+  setItbi(service: Pick<ItbiService, 'getForProposal'>): void {
+    this.itbi = service;
+  }
 
   /** Movimento do escritório, para o papo dos agentes na copa. */
   setOfficeStats(provider: () => Promise<OfficeStats>): void {
@@ -285,6 +293,18 @@ export class CaixaRegistrationHttpRoutes {
         enabled: this.service.enabled,
         registration: job ? serializeJob(job, isAdmin) : null,
       });
+      return;
+    }
+
+    if (method === 'GET' && action === 'itbi') {
+      const adminUserId = await this.requireAdmin(requiredParam(requestUrl, 'brokerUserId'));
+
+      if (!this.itbi) {
+        throw new HttpError(503, 'Requerimento de ITBI indisponível');
+      }
+
+      const itbi = await this.itbi.getForProposal({ proposalId, adminUserId });
+      sendJson(response, 200, { ok: true, ...itbi });
       return;
     }
 
