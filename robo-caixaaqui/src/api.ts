@@ -85,6 +85,9 @@ export async function liveSync(input: {
 export type LaudoResultStatus = 'completed' | 'not_found' | 'needs_review' | 'failed' | 'session_lost';
 
 export interface LaudoJob {
+  /** Localidade do cartório (busca pela lupa do SIOPI); antigas não têm. */
+  uf?: string | null;
+  municipio?: string | null;
   id: string;
   matricula: string;
   cartorio: string;
@@ -121,4 +124,33 @@ export async function reportLaudo(input: {
     result: input.result,
     screenshotBase64: input.screenshotBase64,
   });
+}
+
+// ---- Cartórios do SIOPI (lupa do campo Cartório) ------------------------------
+
+export interface SiopiCartorio {
+  codigo: string;
+  nome: string;
+}
+
+/** Busca de cartórios pedida pelo site (UF + município). */
+export async function claimCartorioLookup(): Promise<{ uf: string; municipio: string } | null> {
+  const payload = await call<{ lookup: { uf: string; municipio: string } | null }>('/caixa-robot/laudo/cartorios/claim', {});
+  return payload.lookup;
+}
+
+/** Municípios da UF que já têm lista de cartórios guardada. */
+export async function knownCartorioMunicipios(uf: string): Promise<string[]> {
+  const payload = await call<{ municipios: string[] }>('/caixa-robot/laudo/cartorios/known', { uf });
+  return payload.municipios ?? [];
+}
+
+export async function reportCartorioLookup(input: {
+  uf: string;
+  municipio: string;
+  ok: boolean;
+  cartorios: SiopiCartorio[];
+  message: string | null;
+}): Promise<void> {
+  await call('/caixa-robot/laudo/cartorios/result', input);
 }

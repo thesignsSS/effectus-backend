@@ -3,12 +3,15 @@ import {
   LaudoConsultation,
   LaudoConsultationPatch,
   LaudoConsultationStore,
+  SiopiCartorio,
+  SiopiCartorioStore,
 } from '../../src/app/domain/interfaces/laudo-consultation-store.interface.js';
 import {
   LaudoConsultationService,
   laudoResultComment,
   normalizeCartorio,
   normalizeMatricula,
+  normalizeMunicipio,
 } from '../../src/app/services/laudo-consultation.service.js';
 
 class MemoryStore implements LaudoConsultationStore {
@@ -17,6 +20,9 @@ class MemoryStore implements LaudoConsultationStore {
   async create(input: {
     matricula: string;
     cartorio: string;
+    uf?: string | null;
+    municipio?: string | null;
+    cartorioNome?: string | null;
     referencia: string | null;
     requestedBy: string;
     requestedByName: string;
@@ -26,6 +32,9 @@ class MemoryStore implements LaudoConsultationStore {
       id: `id-${this.items.length + 1}`,
       matricula: input.matricula,
       cartorio: input.cartorio,
+      uf: input.uf ?? null,
+      municipio: input.municipio ?? null,
+      cartorioNome: input.cartorioNome ?? null,
       referencia: input.referencia,
       status: 'queued',
       resultMessage: null,
@@ -224,5 +233,93 @@ describe('consulta de laudo', () => {
     expect(withFile.comments[0].message).toBe('conferido');
     expect(withFile.attachments[0].filename).toBe('laudo e.pdf');
     await expect(service.addComment(created.id, { id: 'u1', name: 'Admin', role: 'admin' }, '   ')).rejects.toThrow();
+  });
+});
+
+class MemoryCartorios implements SiopiCartorioStore {
+  rows = new Map<string, { cartorios: SiopiCartorio[]; updatedAt: string }>();
+  async get(uf: string, municipio: string) {
+    return this.rows.get(`${uf}|${municipio}`) ?? null;
+  }
+  async save(uf: string, municipio: string, cartorios: SiopiCartorio[]) {
+    this.rows.set(`${uf}|${municipio}`, { cartorios, updatedAt: new Date().toISOString() });
+  }
+  async listMunicipios(uf: string) {
+    return [...this.rows.keys()].filter((key) => key.startsWith(`${uf}|`)).map((key) => key.split('|')[1]);
+  }
+}
+
+describe('cartórios do SIOPI (UF → Município → Cartório)', () => {
+  function setupCartorios() {
+    const cartorios = new MemoryCartorios();
+    const service = new LaudoConsultationService(
+      { runningTimeoutMs: 60_000, robotOfflineAfterMs: 60_000, maxAttempts: 3 },
+      new MemoryStore(),
+      { upload: async () => 'x', download: async () => Buffer.from('') },
+      logger as never,
+      () => new Date(),
+      cartorios,
+    );
+    return { service, cartorios };
+  }
+
+  it('município sem lista: pede ao robô, que devolve os cartórios; fica guardado', async () => {
+    const { service, cartorios } = setupCartorios();
+
+    expect((await service.cartorios('ce', 'Fortaleza')).status).toBe('pending');
+    expect(service.claimCartorioLookup()).toEqual({ uf: 'CE', municipio: 'FORTALEZA' });
+    expect(service.claimCartorioLookup()).toBeNull();
+
+    await service.reportCartorioLookup({
+      uf: 'CE',
+      municipio: 'FORTALEZA',
+      ok: true,
+      cartorios: [
+        { codigo: '019307', nome: 'CARTORIO B' },
+        { codigo: '01.930-7', nome: 'repetido' },
+        { codigo: '02.000-1', nome: 'CARTORIO A' },
+        { codigo: 'x', nome: 'sem código' },
+      ],
+      message: null,
+    });
+    const done = await service.cartorios('CE', 'FORTALEZA');
+
+    expect(done.status).toBe('done');
+    expect(done.cartorios).toEqual([
+      { codigo: '02000-1', nome: 'CARTORIO A' },
+      { codigo: '01930-7', nome: 'CARTORIO B' },
+    ]);
+    expect(await cartorios.listMunicipios('CE')).toEqual(['FORTALEZA']);
+  });
+
+  it('lista guardada no banco é usada sem chamar o robô', async () => {
+    const { service, cartorios } = setupCartorios();
+    await cartorios.save('CE', 'CAUCAIA', [{ codigo: '01111-1', nome: 'CARTORIO DE CAUCAIA' }]);
+
+    const lookup = await service.cartorios('CE', 'Caucaia');
+
+    expect(lookup.status).toBe('done');
+    expect(service.claimCartorioLookup()).toBeNull();
+  });
+
+  it('município sem acento e em maiúsculas; UF inválida é recusada', async () => {
+    expect(normalizeMunicipio('  São Gonçalo do Amarante ')).toBe('SAO GONCALO DO AMARANTE');
+    const { service } = setupCartorios();
+    await expect(service.cartorios('XX', 'Fortaleza')).rejects.toThrow('UF inválida');
+  });
+
+  it('guarda UF, município e nome do cartório na consulta', async () => {
+    const { service } = setupCartorios();
+    const created = await service.create({
+      matricula: '24102',
+      cartorio: '01930-7',
+      uf: 'ce',
+      municipio: 'Fortaleza',
+      cartorioNome: 'CARTORIO B',
+      userId: 'u1',
+      userName: 'Admin',
+    });
+
+    expect([created.uf, created.municipio, created.cartorioNome]).toEqual(['CE', 'FORTALEZA', 'CARTORIO B']);
   });
 });

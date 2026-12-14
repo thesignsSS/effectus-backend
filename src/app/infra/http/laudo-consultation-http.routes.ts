@@ -21,6 +21,10 @@ class HttpError extends Error {
 }
 
 const LIST_ROUTE = '/api/laudo-consultations';
+const CARTORIOS_ROUTE = '/api/laudo-consultations/cartorios';
+const ROBOT_CARTORIO_CLAIM_ROUTE = '/api/caixa-robot/laudo/cartorios/claim';
+const ROBOT_CARTORIO_RESULT_ROUTE = '/api/caixa-robot/laudo/cartorios/result';
+const ROBOT_CARTORIO_KNOWN_ROUTE = '/api/caixa-robot/laudo/cartorios/known';
 const ITEM_ROUTE = /^\/api\/laudo-consultations\/([^/]+)(?:\/(comments|attachments|retry))?$/;
 const ATTACHMENT_ROUTE = /^\/api\/laudo-consultations\/([^/]+)\/attachments\/([^/]+)$/;
 const ROBOT_CLAIM_ROUTE = '/api/caixa-robot/laudo/claim';
@@ -40,7 +44,8 @@ const RESULT_KEYS: Array<keyof LaudoResult> = [
  * Consulta de laudo no SIOPI (Engenharia → Consulta de laudo). Somente admin.
  *
  * - Site (chave do site): `/api/laudo-consultations…`.
- * - Robô (`CAIXA_ROBOT_API_KEY`): `/api/caixa-robot/laudo/claim` e `/:id/result`.
+ * - Robô (`CAIXA_ROBOT_API_KEY`): `/api/caixa-robot/laudo/claim` e `/:id/result`;
+ *   busca de cartórios: `/api/caixa-robot/laudo/cartorios/claim` e `/result`.
  */
 export class LaudoConsultationHttpRoutes {
   constructor(
@@ -51,7 +56,14 @@ export class LaudoConsultationHttpRoutes {
   ) {}
 
   isRobotRoute(method: string, pathname: string): boolean {
-    return method === 'POST' && (pathname === ROBOT_CLAIM_ROUTE || ROBOT_RESULT_ROUTE.test(pathname));
+    return (
+      method === 'POST' &&
+      (pathname === ROBOT_CLAIM_ROUTE ||
+        pathname === ROBOT_CARTORIO_CLAIM_ROUTE ||
+        pathname === ROBOT_CARTORIO_RESULT_ROUTE ||
+        pathname === ROBOT_CARTORIO_KNOWN_ROUTE ||
+        ROBOT_RESULT_ROUTE.test(pathname))
+    );
   }
 
   isSiteRoute(pathname: string): boolean {
@@ -81,6 +93,36 @@ export class LaudoConsultationHttpRoutes {
   private async handleRobot(request: IncomingMessage, requestUrl: URL, response: ServerResponse): Promise<void> {
     const body = await this.readJsonBody(request);
 
+    if (requestUrl.pathname === ROBOT_CARTORIO_CLAIM_ROUTE) {
+      sendJson(response, 200, { ok: true, lookup: this.service.claimCartorioLookup() });
+      return;
+    }
+
+    if (requestUrl.pathname === ROBOT_CARTORIO_KNOWN_ROUTE) {
+      const municipios = await this.service.knownMunicipios(requiredBodyString(body, 'uf'));
+      sendJson(response, 200, { ok: true, municipios });
+      return;
+    }
+
+    if (requestUrl.pathname === ROBOT_CARTORIO_RESULT_ROUTE) {
+      const cartorios = Array.isArray(body.cartorios)
+        ? body.cartorios.slice(0, 500).flatMap((item) => {
+            const entry = item as JsonObject;
+            const codigo = optionalString(entry?.codigo);
+            return codigo ? [{ codigo, nome: optionalString(entry.nome) ?? '' }] : [];
+          })
+        : [];
+      const lookup = await this.service.reportCartorioLookup({
+        uf: requiredBodyString(body, 'uf'),
+        municipio: requiredBodyString(body, 'municipio'),
+        ok: body.ok === true,
+        cartorios,
+        message: optionalString(body.message),
+      });
+      sendJson(response, 200, { ok: true, status: lookup.status, count: lookup.cartorios.length });
+      return;
+    }
+
     if (requestUrl.pathname === ROBOT_CLAIM_ROUTE) {
       const state = body.state === 'ready' ? 'ready' : body.state === 'logged_out' ? 'logged_out' : null;
 
@@ -92,7 +134,14 @@ export class LaudoConsultationHttpRoutes {
       sendJson(response, 200, {
         ok: true,
         job: job
-          ? { id: job.id, matricula: job.matricula, cartorio: job.cartorio, attempts: job.attempts }
+          ? {
+              id: job.id,
+              matricula: job.matricula,
+              cartorio: job.cartorio,
+              uf: job.uf,
+              municipio: job.municipio,
+              attempts: job.attempts,
+            }
           : null,
       });
       return;
@@ -119,6 +168,19 @@ export class LaudoConsultationHttpRoutes {
     const method = request.method ?? 'GET';
     const { pathname } = requestUrl;
 
+    if (pathname === CARTORIOS_ROUTE && method === 'GET') {
+      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      const lookup = await this.service.cartorios(requiredParam(requestUrl, 'uf'), requiredParam(requestUrl, 'municipio'));
+      sendJson(response, 200, {
+        ok: true,
+        status: lookup.status,
+        cartorios: lookup.cartorios,
+        message: lookup.message,
+        siopi: this.service.siopiStatus(),
+      });
+      return;
+    }
+
     if (pathname === LIST_ROUTE && method === 'GET') {
       await this.requireAdmin(requiredParam(requestUrl, 'userId'));
       const items = await this.service.list();
@@ -132,6 +194,9 @@ export class LaudoConsultationHttpRoutes {
       const created = await this.service.create({
         matricula: requiredBodyString(body, 'matricula'),
         cartorio: requiredBodyString(body, 'cartorio'),
+        uf: optionalString(body.uf),
+        municipio: optionalString(body.municipio),
+        cartorioNome: optionalString(body.cartorioNome),
         referencia: optionalString(body.referencia),
         userId: admin.id,
         userName: admin.name,
@@ -244,6 +309,9 @@ export function serialize(item: LaudoConsultation) {
     id: item.id,
     matricula: item.matricula,
     cartorio: item.cartorio,
+    uf: item.uf,
+    municipio: item.municipio,
+    cartorioNome: item.cartorioNome,
     referencia: item.referencia,
     status: item.status,
     statusLabel: LAUDO_STATUS_LABEL[item.status],

@@ -7,6 +7,8 @@ import {
   LaudoConsultationStore,
   LaudoResult,
   LaudoRobotResultStatus,
+  SiopiCartorio,
+  SiopiCartorioStore,
 } from '../domain/interfaces/laudo-consultation-store.interface.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 
@@ -27,6 +29,54 @@ export interface LaudoConsultationServiceConfig {
 export type SiopiState = 'ready' | 'logged_out';
 
 export const LAUDO_ROBOT_NAME = 'Robô SIOPI';
+
+export const UFS = [
+  'AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA',
+  'PB', 'PE', 'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO',
+] as const;
+
+export type CartorioLookupStatus = 'pending' | 'running' | 'done' | 'failed';
+
+export interface CartorioLookup {
+  uf: string;
+  municipio: string;
+  status: CartorioLookupStatus;
+  cartorios: SiopiCartorio[];
+  message: string | null;
+  updatedAt: number;
+}
+
+/** Lista de cartórios lida do SIOPI vale por 90 dias; busca parada volta para a fila em 2 min. */
+export const CARTORIO_CACHE_MS = 90 * 24 * 60 * 60_000;
+const CARTORIO_LOOKUP_STALE_MS = 2 * 60_000;
+const CARTORIO_FAILED_RETRY_MS = 60_000;
+
+export function normalizeUf(value: string): string {
+  const uf = value.trim().toUpperCase();
+
+  if (!(UFS as readonly string[]).includes(uf)) {
+    throw new Error('UF inválida');
+  }
+
+  return uf;
+}
+
+/** Município em maiúsculas e sem acento, como o SIOPI pesquisa. */
+export function normalizeMunicipio(value: string): string {
+  const municipio = value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9' -]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+
+  if (municipio.length < 2 || municipio.length > 80) {
+    throw new Error('Município inválido');
+  }
+
+  return municipio;
+}
 const MAX_COMMENT_LENGTH = 4000;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
@@ -78,12 +128,16 @@ export function laudoResultComment(result: LaudoResult): string {
 export class LaudoConsultationService {
   private siopi: { state: SiopiState; message: string | null; lastSeenAt: number } | null = null;
 
+  /** Buscas de cartório (UF + município) feitas pelo robô no SIOPI; em memória. */
+  private readonly cartorioLookups = new Map<string, CartorioLookup>();
+
   constructor(
     private readonly config: LaudoConsultationServiceConfig,
     private readonly store: LaudoConsultationStore,
     private readonly storage: LaudoStorage,
     private readonly logger: Logger,
     private readonly now: () => Date = () => new Date(),
+    private readonly cartorioStore: SiopiCartorioStore | null = null,
   ) {}
 
   // ---- Site ----------------------------------------------------------------
@@ -91,6 +145,9 @@ export class LaudoConsultationService {
   async create(input: {
     matricula: string;
     cartorio: string;
+    uf?: string | null;
+    municipio?: string | null;
+    cartorioNome?: string | null;
     referencia?: string | null;
     userId: string;
     userName: string;
@@ -98,6 +155,9 @@ export class LaudoConsultationService {
     return this.store.create({
       matricula: normalizeMatricula(input.matricula),
       cartorio: normalizeCartorio(input.cartorio),
+      uf: input.uf ? normalizeUf(input.uf) : null,
+      municipio: input.municipio ? normalizeMunicipio(input.municipio) : null,
+      cartorioNome: input.cartorioNome?.trim().slice(0, 200) || null,
       referencia: input.referencia?.trim().slice(0, 200) || null,
       requestedBy: input.userId,
       requestedByName: input.userName,
@@ -208,7 +268,125 @@ export class LaudoConsultationService {
     };
   }
 
+  /**
+   * Cartórios de um município, lidos da busca de cartório do SIOPI. Sem lista
+   * recente, pede ao robô e devolve `pending`; o site pergunta de novo.
+   */
+  async cartorios(ufInput: string, municipioInput: string): Promise<CartorioLookup> {
+    const uf = normalizeUf(ufInput);
+    const municipio = normalizeMunicipio(municipioInput);
+    const key = `${uf}|${municipio}`;
+    const now = this.now().getTime();
+    const current = this.cartorioLookups.get(key);
+
+    if (current) {
+      const age = now - current.updatedAt;
+      const fresh =
+        (current.status === 'done' && age < CARTORIO_CACHE_MS) ||
+        (current.status === 'failed' && age < CARTORIO_FAILED_RETRY_MS) ||
+        current.status === 'pending' ||
+        (current.status === 'running' && age < CARTORIO_LOOKUP_STALE_MS);
+
+      if (fresh) {
+        return current;
+      }
+    }
+
+    // Lista já guardada (o robô percorre os municípios do CE quando está parado).
+    const saved = await this.cartorioStore?.get(uf, municipio).catch((error: unknown) => {
+      this.logger.warn('Consulta de laudo: lista de cartórios não lida do banco', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    });
+
+    if (saved && now - new Date(saved.updatedAt).getTime() < CARTORIO_CACHE_MS) {
+      const done: CartorioLookup = {
+        uf,
+        municipio,
+        status: 'done',
+        cartorios: saved.cartorios,
+        message: null,
+        updatedAt: new Date(saved.updatedAt).getTime(),
+      };
+      this.cartorioLookups.set(key, done);
+      return done;
+    }
+
+    const lookup: CartorioLookup = { uf, municipio, status: 'pending', cartorios: [], message: null, updatedAt: now };
+    this.cartorioLookups.set(key, lookup);
+    return lookup;
+  }
+
   // ---- Robô ----------------------------------------------------------------
+
+  /** Próxima busca de cartório para o robô fazer no SIOPI. */
+  claimCartorioLookup(): { uf: string; municipio: string } | null {
+    const now = this.now().getTime();
+
+    for (const lookup of this.cartorioLookups.values()) {
+      const stale = lookup.status === 'running' && now - lookup.updatedAt >= CARTORIO_LOOKUP_STALE_MS;
+
+      if (lookup.status === 'pending' || stale) {
+        lookup.status = 'running';
+        lookup.updatedAt = now;
+        return { uf: lookup.uf, municipio: lookup.municipio };
+      }
+    }
+
+    return null;
+  }
+
+  /** Municípios da UF com lista de cartórios recente (o robô pula esses ao percorrer a UF). */
+  async knownMunicipios(ufInput: string): Promise<string[]> {
+    const uf = normalizeUf(ufInput);
+    return this.cartorioStore
+      ? this.cartorioStore.listMunicipios(uf, new Date(this.now().getTime() - CARTORIO_CACHE_MS))
+      : [];
+  }
+
+  async reportCartorioLookup(input: {
+    uf: string;
+    municipio: string;
+    ok: boolean;
+    cartorios: SiopiCartorio[];
+    message: string | null;
+  }): Promise<CartorioLookup> {
+    const uf = normalizeUf(input.uf);
+    const municipio = normalizeMunicipio(input.municipio);
+    const seen = new Set<string>();
+    const cartorios = input.cartorios
+      .map((item) => {
+        try {
+          return { codigo: normalizeCartorio(item.codigo), nome: item.nome.replace(/\s+/g, ' ').trim().slice(0, 200) };
+        } catch {
+          return null;
+        }
+      })
+      .filter((item): item is SiopiCartorio => Boolean(item && !seen.has(item.codigo) && seen.add(item.codigo)))
+      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const lookup: CartorioLookup = {
+      uf,
+      municipio,
+      status: input.ok ? 'done' : 'failed',
+      cartorios,
+      message: input.message?.slice(0, 500) ?? null,
+      updatedAt: this.now().getTime(),
+    };
+    this.cartorioLookups.set(`${uf}|${municipio}`, lookup);
+
+    if (lookup.status === 'done') {
+      await this.cartorioStore?.save(uf, municipio, cartorios).catch((error: unknown) => {
+        this.logger.warn('Consulta de laudo: lista de cartórios não salva', {
+          uf,
+          municipio,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+
+    return lookup;
+  }
 
   /** O robô avisa como está o SIOPI e, se está logado, recebe o próximo pedido. */
   async claimForRobot(state: SiopiState, message: string | null): Promise<LaudoConsultation | null> {

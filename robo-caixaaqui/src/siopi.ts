@@ -1,7 +1,17 @@
 import type { BrowserContext, Page } from 'playwright';
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { claimLaudo, reportLaudo, type LaudoJob, type LaudoResult, type LaudoResultStatus } from './api.js';
+import {
+  claimCartorioLookup,
+  claimLaudo,
+  knownCartorioMunicipios,
+  reportCartorioLookup,
+  reportLaudo,
+  type LaudoJob,
+  type LaudoResult,
+  type LaudoResultStatus,
+  type SiopiCartorio,
+} from './api.js';
 import { config } from './config.js';
 
 /**
@@ -9,7 +19,8 @@ import { config } from './config.js';
  *
  * Roda numa aba própria da janela do robô, ao lado do CAIXA Aqui. O login do
  * SIOPI é feito por um admin nessa aba (o robô não digita senha). Só consulta:
- *   Imóvel Individual → matrícula + cartório → Avaliação do Imóvel →
+ *   Imóvel Individual → matrícula + cartório (lupa: UF + município → cartório) →
+ *   Avaliação do Imóvel →
  *   OS com laudo "Válido" mais recente → Dados de Engenharia →
  *   lê e fotografa "Dados da Atribuição de Valor".
  * Nunca aciona Alterar, Excluir, Finalizar Laudo, Revisão nem Registrar.
@@ -171,6 +182,243 @@ async function step(page: Page, call: string, urlPart: RegExp): Promise<void> {
   await ensureSession(page);
 }
 
+/** Cliques que nunca acontecem, mesmo dentro da busca de cartório. */
+const FORBIDDEN_CLICK = /excluir|alterar|finalizar|registrar|salvar|gravar|incluir|revis/i;
+
+/** Dígitos do código do cartório ("01.930-7", "01930-7" e "019307" são o mesmo). */
+export function cartorioDigits(value: string): string {
+  return value.replace(/\D/g, '').replace(/^0+/, '');
+}
+
+type CartorioRow = { cells: string[]; codigo: string | null; nome: string; index: number };
+
+/** Linha da lista da lupa → código e nome do cartório. */
+export function parseCartorioRow(cells: string[], index: number): CartorioRow {
+  const codeCell = cells.findIndex((cell) => /^\d{2}\.?\d{3}-?\d$/.test(cell.trim()));
+  const inline = codeCell < 0 ? cells.join(' ').match(/\b(\d{2}\.\d{3}-\d|\d{5}-\d)\b/) : null;
+  const codigo = codeCell >= 0 ? cells[codeCell].trim() : inline?.[1] ?? null;
+  const nome =
+    cells
+      .filter((_, position) => position !== codeCell)
+      .map((cell) => cell.trim())
+      .filter((cell) => cell && !/^\d[\d.\-/]*$/.test(cell))
+      .sort((a, b) => b.length - a.length)[0] ?? '';
+  return { cells, codigo, nome, index };
+}
+
+/**
+ * Lupa do campo Cartório: escolhe UF, digita o município e consulta, como o
+ * admin faz na tela. Devolve as linhas da lista (ou a mensagem do SIOPI).
+ */
+async function searchCartorios(
+  page: Page,
+  uf: string,
+  municipio: string,
+): Promise<{ rows: CartorioRow[]; message: string }> {
+  // Abre a busca pela lupa ao lado do Cartório (se a tela tiver o ícone).
+  const lupa = page
+    .locator('input[name="nuCnj"]')
+    .locator('xpath=ancestor::tr[1]')
+    .locator('img, a, input[type="image"], [onclick]')
+    .filter({ hasNot: page.locator('input[type="text"]') });
+  const count = await lupa.count().catch(() => 0);
+
+  for (let index = count - 1; index >= 0; index -= 1) {
+    const element = lupa.nth(index);
+    const description = await element
+      .evaluate((node) => `${node.getAttribute('onclick') ?? ''} ${node.getAttribute('src') ?? ''} ${node.getAttribute('title') ?? ''}`)
+      .catch(() => '');
+
+    if (!FORBIDDEN_CLICK.test(description) && (await element.isVisible().catch(() => false))) {
+      await element.click({ timeout: 5_000 }).catch(() => undefined);
+      break;
+    }
+  }
+
+  await page.locator('#sgUFConsultaCartorio').waitFor({ state: 'attached', timeout: 15_000 });
+  await page.evaluate(
+    ({ ufValue, cidade }) => {
+      const select = document.getElementById('sgUFConsultaCartorio') as HTMLSelectElement | null;
+      const text = document.getElementById('noLocalidadeComarca') as HTMLInputElement | null;
+
+      if (!select || !text) {
+        throw new Error('Busca de cartório não encontrada na tela do SIOPI');
+      }
+
+      select.value = ufValue;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      text.value = cidade;
+      text.dispatchEvent(new Event('change', { bubbles: true }));
+      const results = document.getElementById('resultadoPesquisaDiv');
+
+      if (results) {
+        results.innerHTML = '';
+      }
+
+      const consultar = (window as unknown as Record<string, unknown>).consultarCartorio;
+
+      if (typeof consultar !== 'function') {
+        throw new Error('Função consultarCartorio não existe nesta tela do SIOPI');
+      }
+
+      (consultar as () => void)();
+    },
+    { ufValue: uf, cidade: municipio },
+  );
+
+  // A lista chega por AJAX dentro de #resultadoPesquisaDiv.
+  await page
+    .waitForFunction(
+      () => (document.getElementById('resultadoPesquisaDiv')?.textContent ?? '').trim().length > 0,
+      undefined,
+      { timeout: 30_000 },
+    )
+    .catch(() => undefined);
+  await sleep(500);
+
+  const raw = await page.evaluate(() => {
+    const root = document.getElementById('resultadoPesquisaDiv');
+    const rows = Array.from(root?.querySelectorAll('tr') ?? [])
+      .map((tr) => Array.from((tr as HTMLTableRowElement).cells).map((cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? ''))
+      .filter((cells) => cells.some(Boolean));
+    return { rows, text: root?.textContent?.replace(/\s+/g, ' ').trim() ?? '' };
+  });
+
+  return {
+    rows: raw.rows.map((cells, index) => parseCartorioRow(cells, index)).filter((row) => row.codigo),
+    message: raw.text.slice(0, 300),
+  };
+}
+
+/** Clica na linha do cartório na lista da lupa; o SIOPI preenche o campo Cartório. */
+async function pickCartorio(page: Page, row: CartorioRow, codigo: string): Promise<void> {
+  const tr = page.locator('#resultadoPesquisaDiv tr').filter({ hasText: row.codigo ?? codigo }).first();
+  const clickable = tr.locator('[onclick], a, input[type="radio"], input[type="checkbox"]').first();
+  const target = (await clickable.count()) > 0 ? clickable : tr;
+  const handler = await target.evaluate((node) => node.getAttribute('onclick') ?? node.getAttribute('href') ?? '').catch(() => '');
+
+  if (FORBIDDEN_CLICK.test(handler)) {
+    throw new Error('Ação do SIOPI não permitida na lista de cartórios');
+  }
+
+  await target.click({ timeout: 10_000 });
+  await sleep(800);
+
+  // Se a lista tiver botão de confirmar a escolha, o SIOPI pede; senão o clique já preencheu.
+  const current = await page.locator('input[name="nuCnj"]').inputValue().catch(() => '');
+
+  if (cartorioDigits(current) !== cartorioDigits(codigo)) {
+    // Mesmo valor que a lupa poria: preenche o campo como o próprio SIOPI faz.
+    await page.evaluate((value) => {
+      const input = document.querySelector('input[name="nuCnj"]') as HTMLInputElement | null;
+
+      if (input) {
+        input.value = value;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }, row.codigo ?? codigo);
+  }
+
+  // Fecha a janela da busca, se continuar aberta.
+  await page
+    .evaluate(() => {
+      const fechar = (window as unknown as Record<string, unknown>).fecharConsultarCartorio;
+
+      if (typeof fechar === 'function') {
+        (fechar as () => void)();
+      }
+    })
+    .catch(() => undefined);
+}
+
+/** Busca de cartórios pedida pelo site ou da lista do CE: lê e devolve ao backend. */
+async function lookupCartorios(page: Page, uf: string, municipio: string): Promise<void> {
+  try {
+    await page.goto(CONSULTA_URL, { waitUntil: 'load', timeout: STEP_TIMEOUT });
+    await ensureSession(page);
+    const { rows, message } = await searchCartorios(page, uf, municipio);
+    const cartorios: SiopiCartorio[] = rows.map((row) => ({ codigo: row.codigo ?? '', nome: row.nome }));
+    const empty = /n[ãa]o existe registro|nenhum/i.test(message);
+    const ok = cartorios.length > 0 || empty;
+
+    if (!ok) {
+      await keepLookupPrint(page, uf, municipio);
+    }
+
+    await reportCartorioLookup({
+      uf,
+      municipio,
+      ok,
+      cartorios,
+      message: ok ? null : message || 'O SIOPI não mostrou a lista de cartórios.',
+    });
+    log(`Cartórios de ${municipio}/${uf}: ${ok ? cartorios.length : 'falhou'}`);
+  } catch (error) {
+    if (error instanceof SessionLost) {
+      throw error;
+    }
+
+    await keepLookupPrint(page, uf, municipio);
+    await reportCartorioLookup({
+      uf,
+      municipio,
+      ok: false,
+      cartorios: [],
+      message: `Erro na busca de cartório: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
+    }).catch(() => undefined);
+  }
+}
+
+async function keepLookupPrint(page: Page, uf: string, municipio: string): Promise<void> {
+  try {
+    await mkdir('prints', { recursive: true });
+    const name = path.join('prints', `${new Date().toISOString().replace(/[:.]/g, '-')}_cartorios_${uf}_${municipio.replace(/\W+/g, '-')}`);
+    await writeFile(`${name}.png`, await page.screenshot({ fullPage: true }));
+    await writeFile(`${name}.html`, await page.content());
+  } catch {
+    // Só para conferência local.
+  }
+}
+
+/** UF cuja lista de cartórios o robô monta sozinho quando está parado. */
+const PREFETCH_UF = 'CE';
+let prefetchMunicipios: string[] | null = null;
+
+/** Municípios da UF (IBGE), em maiúsculas e sem acento, como o SIOPI pesquisa. */
+async function municipiosDaUf(uf: string): Promise<string[]> {
+  if (prefetchMunicipios) {
+    return prefetchMunicipios;
+  }
+
+  const response = await fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios`);
+
+  if (!response.ok) {
+    throw new Error(`IBGE respondeu ${response.status}`);
+  }
+
+  const data = (await response.json()) as Array<{ nome: string }>;
+  prefetchMunicipios = data.map((item) =>
+    item.nome
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9' -]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase(),
+  );
+  return prefetchMunicipios;
+}
+
+/** Próximo município do CE sem lista guardada (null quando a lista está completa). */
+async function nextPrefetch(): Promise<string | null> {
+  const [all, known] = await Promise.all([municipiosDaUf(PREFETCH_UF), knownCartorioMunicipios(PREFETCH_UF)]);
+  const done = new Set(known);
+  return all.find((municipio) => !done.has(municipio) && !prefetchFailed.has(municipio)) ?? null;
+}
+
+/** Municípios que falharam nesta execução: não insiste até o robô reiniciar. */
+const prefetchFailed = new Set<string>();
+
 type OsRow = { identificacao: string; abertura: string; laudo: string; call: string };
 
 /** Laudo "Válido" mais recente; sem válido, o mais recente (para conferência). */
@@ -212,9 +460,29 @@ export async function consultarLaudo(
     await page.goto(CONSULTA_URL, { waitUntil: 'load', timeout: STEP_TIMEOUT });
     await ensureSession(page);
 
-    // 1. Consulta por matrícula + cartório.
+    // 1. Matrícula; cartório pela lupa (UF + município → cartório), como na tela.
     await page.locator('input[name="nuMatricula"]').fill(job.matricula);
-    await page.locator('input[name="nuCnj"]').fill(job.cartorio);
+
+    if (job.uf && job.municipio) {
+      const { rows, message } = await searchCartorios(page, job.uf, job.municipio);
+      const row = rows.find((item) => cartorioDigits(item.codigo ?? '') === cartorioDigits(job.cartorio));
+
+      if (!row) {
+        throw new Outcome(
+          'not_found',
+          `Cartório ${job.cartorio} não aparece na busca de cartório do SIOPI para ${job.municipio}/${job.uf}${
+            rows.length === 0 && message ? ` (${message.slice(0, 120)})` : ''
+          }.`,
+        );
+      }
+
+      await pickCartorio(page, row, job.cartorio);
+    } else {
+      // Consultas antigas, sem UF/município: só o código.
+      await page.locator('input[name="nuCnj"]').fill(job.cartorio);
+    }
+
+    log(`Campo Cartório: ${await page.locator('input[name="nuCnj"]').inputValue().catch(() => '?')}`);
     await step(page, 'consultar();', /method=consultar/);
 
     // A matrícula e o "Id. Complementar" levam ao mesmo imóvel: um por código.
@@ -333,6 +601,33 @@ export async function runSiopiLoop(context: BrowserContext, isStopping: () => bo
       }
 
       const job = await claimLaudo(loggedIn ? 'ready' : 'logged_out', loggedIn ? null : SIOPI_LOGIN_MESSAGE);
+
+      // Lista de cartórios pedida pelo site (antes da próxima consulta de laudo).
+      const lookup = loggedIn && !job ? await claimCartorioLookup().catch(() => null) : null;
+
+      if (lookup) {
+        log(`Buscando cartórios de ${lookup.municipio}/${lookup.uf}.`);
+        await lookupCartorios(page, lookup.uf, lookup.municipio);
+        lastActivity = Date.now();
+        continue;
+      }
+
+      // Parado e logado: monta a lista de cartórios do CE, um município por vez.
+      const municipio = loggedIn && !job ? await nextPrefetch().catch(() => null) : null;
+
+      if (municipio) {
+        const before = Date.now();
+        await lookupCartorios(page, PREFETCH_UF, municipio);
+        const known = await knownCartorioMunicipios(PREFETCH_UF).catch(() => [] as string[]);
+
+        if (!known.includes(municipio)) {
+          prefetchFailed.add(municipio);
+        }
+
+        lastActivity = Date.now();
+        await sleep(Math.max(2_000, 5_000 - (Date.now() - before)));
+        continue;
+      }
 
       if (!job) {
         // Mantém a sessão viva recarregando a tela de consulta (só com sessão aberta).

@@ -46,6 +46,10 @@ export interface LaudoConsultation {
   id: string;
   matricula: string;
   cartorio: string;
+  /** Localidade do cartório, como na busca de cartório do SIOPI. */
+  uf: string | null;
+  municipio: string | null;
+  cartorioNome: string | null;
   referencia: string | null;
   status: LaudoConsultationStatus;
   resultMessage: string | null;
@@ -79,6 +83,9 @@ export interface LaudoConsultationStore {
   create(input: {
     matricula: string;
     cartorio: string;
+    uf: string | null;
+    municipio: string | null;
+    cartorioNome: string | null;
     referencia: string | null;
     requestedBy: string;
     requestedByName: string;
@@ -90,4 +97,18 @@ export interface LaudoConsultationStore {
   claimNext(): Promise<LaudoConsultation | null>;
   /** Devolve à fila os que ficaram em `running` desde antes de `before`. */
   requeueStale(before: Date): Promise<number>;
+}
+
+/** Cartório como aparece na busca de cartório (lupa) do SIOPI. */
+export interface SiopiCartorio {
+  codigo: string;
+  nome: string;
+}
+
+/** Lista de cartórios por município, guardada para o site (UF → Município → Cartório). */
+export interface SiopiCartorioStore {
+  get(uf: string, municipio: string): Promise<{ cartorios: SiopiCartorio[]; updatedAt: string } | null>;
+  save(uf: string, municipio: string, cartorios: SiopiCartorio[]): Promise<void>;
+  /** Municípios da UF já lidos depois de `since`. */
+  listMunicipios(uf: string, since: Date): Promise<string[]>;
 }
