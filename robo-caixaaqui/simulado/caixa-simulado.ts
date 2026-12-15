@@ -22,7 +22,9 @@ export type Cenario =
   /** Já cadastrado: residência antiga, renda com comprovante do mês atual. */
   | 'ja_cadastrado_renda_recente'
   /** Já cadastrado: residência e renda com comprovantes de mais de 60 dias. */
-  | 'ja_cadastrado_antigo';
+  | 'ja_cadastrado_antigo'
+  /** Residência antiga e renda INFORMAL já cadastrada (PROP-598): fica como está. */
+  | 'ja_cadastrado_informal';
 
 const hoje = new Date();
 const MES_ATUAL = String(hoje.getMonth() + 1).padStart(2, '0');
@@ -196,7 +198,19 @@ const rendaExistente = (comprovante: string) => `
     function alterarRendaFormal() { document.title = 'alterou'; }
   </script>`;
 
-function parte2(existente = ''): string {
+/** Renda informal que a Caixa já tinha (fica na "Lista de Rendas Informais"). */
+const rendaInformalExistente = `
+  <table class="tbBrancoRendas">
+    <tr><td class="textoAzul">Atividade</td><td>CONFEITEIRO</td></tr>
+    <tr><td class="textoAzul">Data de Início</td><td>01/03/2020</td></tr>
+    <tr><td class="textoAzul">Renda Líquida Mensal</td><td>1500,00</td></tr>
+    <tr><td colspan="2" align="right"><a class="btn-azul" href="JavaScript:removeRendaInformal('0');" title="Excluir"> Excluir </a></td></tr>
+  </table>
+  <script>
+    function removeRendaInformal(index) { location.href = '${BASE}/remove_renda_informal?index=' + index; }
+  </script>`;
+
+function parte2(existente = '', informalExistente = ''): string {
   return pagina(`
   <form method="get" action="${BASE}/concluir">
   <table>
@@ -221,7 +235,7 @@ function parte2(existente = ''): string {
     <tr><td>Renda Líquida Mensal</td><td><input name="rendaInformal"></td></tr>
   </table>
   <input type="button" value="Salvar">
-  <table><tr><th class="titulo">Lista de Rendas Informais</th></tr></table>
+  <table><tr><th class="titulo">Lista de Rendas Informais</th></tr></table>${informalExistente}
   <h2>Cadastro de Clientes</h2>
   <table><tr><th class="titulo" colspan="2">Número de dependentes</th></tr>
     <tr><td>Número de Dependentes</td><td><input name="dependentes" value="0"></td></tr></table>
@@ -321,7 +335,7 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte1(true, 'nao', [MES_ATUAL, ANO_ATUAL]));
         }
 
-        if (cenario === 'ja_cadastrado_renda_recente' || cenario === 'ja_cadastrado_antigo') {
+        if (cenario === 'ja_cadastrado_renda_recente' || cenario === 'ja_cadastrado_antigo' || cenario === 'ja_cadastrado_informal') {
           return html(parte1(true, 'nao', ['01', '2025']));
         }
 
@@ -350,6 +364,13 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte2(rendaExistente('6/2026')));
         }
 
+        if (cenario === 'ja_cadastrado_informal') {
+          return html(parte2(rendaExistente('6/2026'), rendaInformalExistente));
+        }
+
+        return html(parte2());
+      case '/remove_renda_informal':
+        registro.campos.informalRemovida = String(Number(registro.campos.informalRemovida ?? 0) + 1);
         return html(parte2());
       case '/remove_renda_formal':
         registro.campos.rendaRemovida = String(Number(registro.campos.rendaRemovida ?? 0) + 1);
