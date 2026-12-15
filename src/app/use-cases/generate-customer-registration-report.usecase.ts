@@ -17,6 +17,15 @@ import {
 } from '../services/remittance-session.service.js';
 import { OneDriveService } from '../services/onedrive.service.js';
 import { generateDocumentFileName } from '../utils/file-validator.js';
+import {
+  ADDRESS_FIELDS,
+  AddressField,
+  fillEmptyAddress,
+  isAddressIncomplete,
+  parseAddressFromText,
+  rankAddressProofs,
+} from '../domain/constants/address-from-proof.js';
+import { CepAddressLookup } from '../infra/http/viacep.client.js';
 
 export class GenerateCustomerRegistrationReportUseCase {
   constructor(
@@ -26,6 +35,7 @@ export class GenerateCustomerRegistrationReportUseCase {
     private readonly logger: Logger,
     private readonly customerRegistrationExtractor?: CustomerRegistrationExtractor,
     private readonly dashboardPresenter?: DashboardPresenter,
+    private readonly cepLookup?: CepAddressLookup,
   ) {}
 
   /**
@@ -44,11 +54,84 @@ export class GenerateCustomerRegistrationReportUseCase {
       : failure
         ? `Local (a leitura por IA falhou: ${failure.slice(0, 400)})`
         : 'Local';
-    const data = this.normalizeData(
-      openRouterData ? this.mergeData(openRouterData, localData) : localData,
+    const merged = openRouterData ? this.mergeData(openRouterData, localData) : localData;
+    // Endereço que só a leitura local achou (ela pega o 1º CEP do texto, às vezes o da empresa) pode ser trocado.
+    const weak = new Set(
+      ADDRESS_FIELDS.filter((field) => !openRouterData?.[field]?.trim() && localData[field]?.trim()),
     );
+    const withAddress = await this.completeAddress(session, merged, weak);
+    const data = this.normalizeData(withAddress.data);
 
-    return { data, extractionEngine };
+    return {
+      data,
+      extractionEngine: withAddress.source ? `${extractionEngine} + endereço pelo ${withAddress.source}` : extractionEngine,
+    };
+  }
+
+  /**
+   * Endereço vazio depois da leitura principal, com comprovante anexado: lê só o
+   * comprovante (IA), depois o bloco do destinatário no texto e completa rua,
+   * bairro e cidade pelo CEP. Só preenche campo vazio.
+   */
+  private async completeAddress(
+    session: RemittanceSession,
+    data: CustomerRegistrationData,
+    weak: Set<AddressField> = new Set(),
+  ): Promise<{ data: CustomerRegistrationData; source?: string }> {
+    if (!isAddressIncomplete(data) && !weak.has('CEP')) {
+      return { data };
+    }
+
+    const proofs = rankAddressProofs(session.documentReadings).slice(0, 2);
+    let current = data;
+    const sources: string[] = [];
+
+    for (const proof of proofs) {
+      if (!isAddressIncomplete(current) && sources.length > 0) break;
+
+      try {
+        const found = await this.customerRegistrationExtractor?.extractAddress?.({
+          clientName: session.clientName,
+          document: { filename: proof.filename, originalName: proof.originalName, text: proof.text, visionInputs: proof.visionInputs },
+        });
+
+        if (found) {
+          const result = fillEmptyAddress(current, {
+            ...Object.fromEntries(ADDRESS_FIELDS.map((field) => [field, found[field] ?? ''])),
+            CEP: (found.CEP ?? '').replace(/\D/g, ''),
+          }, weak);
+          if (result.filled.length) sources.push('comprovante (IA)');
+          current = result.data;
+        }
+      } catch (error) {
+        this.logger.warn('Endereço pelo comprovante (IA) falhou', { error: error instanceof Error ? error.message : String(error) });
+      }
+
+      if (isAddressIncomplete(current)) {
+        const result = fillEmptyAddress(current, parseAddressFromText(proof.text, session.clientName), weak);
+        if (result.filled.length) sources.push('comprovante (texto)');
+        current = result.data;
+      }
+    }
+
+    const cep = (current.CEP ?? '').replace(/\D/g, '');
+
+    if (cep.length === 8 && this.cepLookup && (!current['Endereço'] || !current['Bairro'] || !current['Município'] || !current['UF do Endereço'])) {
+      const viaCep = await this.cepLookup(cep).catch(() => null);
+
+      if (viaCep) {
+        const result = fillEmptyAddress(current, {
+          'Endereço': viaCep.logradouro,
+          Bairro: viaCep.bairro,
+          'Município': viaCep.localidade,
+          'UF do Endereço': viaCep.uf,
+        });
+        if (result.filled.length) sources.push('CEP');
+        current = result.data;
+      }
+    }
+
+    return { data: current, source: [...new Set(sources)].join(' + ') || undefined };
   }
 
   /**
