@@ -254,6 +254,8 @@ function parte2(existente = '', informalExistente = ''): string {
     function salvarRenda() {
       var linha = document.createElement('tr');
       var semRenda = document.forms[0].caract.value === '2';
+      // Como na Caixa (PROP-598): "sem renda" não salva se já há renda informal ativa.
+      if (semRenda && document.querySelector('a[href*="removeRendaInformal"]')) { alert("Cliente cadastrado como 'sem renda' possui renda ativa! Atualizar o cadastro do cliente!"); return; }
       // Como na Caixa: renda COMPROVADA só salva com o comprovante e a data MM/AAAA.
       if (!semRenda && !document.forms[0].comprovante.value) { alert('Selecione um comprovante de renda.'); return; }
       if (!semRenda && !/^\\d{2}\\/\\d{4}$/.test(document.forms[0].dtRefCompr.value)) { alert('Preencha a data de referencia do comprovante.'); return; }

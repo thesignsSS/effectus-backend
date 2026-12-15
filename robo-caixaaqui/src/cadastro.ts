@@ -1202,7 +1202,7 @@ class Filler {
       this.keptInformal = true;
       this.done.add('renda-informal');
       this.note(
-        'concluí o cadastro com a renda informal que já estava cadastrada no CAIXA Aqui (não alterei' +
+        'o cadastro ficou com a renda informal que já estava cadastrada no CAIXA Aqui (não alterei' +
           (this.value('Renda Informal Líquida Mensal') ? ' e não cadastrei a renda informal da proposta)' : ')'),
       );
     }
@@ -1237,7 +1237,8 @@ class Filler {
       const call = found ? { name: found[1], index: Number(found[2]) } : null;
 
       if (!call) {
-        this.note(`excluí ${total} renda(s) antiga(s) (comprovante com mais de 60 dias) e cadastrei a renda nova`);
+        const replaced = !(isWithoutIncome(this.value('Característica da Renda')) && this.keptInformal);
+        this.note(`excluí ${total} renda(s) antiga(s) (comprovante com mais de 60 dias)${replaced ? ' e cadastrei a renda nova' : ''}`);
         return;
       }
 
@@ -1261,6 +1262,13 @@ class Filler {
 
   private async formalIncome(dryRun: boolean): Promise<void> {
     if (this.done.has('renda-formal') || (await markControls(this.page, 'renda-formal-teste', { label: '^Caracter[íi]stica da Renda$' })) === 0) {
+      return;
+    }
+
+    // "Sem Renda" com renda informal ativa a Caixa recusa ("Cliente cadastrado como 'sem renda'
+    // possui renda ativa!", PROP-598): a renda do cliente é a informal que já estava lá.
+    if (isWithoutIncome(this.value('Característica da Renda')) && this.keptInformal) {
+      this.done.add('renda-formal');
       return;
     }
 
