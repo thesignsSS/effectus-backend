@@ -194,6 +194,72 @@ export class OpenRouterCustomerRegistrationClient
     throw new Error(errors.length > 1 ? `${errors[0]} | ... | ${errors[errors.length - 1]}` : errors.join(''));
   }
 
+  /**
+   * Só o comprovante de residência, só os campos de endereço. Usado quando a
+   * leitura principal (muitos documentos juntos) deixou o endereço vazio.
+   */
+  async extractAddress(input: {
+    clientName: string;
+    document: ExtractionDocument;
+  }): Promise<Partial<Record<string, string>> | undefined> {
+    if (!this.config.apiKey) {
+      return undefined;
+    }
+
+    const prompt = [
+      `Documento: ${input.document.originalName || input.document.filename}. Cliente: ${input.clientName}.`,
+      'É um comprovante de residência (conta de luz, água, telefone, internet, gás, boleto ou similar).',
+      'Leia o endereço do destinatário/titular (normalmente no cabeçalho, perto do nome do cliente; não o da empresa emissora) e a data do documento.',
+      'Responda só JSON com as chaves: "CEP" (8 dígitos), "Endereço" (tipo e nome do logradouro, sem número), "Número" (só o número; "SN" se for sem número), "Complemento", "Bairro", "Município", "UF do Endereço" (sigla), "Mês do Comprovante de Residência" (MM, do vencimento ou da emissão), "Ano do Comprovante de Residência" (AAAA).',
+      'Campo que não aparece: string vazia. Não invente.',
+      '',
+      'Texto do documento:',
+      input.document.text.slice(0, 8_000) || '(sem texto; veja a imagem)',
+    ].join('\n');
+    const content: OpenRouterContentPart[] = [{ type: 'text', text: prompt }];
+
+    for (const image of input.document.visionInputs.slice(0, 2)) {
+      content.push({ type: 'image_url', image_url: { url: image.dataUrl } });
+    }
+
+    const models = [this.config.model, this.config.fallbackModel].filter(
+      (model, index, all): model is string => Boolean(model) && all.indexOf(model) === index,
+    );
+
+    for (const model of models) {
+      try {
+        const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          method: 'POST',
+          headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            temperature: 0,
+            response_format: { type: 'json_object' },
+            messages: [{ role: 'user', content }],
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`IA recusou (${describeOpenRouterError(response.status, await response.text())})`);
+        }
+
+        const payload = (await response.json()) as OpenRouterChatResponse;
+        const parsed = this.parseJson(payload.choices?.[0]?.message?.content ?? '') as Record<string, unknown>;
+        return Object.fromEntries(
+          Object.entries(parsed).map(([key, value]) => [key, typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '']),
+        );
+      } catch (error) {
+        this.logger.warn('Leitura do endereço pelo comprovante falhou', {
+          model,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    return undefined;
+  }
+
   private async request(
     input: CustomerRegistrationExtractionInput,
     budget: ImageBudget,
@@ -252,6 +318,7 @@ export class OpenRouterCustomerRegistrationClient
       ...INCOME_RULES_PROMPT,
       'Documento de estrangeiro (RNE, CRNM/RNM, carteira de registro nacional migratório): preencha Tipo de Documento de Identificação com CARTEIRA DE IDENTIDADE ESTRANGEIRA e Órgão Emissor com POLÍCIA FEDERAL.',
       'Use comprovante de residência para CEP, logradouro, endereço, número, complemento, bairro, município, UF e mês/ano do comprovante.',
+      'Conta de luz, água, gás, telefone, celular, internet ou TV (Claro, Vivo, TIM, Oi, Enel, Cagece etc.) é comprovante de residência: o endereço do cliente fica no bloco do destinatário, perto do nome dele (não use o endereço da empresa emissora); número SN = sem número; mês/ano do comprovante = o do vencimento.',
       'Se o documento for RG, o número principal de identidade geralmente aparece no topo, e órgão/UF podem aparecer como SSP/SP ou IIRGD/SSP.SP.',
       'Datas da CNH: Data de Emissão é o campo DATA EMISSÃO impresso na CNH; Data Fim Validade é o campo VALIDADE; Data da 1ª Habilitação é o campo 1ª HABILITAÇÃO. Nunca use a data em que a CNH digital foi exportada, impressa ou fotografada, nem datas de QR code, assinatura digital ou do nome do arquivo. Na CNH a validade é sempre posterior à emissão; se não conseguir ler uma data com segurança, deixe vazia.',
       'O número do RG (ou da CNH) vai no campo Número da Carteira Nacional de Habilitação. No RG novo (Carteira de Identidade Nacional, CIN) o número do documento é o próprio CPF: use o CPF nesse campo.',

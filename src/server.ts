@@ -35,6 +35,7 @@ import { TesseractOcrProvider } from './app/infra/ocr/tesseract-ocr.provider.js'
 import { BrazilianDocumentDataExtractor } from './app/services/brazilian-document-data-extractor.service.js';
 import { BaileysClient } from './app/infra/whatsapp/baileys.client.js';
 import { DocumentProcessingQueueService } from './app/services/document-processing-queue.service.js';
+import { lookupViaCep } from './app/infra/http/viacep.client.js';
 import { EffectusAssistantService } from './app/services/effectus-assistant.service.js';
 import { BankStatementAverageService } from './app/services/bank-statement-average.service.js';
 import { OpenRouterBankStatementReader } from './app/infra/llm/openrouter-bank-statement.reader.js';
@@ -179,6 +180,7 @@ export function buildApp(): WhatsAppController {
       logger,
       customerRegistrationExtractor,
       webQrCodePresenter,
+      lookupViaCep,
     );
   const caixaAgreementLetter = new CaixaAgreementLetterService(
     proposalStore,

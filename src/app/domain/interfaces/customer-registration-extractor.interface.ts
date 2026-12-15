@@ -25,4 +25,9 @@ export interface CustomerRegistrationExtractor {
   extract(
     input: CustomerRegistrationExtractionInput,
   ): Promise<CustomerRegistrationData | undefined>;
+  /** Segunda leitura só do comprovante de residência (endereço vazio na principal). */
+  extractAddress?(input: {
+    clientName: string;
+    document: CustomerRegistrationExtractionInput['documentTexts'][number];
+  }): Promise<Partial<Record<string, string>> | undefined>;
 }

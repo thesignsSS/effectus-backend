@@ -1,0 +1,150 @@
+/**
+ * Endereço pelo comprovante de residência quando a leitura principal o deixa
+ * vazio (ex.: conta de telefone longa, com o endereço miúdo no cabeçalho).
+ */
+import { CustomerRegistrationData } from './customer-registration-fields.constants.js';
+
+export const ADDRESS_FIELDS = [
+  'CEP',
+  'Endereço',
+  'Número',
+  'Complemento',
+  'Bairro',
+  'Município',
+  'UF do Endereço',
+  'Mês do Comprovante de Residência',
+  'Ano do Comprovante de Residência',
+] as const;
+
+export type AddressField = (typeof ADDRESS_FIELDS)[number];
+export type AddressData = Partial<Record<AddressField, string>>;
+
+const UFS = new Set([
+  'AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA',
+  'PB', 'PE', 'PI', 'PR', 'RJ', 'RN', 'RO', 'RR', 'RS', 'SC', 'SE', 'SP', 'TO',
+]);
+
+const filled = (value: string | undefined) => Boolean(value && value.trim());
+
+/** Falta algum dado de endereço que o cadastro exige. */
+export function isAddressIncomplete(data: Partial<CustomerRegistrationData>): boolean {
+  return (['CEP', 'Endereço', 'Número', 'Bairro', 'Mês do Comprovante de Residência', 'Ano do Comprovante de Residência'] as const).some(
+    (field) => !filled(data[field]),
+  );
+}
+
+const plain = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+
+const PROOF_NAME = /ENDERE|RESID|COMPROV.*(LUZ|AGUA|ENERGIA|ENDER)|CONTA|FATURA|BOLETO|ENEL|CAGECE|COELCE|SABESP|CEMIG|CLARO|VIVO|\bTIM\b|\bOI\b|NET\b|INTERNET|TELEFON|AGUA|ENERGIA|LUZ/;
+const PROOF_TEXT = /VENCIMENTO|FATURA|CONTA DE (ENERGIA|AGUA|LUZ)|CONSUMO|LEITURA ATUAL|TOTAL A PAGAR|SEGUNDA VIA|2A VIA|NOTA FISCAL/;
+const ID_NAME = /\b(RG|CNH|CPF|IDENTIDADE|HABILITA|CTPS|CARTEIRA DE TRABALHO|CERTID|HOLERITE|CONTRACHEQUE|EXTRATO)\b/;
+
+/** Documentos com cara de comprovante de residência, do mais provável ao menos. */
+export function rankAddressProofs<T extends { filename: string; originalName?: string; text: string }>(documents: T[]): T[] {
+  return documents
+    .map((document) => {
+      const name = plain(`${document.originalName ?? ''} ${document.filename}`);
+      const text = plain(document.text.slice(0, 20_000));
+      let score = 0;
+      if (/ENDERE|RESID/.test(name)) score += 5;
+      else if (PROOF_NAME.test(name)) score += 2;
+      if (PROOF_TEXT.test(text)) score += 2;
+      if (/\b\d{5}-?\d{3}\b/.test(text)) score += 1;
+      if (ID_NAME.test(name)) score -= 4;
+      return { document, score };
+    })
+    .filter(({ score }) => score >= 2)
+    .sort((a, b) => b.score - a.score)
+    .map(({ document }) => document);
+}
+
+const STREET = /^(R|RUA|AV|AVENIDA|TV|TRAVESSA|AL|ALAMEDA|ROD|RODOVIA|EST|ESTRADA|PC|PRACA|PCA|VL|VILA|LOT|LOTEAMENTO|CONJ|CONJUNTO|QD|QUADRA|SITIO|SIT|BR|CE|RAMAL|BECO|LADEIRA|LD)\b\.?\s+\S/;
+const CEP_LINE = /\b(\d{5})-?(\d{3})\b\s*[-–]?\s*([A-Z][A-Z .'-]{1,40}?)\s*[-/]?\s*\b([A-Z]{2})\b/;
+
+/**
+ * Endereço pelo texto do comprovante: o bloco do destinatário ("NOME / RUA ... /
+ * COMPLEMENTO / BAIRRO / 00000-000 CIDADE UF"). Prefere o bloco perto do nome
+ * do cliente. Devolve só o que achou.
+ */
+export function parseAddressFromText(text: string, clientName = ''): AddressData {
+  const lines = plain(text)
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const nameWords = plain(clientName).split(' ').filter((word) => word.length > 2);
+  const nearName = (index: number) =>
+    nameWords.length >= 2 &&
+    lines
+      .slice(Math.max(0, index - 6), index)
+      .some((line) => line.includes(nameWords[0]) && line.includes(nameWords[nameWords.length - 1]));
+
+  const candidates: Array<{ index: number; match: RegExpMatchArray }> = [];
+  lines.forEach((line, index) => {
+    const match = line.match(CEP_LINE);
+    if (match && UFS.has(match[4])) candidates.push({ index, match });
+  });
+
+  const chosen = candidates.find(({ index }) => nearName(index)) ?? candidates[0];
+  const result: AddressData = {};
+
+  if (chosen) {
+    const { index, match } = chosen;
+    result.CEP = `${match[1]}${match[2]}`;
+    result['Município'] = match[3].trim();
+    result['UF do Endereço'] = match[4];
+
+    // Linhas entre a rua e o CEP: rua (com número), complemento, bairro.
+    // Só o que vem depois da linha do nome (o bloco do destinatário) e a rua mais perto do CEP.
+    let block = lines.slice(Math.max(0, index - 5), index);
+    const nameLine = nameWords.length >= 2
+      ? block.map((line) => line.includes(nameWords[0]) && line.includes(nameWords[nameWords.length - 1])).lastIndexOf(true)
+      : -1;
+    if (nameLine >= 0) block = block.slice(nameLine + 1);
+    const streetIndex = block.map((line) => STREET.test(line) && !CEP_LINE.test(line)).lastIndexOf(true);
+
+    if (streetIndex >= 0) {
+      const street = block[streetIndex];
+      const number = street.match(/[, ]\s*(?:N[ºO°.]?\s*)?(\d{1,6}[A-Z]?|S\/?N)\s*(?:,.*)?$/);
+      result['Endereço'] = (number ? street.slice(0, number.index) : street).replace(/[,\s]+$/, '');
+      if (number) result['Número'] = /S\/?N/.test(number[1]) ? 'SN' : number[1];
+
+      const after = block.slice(streetIndex + 1);
+      if (after.length > 0) result['Bairro'] = after[after.length - 1];
+      if (after.length > 1) result['Complemento'] = after.slice(0, -1).join(' ');
+    }
+  }
+
+  const due = plain(text).match(/VENCIMENTO[^\d]{0,40}(\d{2})\/(\d{2})\/(\d{4})/);
+  const reference = plain(text).match(/(?:REFERENCIA|MES REF|PERIODO)[^\d]{0,30}(\d{2})\/(\d{4})/);
+
+  if (due) {
+    result['Mês do Comprovante de Residência'] = due[2];
+    result['Ano do Comprovante de Residência'] = due[3];
+  } else if (reference) {
+    result['Mês do Comprovante de Residência'] = reference[1];
+    result['Ano do Comprovante de Residência'] = reference[2];
+  }
+
+  return result;
+}
+
+/** Preenche só os campos de endereço vazios. */
+export function fillEmptyAddress(
+  data: CustomerRegistrationData,
+  found: AddressData,
+  /** Campos que podem ser trocados mesmo preenchidos (vieram só da leitura local). */
+  replaceable: ReadonlySet<AddressField> = new Set(),
+): { data: CustomerRegistrationData; filled: AddressField[] } {
+  const next = { ...data };
+  const changed: AddressField[] = [];
+
+  for (const field of ADDRESS_FIELDS) {
+    const value = found[field]?.trim();
+    if (value && (!filled(next[field]) || (replaceable.has(field) && next[field] !== value))) {
+      next[field] = value;
+      changed.push(field);
+    }
+  }
+
+  return { data: next, filled: changed };
+}
