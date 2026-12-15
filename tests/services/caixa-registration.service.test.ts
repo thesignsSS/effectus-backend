@@ -382,6 +382,44 @@ describe('CaixaRegistrationService', () => {
     expect(after.resultMessage).toContain('Cadastro anterior: Cadastro concluído. Protocolo 123.');
   });
 
+  it('ler de novo com "Faltam dados" e ficar completo: para em "Conferir", não entra na fila do robô', async () => {
+    const store = new MemoryStore();
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'missing_data', resultMessage: null });
+    const proposal = {
+      id: 'p1',
+      proposalCode: 'PROP-1',
+      client: { name: 'MARIA', cpf: '529.982.247-25', email: 'maria@exemplo.com', phone: '85999999999' },
+      brokerName: 'CORRETOR',
+      additionalInfo: '',
+      formData: {},
+      documents: [{ displayName: 'rg.pdf', originalFilename: 'rg.pdf', storageLocation: 'x' }],
+      incomeValidationDocuments: [],
+    };
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({ data: { ...COMPLETE_DATA, 'Tipo de Fonte': 'JURÍDICA', 'CPF/CNPJ da Fonte Pagadora': '11222333000181', 'Nome da Fonte Pagadora': 'EMPRESA EXEMPLO', 'Data de Admissão': '01/01/2020', 'Renda Líquida': '2500,00' }, extractionEngine: 'teste' })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      { getById: vi.fn().mockResolvedValue(proposal) } as never,
+      { download: vi.fn().mockResolvedValue(Buffer.from('x')) } as never,
+      { execute: vi.fn().mockResolvedValue({ text: 'RG', confidence: 1, visionInputs: [] }) } as never,
+      extractor as never,
+      { notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]), listAdminUserIds: vi.fn() } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+
+    expect((await service.reextract({ proposalId: 'p1', adminUserId: 'admin-1' })).status).toBe('extracting');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const after = (await store.getByProposalId('p1'))!;
+    expect(after.missingFields).toEqual([]);
+    expect(after.status).toBe('needs_review');
+    expect(after.resultMessage).toContain('Salvar e enviar ao robô');
+  });
+
   it('limite da leitura cresce com o número de documentos', () => {
     expect(extractionTimeoutMs(3)).toBe(6 * 60_000);
     expect(extractionTimeoutMs(20)).toBe(12 * 60_000);
