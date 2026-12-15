@@ -17,7 +17,7 @@ import {
   toMoney,
 } from '../src/cadastro.js';
 import type { RobotJob } from '../src/api.js';
-import { findCepCandidates, numberFits, rankCandidates, streetCore, type ViaCepEntry } from '../src/cep-correios.js';
+import { estateOf, estateWords, findCepCandidates, numberFits, rankCandidates, streetCore, type ViaCepEntry } from '../src/cep-correios.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
 /** Mês passado (MM/AAAA): comprovante de renda dentro dos 2 meses que a Caixa aceita. */
@@ -440,11 +440,34 @@ assert.equal(toMoney("0,00"), "0,00");
   assert.equal(numberFits('', '920'), undefined);
 
   const ranking = rankCandidates(endereco592, avenidaI);
-  assert.deepEqual(ranking.map((item) => item.cep), ['60533674', '60763495'], '920 é do trecho de 668 ao fim');
+  assert.deepEqual(ranking.map((item) => item.cep), ['60533674'], '920 é do trecho de 668 ao fim; a Avenida I do Conjunto Esperança é outra');
 
   const achados = await findCepCandidates(endereco592, 4, correios);
   assert.equal(achados[0]?.cep, '60533674');
   assert.ok(urls.some((url) => url.includes('/CE/FORTALEZA/AVENIDA%20I/json/')), urls.join('\n'));
+
+  // PROP-598: Fortaleza tem dezenas de "Rua B"; o conjunto escrito no endereço decide qual é.
+  // Resposta real do ViaCEP (15/12/2026) para Rua B, Fortaleza (trecho).
+  const ruaB: ViaCepEntry[] = [
+    { cep: '60540-258', logradouro: 'Rua B', complemento: '(Cj Palmares)', bairro: 'Granja Lisboa', localidade: 'Fortaleza', uf: 'CE' },
+    { cep: '60762-592', logradouro: 'Rua B', complemento: '(Cj Res Marcos Freire)', bairro: 'Mondubim', localidade: 'Fortaleza', uf: 'CE' },
+    { cep: '60874-407', logradouro: 'Rua B', complemento: '', bairro: 'Pedras', localidade: 'Fortaleza', uf: 'CE' },
+    { cep: '60873-565', logradouro: 'Rua B', complemento: '(Conjunto Residencial dos Escritores', bairro: 'Paupina', localidade: 'Fortaleza', uf: 'CE' },
+    { cep: '60872-402', logradouro: 'Rua B', complemento: '(Cj Res Messejana II)', bairro: 'Coaçu', localidade: 'Fortaleza', uf: 'CE' },
+  ];
+  const endereco598 = { cep: '60873640', street: 'B CONJ RES DOS ESCRITORES', number: '200', district: 'PAUPINA', city: 'FORTALEZA', uf: 'CE' };
+  assert.equal(streetCore(endereco598.street, endereco598.district), 'B');
+  assert.equal(estateOf(endereco598.street), 'CONJ RES DOS ESCRITORES');
+  assert.deepEqual(estateWords('(Cj Res Messejana II)'), ['MESSEJANA']);
+  const ranking598 = rankCandidates(endereco598, ruaB);
+  assert.equal(ranking598[0]?.cep, '60873565', JSON.stringify(ranking598));
+  assert.deepEqual(ranking598.map((item) => item.cep), ['60873565'], 'Rua B de outro conjunto ou bairro fica de fora');
+  const urls598: string[] = [];
+  const achados598 = await findCepCandidates(endereco598, 4, async (url) => {
+    urls598.push(url);
+    return /RUA%20B\//.test(url) ? ruaB : /\/60873640\//.test(url) ? { erro: 'true' } : [];
+  });
+  assert.equal(achados598[0]?.cep, '60873565', urls598.join('\n'));
 
   setCepFinderForTests((address) => findCepCandidates(address, 4, correios));
   const prop592 = await rodar('novo', false, { ...dados, ...{ CEP: '60533671', Endereço: 'I CONJUNTO CEARA', Número: '920', Bairro: 'CONJUNTO CEARA', Município: 'FORTALEZA', 'UF do Endereço': 'CE' } });

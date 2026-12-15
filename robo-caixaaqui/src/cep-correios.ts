@@ -6,6 +6,10 @@
  * Ex.: PROP-592, "I CONJUNTO CEARA", 920, CEP 60533-671 (não existe nos Correios):
  * a Avenida I tem 60533-672 (até 666, lado par) e 60533-674 (de 668 ao fim, lado par),
  * então o certo para o 920 é o 60533-674.
+ *
+ * Ex.: PROP-598, "B CONJ RES DOS ESCRITORES", CEP 60873-640 (não existe nos Correios):
+ * Fortaleza tem dezenas de "Rua B"; a do Conjunto Residencial dos Escritores (Paupina)
+ * é a 60873-565. O nome do conjunto decide qual Rua B é.
  */
 
 export type CepAddress = {
@@ -26,7 +30,7 @@ export type ViaCepEntry = {
   uf: string;
 };
 
-export type CepCandidate = { cep: string; street: string; district: string; range: string; score: number };
+export type CepCandidate = { cep: string; street: string; district: string; range: string; score: number; sameEstate?: boolean };
 
 type Fetcher = (url: string) => Promise<unknown>;
 
@@ -48,6 +52,24 @@ export function plain(text: string): string {
 const digits = (text: string) => text.replace(/\D/g, '');
 export const formatCep = (cep: string) => digits(cep).replace(/^(\d{5})(\d{3})$/, '$1-$2');
 
+/** Palavras que só dizem que é conjunto/loteamento, não o nome dele. */
+const ESTATE_WORDS =
+  /^(CONJ|CONJUNTO|CJ|RES|RESID|RESIDENCIAL|HAB|HABITACIONAL|LOT|LOTEAMENTO|COND|CONDOMINIO|PARQUE|PQ|JARDIM|JD|VILA|NUCLEO|DO|DA|DE|DOS|DAS|E|[IVX]+|\d+)$/;
+const ESTATE_START = /\s+(?:(?:DO|DA|DE|DOS|DAS)\s+)?(?:LOTEAMENTO|LOT|CONJUNTO|CONJ|CJ|RESIDENCIAL|RESID|RES|CONDOMINIO|COND|BAIRRO)\b.*$/;
+
+/** Nome do conjunto/loteamento sem as palavras genéricas ("B CONJ RES DOS ESCRITORES" → ["ESCRITORES"]). */
+export function estateWords(text: string): string[] {
+  return plain(text)
+    .split(' ')
+    .filter((word) => word.length >= 3 && !ESTATE_WORDS.test(word));
+}
+
+/** O conjunto escrito no endereço ("B CONJ RES DOS ESCRITORES" → "CONJ RES DOS ESCRITORES"). */
+export function estateOf(street: string): string {
+  const text = plain(street).replace(STREET_TYPES, '');
+  return text.match(ESTATE_START)?.[0].trim() ?? '';
+}
+
 /** Nome da rua sem o tipo (RUA, AV...) e sem o bairro grudado no fim ("I CONJUNTO CEARA" → "I"). */
 export function streetCore(street: string, district = ''): string {
   let core = plain(street).replace(STREET_TYPES, '');
@@ -59,8 +81,8 @@ export function streetCore(street: string, district = ''): string {
     core = core.replace(/\s+(DO|DA|DE|DOS|DAS)$/, '').trim();
   }
 
-  // "Rua 236 do Conjunto Ceará I": tira o "do/da <bairro>" do fim.
-  core = core.replace(/\s+(DO|DA|DE|DOS|DAS)\s+(LOTEAMENTO\s+)?(CONJUNTO|CJ|LOTEAMENTO|BAIRRO)\b.*$/, '').trim();
+  // "Rua 236 do Conjunto Ceará I" / "B CONJ RES DOS ESCRITORES": tira o conjunto do fim.
+  core = core.replace(ESTATE_START, '').trim();
   return core;
 }
 
@@ -94,6 +116,8 @@ export function rankCandidates(address: CepAddress, entries: ViaCepEntry[]): Cep
   const original = digits(address.cep);
   const district = plain(address.district);
   const city = plain(address.city);
+  // Conjunto do endereço: o que veio na rua ou, se não veio, o bairro ("CONJUNTO CEARA").
+  const estate = estateWords(estateOf(address.street) || (/\b(CONJ|CONJUNTO|CJ|LOT|LOTEAMENTO|RESIDENCIAL)\b/.test(district) ? district : ''));
   const seen = new Set<string>();
   const ranked: CepCandidate[] = [];
 
@@ -118,17 +142,39 @@ export function rankCandidates(address: CepAddress, entries: ViaCepEntry[]): Cep
     }
 
     const entryDistrict = plain(entry.bairro);
+    const sameDistrict = Boolean(district && (entryDistrict.includes(district) || district.includes(entryDistrict)));
     let score = fits ? 50 : 0;
+    let sameEstate = false;
 
-    if (district && (entryDistrict.includes(district) || district.includes(entryDistrict))) score += 20;
+    if (estate.length > 0) {
+      // "(Cj Res Marcos Freire)" no complemento ou "Conjunto Esperança" no bairro dos Correios.
+      const entryEstate = new Set([...estateWords(range.replace(/\s-\s.*$/, '')), ...estateWords(entry.bairro)]);
+      const named = /^\(/.test(range.trim()) || /\b(CONJ|CONJUNTO|CJ|LOT|LOTEAMENTO|RESIDENCIAL)\b/.test(entryDistrict);
+
+      if (estate.some((word) => entryEstate.has(word))) {
+        score += 40;
+        sameEstate = true;
+      } else if (named) {
+        continue; // a mesma "Rua B", mas de outro conjunto
+      }
+    }
+
+    // Rua de nome curto ("B", "10") existe em todo canto: só serve no mesmo bairro ou conjunto.
+    if (core.length <= 2 && !sameDistrict && !sameEstate) {
+      continue;
+    }
+
+    if (sameDistrict) score += 20;
     if (original && cep.slice(0, 5) === original.slice(0, 5)) score += 10;
     if (original) score -= Math.min(9, Math.abs(Number(cep) - Number(original)) / 1000);
 
     seen.add(cep);
-    ranked.push({ cep, street: entry.logradouro, district: entry.bairro, range, score });
+    ranked.push({ cep, street: entry.logradouro, district: entry.bairro, range, score, sameEstate });
   }
 
-  return ranked.sort((a, b) => b.score - a.score);
+  // Achou a rua no conjunto certo: as de outros lugares não entram nem como reserva.
+  const inEstate = ranked.filter((item) => item.sameEstate);
+  return (inEstate.length > 0 ? inEstate : ranked).sort((a, b) => b.score - a.score);
 }
 
 async function viaCep(url: string): Promise<unknown> {
