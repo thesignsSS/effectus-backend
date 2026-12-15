@@ -23,6 +23,9 @@ import { CaixaRegistrationService } from './app/services/caixa-registration.serv
 import { ItbiService } from './app/services/itbi.service.js';
 import { LaudoConsultationService } from './app/services/laudo-consultation.service.js';
 import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation-http.routes.js';
+import { MarketingHttpRoutes } from './app/infra/http/marketing-http.routes.js';
+import { SupabaseMarketingPropertyStore } from './app/infra/supabase/supabase-marketing-property.store.js';
+import { MarketingPropertyService } from './app/services/marketing-property.service.js';
 import { SupabaseLaudoConsultationStore, SupabaseSiopiCartorioStore } from './app/infra/supabase/supabase-laudo-consultation.store.js';
 import { SupabaseChatStore } from './app/infra/supabase/supabase-chat.store.js';
 import { SupabaseStorageClient } from './app/infra/supabase/supabase-storage.client.js';
@@ -236,6 +239,17 @@ export function buildApp(): WhatsAppController {
     serviceRoleKey: env.supabaseServiceRoleKey,
   });
   caixaRegistrationRoutes.setOfficeStats(() => officeStatsStore.get());
+  caixaRegistrationRoutes.setMarketing(
+    new MarketingHttpRoutes(
+      new MarketingPropertyService(
+        new SupabaseMarketingPropertyStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+        oneDriveService,
+      ),
+      profileStore,
+      logger,
+      15 * 1024 * 1024,
+    ),
+  );
   caixaRegistrationRoutes.setLaudo(
     new LaudoConsultationHttpRoutes(
       new LaudoConsultationService(
