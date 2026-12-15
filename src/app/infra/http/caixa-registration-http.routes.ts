@@ -19,6 +19,7 @@ import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robo
 import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
 import type { ItbiService } from '../../services/itbi.service.js';
 import type { LaudoConsultationHttpRoutes } from './laudo-consultation-http.routes.js';
+import type { MarketingHttpRoutes } from './marketing-http.routes.js';
 import type { OfficeStats } from '../supabase/supabase-office-stats.store.js';
 
 export interface CaixaRegistrationRoutesConfig {
@@ -68,6 +69,13 @@ export class CaixaRegistrationHttpRoutes {
 
   private laudo?: LaudoConsultationHttpRoutes;
 
+  private marketing?: MarketingHttpRoutes;
+
+  /** Marketing (imóveis para anúncios): mesma chave do site destas rotas. */
+  setMarketing(routes: MarketingHttpRoutes): void {
+    this.marketing = routes;
+  }
+
   /** Consulta de laudo no SIOPI: mesmas chaves (robô e site) destas rotas. */
   setLaudo(routes: LaudoConsultationHttpRoutes): void {
     this.laudo = routes;
@@ -97,6 +105,16 @@ export class CaixaRegistrationHttpRoutes {
   ): Promise<boolean> {
     const { pathname } = requestUrl;
     const method = request.method ?? 'GET';
+
+    if (this.marketing?.isSiteRoute(pathname)) {
+      if (!isSiteAuthorized()) {
+        sendJson(response, 401, { ok: false, error: 'Não autorizado' });
+        return true;
+      }
+
+      await this.marketing.handle(request, requestUrl, response);
+      return true;
+    }
 
     if (this.laudo && (this.laudo.isRobotRoute(method, pathname) || this.laudo.isSiteRoute(pathname))) {
       const asRobot = this.laudo.isRobotRoute(method, pathname);
