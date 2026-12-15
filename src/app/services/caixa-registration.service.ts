@@ -239,6 +239,8 @@ export class CaixaRegistrationService {
     documents: CaixaRegistrationSourceDocument[];
     /** Cadastro já concluído antes: a leitura nova para em "Conferir" (não volta sozinha ao robô). */
     previousResult?: string | null;
+    /** "Ler documentos de novo": nunca vai sozinho para a fila do robô; para em "Conferir". */
+    reread?: boolean;
   }): Promise<void> {
     if (!this.config.enabled) {
       return;
@@ -306,6 +308,7 @@ export class CaixaRegistrationService {
       },
       documents,
       previousResult,
+      reread: true,
     });
 
     return updated;
@@ -921,10 +924,17 @@ export class CaixaRegistrationService {
       const missingFields = findMissingCaixaFields(registrationData);
       const missing = hasPendingMissing({ missingFields, people, currentPerson: 0 });
       // Já cadastrado antes: o admin confere e decide se manda atualizar no CAIXA Aqui.
-      const status: CaixaRegistrationStatus = missing ? 'missing_data' : input.previousResult ? 'needs_review' : 'queued';
+      // Leitura de novo nunca manda sozinha ao robô: o admin confere e decide.
+      const status: CaixaRegistrationStatus = missing
+        ? 'missing_data'
+        : input.previousResult || input.reread
+          ? 'needs_review'
+          : 'queued';
       const rereadMessage = input.previousResult
         ? `Documentos lidos de novo depois do cadastro. Confira os dados e, se quiser atualizar no CAIXA Aqui, use "Tentar cadastrar de novo no CAIXA Aqui". Cadastro anterior: ${input.previousResult}`
-        : null;
+        : input.reread
+          ? 'Documentos lidos de novo. Confira os dados; para cadastrar no CAIXA Aqui use "Salvar e enviar ao robô".'
+          : null;
 
       if (run.abandoned) {
         return;
