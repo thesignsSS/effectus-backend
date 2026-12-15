@@ -13,7 +13,29 @@ import { Logger } from '../../domain/interfaces/logger.interface.js';
 export interface OpenRouterCustomerRegistrationClientConfig {
   apiKey?: string;
   model: string;
+  /** Usado quando o modelo principal recusa ou falha em todas as tentativas. */
+  fallbackModel?: string;
   baseUrl: string;
+}
+
+/**
+ * Erro do OpenRouter em poucas palavras: o provedor costuma devolver um JSON
+ * dentro de outro ("Provider returned error" + raw do Google).
+ */
+export function describeOpenRouterError(status: number, body: string): string {
+  const pick = (text: string): string | undefined => {
+    try {
+      const data = JSON.parse(text) as { error?: { message?: string; status?: string; code?: number; metadata?: { raw?: string } } };
+      const inner = data.error?.metadata?.raw ? pick(data.error.metadata.raw) : undefined;
+      if (inner) return inner;
+      const parts = [data.error?.code, data.error?.status, data.error?.message].filter(Boolean);
+      return parts.length ? parts.join(' ') : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  return `${status}: ${(pick(body) ?? body).replace(/\s+/g, ' ').slice(0, 300)}`;
 }
 
 interface OpenRouterChatResponse {
@@ -137,28 +159,45 @@ export class OpenRouterCustomerRegistrationClient
     // Proposta com muitos PDFs escaneados vira dezenas de imagens grandes e a
     // chamada falha. Manda um lote limitado e, se ainda falhar, tenta de novo
     // com menos imagens e por fim só com o texto.
-    const attempts = [IMAGE_BUDGET, { images: 6, bytes: 6_000_000 }, { images: 0, bytes: 0 }];
+    // Se o modelo principal recusar tudo (ex.: o Google devolve 403 para uma
+    // proposta), tenta o modelo reserva antes de cair na leitura local.
+    const reduced = { images: 6, bytes: 6_000_000 };
+    const textOnly = { images: 0, bytes: 0 };
+    const attempts: Array<{ model: string; budget: ImageBudget }> = [
+      { model: this.config.model, budget: IMAGE_BUDGET },
+      { model: this.config.model, budget: reduced },
+      { model: this.config.model, budget: textOnly },
+      ...(this.config.fallbackModel && this.config.fallbackModel !== this.config.model
+        ? [
+            { model: this.config.fallbackModel, budget: reduced },
+            { model: this.config.fallbackModel, budget: textOnly },
+          ]
+        : []),
+    ];
     const errors: string[] = [];
 
-    for (const budget of attempts) {
+    for (const { model, budget } of attempts) {
       try {
-        return await this.request(input, budget);
+        return await this.request(input, budget, model);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        errors.push(`${budget.images} imagens: ${message.slice(0, 200)}`);
-        this.logger.warn('Leitura por IA falhou; tentando com menos imagens', {
+        errors.push(`${model}, ${budget.images} imagens: ${message.slice(0, 200)}`);
+        this.logger.warn('Leitura por IA falhou; tentando de novo', {
+          model,
           images: budget.images,
           error: message,
         });
       }
     }
 
-    throw new Error(errors.join(' | '));
+    // O primeiro erro é o do modelo principal; o último, o do reserva.
+    throw new Error(errors.length > 1 ? `${errors[0]} | ... | ${errors[errors.length - 1]}` : errors.join(''));
   }
 
   private async request(
     input: CustomerRegistrationExtractionInput,
     budget: ImageBudget,
+    model: string = this.config.model,
   ): Promise<CustomerRegistrationData | undefined> {
     const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -168,7 +207,7 @@ export class OpenRouterCustomerRegistrationClient
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: this.config.model,
+        model,
         temperature: 0,
         response_format: {
           type: 'json_object',
@@ -188,16 +227,14 @@ export class OpenRouterCustomerRegistrationClient
 
     if (!response.ok) {
       const errorBody = await response.text();
-      throw new Error(
-        `OpenRouter failed with ${response.status}: ${errorBody.slice(0, 500)}`,
-      );
+      throw new Error(`IA recusou (${describeOpenRouterError(response.status, errorBody)})`);
     }
 
     const payload = (await response.json()) as OpenRouterChatResponse;
     const content = payload.choices?.[0]?.message?.content;
 
     if (!content) {
-      throw new Error('OpenRouter returned an empty response');
+      throw new Error('IA devolveu resposta vazia');
     }
 
     return this.normalizeOutput(this.parseJson(content));
