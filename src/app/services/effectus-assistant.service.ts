@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import { EFFECTUS_ASSISTANT_KNOWLEDGE } from '../domain/constants/effectus-assistant-knowledge.js';
+import { isStatementAverageRequest } from './bank-statement-average.service.js';
 
 type AssistantRole = 'user' | 'assistant';
 
@@ -16,6 +17,8 @@ export interface AssistantChatInput {
   routePath?: string;
   routeLabel?: string;
   userName?: string;
+  /** Usuário logado: confere o acesso à proposta quando o assistente lê documentos. */
+  userId?: string;
   proposalContext?: {
     proposalId: string;
     proposalCode: string;
@@ -105,6 +108,7 @@ export class EffectusAssistantService {
   constructor(
     private readonly config: EffectusAssistantServiceConfig,
     private readonly logger: Logger,
+    private readonly statementAverage?: { answer(input: { proposalId: string; userId: string }): Promise<string> },
   ) {}
 
   async answer(input: AssistantChatInput): Promise<AssistantChatOutput> {
@@ -123,6 +127,21 @@ export class EffectusAssistantService {
         blocked: true,
         answer:
           'Pô, nisso eu não consigo entrar. Posso te ajudar com uso do Effectus, propostas, documentos, pendências e fluxo operacional do projeto.',
+      };
+    }
+
+    // "Faz a média do que entra na conta pelos extratos": conta feita em código.
+    if (this.statementAverage && isStatementAverageRequest(question)) {
+      if (!input.proposalContext?.proposalId || !input.userId) {
+        return {
+          blocked: false,
+          answer: 'Abra a proposta e me peça a média de novo: eu calculo pelos extratos anexados nela.',
+        };
+      }
+
+      return {
+        blocked: false,
+        answer: await this.statementAverage.answer({ proposalId: input.proposalContext.proposalId, userId: input.userId }),
       };
     }
 

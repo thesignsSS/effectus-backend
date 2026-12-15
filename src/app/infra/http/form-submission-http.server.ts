@@ -1311,6 +1311,7 @@ export class FormSubmissionHttpServer {
       const routePath = readOptionalString(payload, 'routePath', 'route');
       const routeLabel = readOptionalString(payload, 'routeLabel', 'screen');
       const userName = readOptionalString(payload, 'userName', 'nomeUsuario');
+      const userId = readOptionalString(payload, 'userId', 'usuarioId');
       const history = readAssistantHistory(payload.history);
       const proposalContext = readAssistantProposalContext(payload.proposalContext);
       const result = await this.effectusAssistantService.answer({
@@ -1318,6 +1319,7 @@ export class FormSubmissionHttpServer {
         routePath,
         routeLabel,
         userName,
+        userId: userId || undefined,
         history,
         proposalContext,
       });

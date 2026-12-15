@@ -36,6 +36,8 @@ import { BrazilianDocumentDataExtractor } from './app/services/brazilian-documen
 import { BaileysClient } from './app/infra/whatsapp/baileys.client.js';
 import { DocumentProcessingQueueService } from './app/services/document-processing-queue.service.js';
 import { EffectusAssistantService } from './app/services/effectus-assistant.service.js';
+import { BankStatementAverageService } from './app/services/bank-statement-average.service.js';
+import { OpenRouterBankStatementReader } from './app/infra/llm/openrouter-bank-statement.reader.js';
 import { FileService } from './app/services/file.service.js';
 import { GmailSmtpEmailService } from './app/services/gmail-smtp-email.service.js';
 import { ProposalEmailReplySyncService } from './app/services/proposal-email-reply-sync.service.js';
@@ -288,6 +290,16 @@ export function buildApp(): WhatsAppController {
       policyFilePath: pathFromWorkspaceRoot('docs/effectus-assistant-policy.md'),
     },
     logger,
+    new BankStatementAverageService(
+      proposalStore,
+      oneDriveService,
+      extractDocumentInfo,
+      new OpenRouterBankStatementReader(
+        { apiKey: env.openRouterApiKey, model: env.openRouterModel, baseUrl: env.openRouterBaseUrl },
+        logger,
+      ),
+      logger,
+    ),
   );
   new FormSubmissionHttpServer(
     {
