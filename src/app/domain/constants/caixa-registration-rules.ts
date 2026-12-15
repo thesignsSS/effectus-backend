@@ -5,7 +5,7 @@ import {
   emptyCustomerRegistrationData,
 } from './customer-registration-fields.constants.js';
 
-import { findIncomeIssues } from './caixa-income-rules.js';
+import { closestFormalOccupation, findIncomeIssues } from './caixa-income-rules.js';
 import { applyInformalIncomeRules } from './caixa-informal-income.js';
 /**
  * Regras do cadastro de cliente no CAIXA Aqui
@@ -248,6 +248,17 @@ export function applyCaixaExtractionRules(
 
   result['Grau de Instrução'] = CAIXA_OPTION.education;
   result['Ocupação do Imóvel'] = CAIXA_OPTION.propertyOccupancyOther;
+
+  // Cargo fora da lista da Caixa (ex.: "SERVICOS GERAIS"): usa a opção mais próxima.
+  // Em "Ocupação" só pela tabela de cargos (a lista dela também tem DO LAR, ESTUDANTE...).
+  if (isFilled(result['Ocupação da Renda Formal'])) {
+    result['Ocupação da Renda Formal'] =
+      closestFormalOccupation(result['Ocupação da Renda Formal']) ?? result['Ocupação da Renda Formal'];
+  }
+
+  if (isFilled(result['Ocupação'])) {
+    result['Ocupação'] = closestFormalOccupation(result['Ocupação'], true) ?? result['Ocupação'];
+  }
 
   if (!context.hasCivilCertificate) {
     result['Estado Civil'] = CAIXA_OPTION.single;
