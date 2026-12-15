@@ -187,6 +187,22 @@ assert.equal(antigo.registro.campos.anoComp, '2026');
 assert.equal(antigo.registro.campos.bruta, '2969,39', 'renda nova cadastrada');
 assert.match(antigo.resultado.message, /excluí 1 renda/);
 
+// PROP-598: residência antiga e renda informal já cadastrada: atualiza o endereço,
+// troca só a renda formal, deixa a informal como está, conclui e avisa o operador.
+const informalJa = await rodar('ja_cadastrado_informal', false, {
+  ...dados,
+  'Atividade da Renda Informal': 'VENDEDOR AUTONOMO',
+  'Data de Início da Renda Informal': '01/01/2024',
+  'Renda Informal Líquida Mensal': '2000',
+});
+assert.equal(informalJa.resultado.status, 'completed', informalJa.resultado.message);
+assert.equal(informalJa.registro.concluido, true);
+assert.equal(informalJa.registro.campos.informalRemovida, undefined, 'renda informal da Caixa não foi excluída');
+assert.equal(informalJa.registro.campos.rendaRemovida, '1', 'renda formal antiga foi trocada');
+assert.equal(informalJa.registro.campos.mesComp, '11', 'endereço atualizado');
+assert.ok(!informalJa.registro.campos.rendaInformal, 'renda informal da proposta não foi digitada');
+assert.match(informalJa.resultado.message, /concluí o cadastro com a renda informal que já estava cadastrada no CAIXA Aqui/);
+
 assert.equal((await rodar('sessao_cai_no_formulario', false)).resultado.status, 'session_lost');
 
 const ambiguo = await rodar('novo', false, { ...dados, 'Estado Civil': 'CASADO (A)' });

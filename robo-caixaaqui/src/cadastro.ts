@@ -492,6 +492,8 @@ class Filler {
   prefilled = false;
   /** Comprovante já cadastrado com menos de 60 dias: o robô para sem mexer e avisa o admin. */
   keptAsIs?: string;
+  /** O CPF já tinha renda informal no CAIXA Aqui: fica como está e o cadastro é concluído com ela. */
+  keptInformal = false;
   /** A Caixa não achou o CEP e nenhum CEP dos Correios para o endereço serviu. */
   cepNotFound = false;
   /** Parou de propósito por uma regra da Caixa (ex.: comprovante de renda vencido). */
@@ -1157,7 +1159,9 @@ class Filler {
   /**
    * Confere os comprovantes do cadastro que a Caixa já tinha. Devolve true quando algum
    * tem menos de 60 dias (o robô para sem mexer). Com mais de 60 dias, exclui as rendas
-   * antigas para cadastrar a nova; o endereço é atualizado pelo preenchimento normal.
+   * formais antigas para cadastrar a nova; o endereço é atualizado pelo preenchimento normal.
+   * Renda informal que a Caixa já tinha fica como está (regra do escritório, PROP-598):
+   * o cadastro é concluído com ela e o operador é avisado.
    */
   private async keepRecentRegistration(): Promise<boolean> {
     const today = new Date();
@@ -1192,28 +1196,16 @@ class Filler {
       return false;
     }
 
-    const existing = await this.page.evaluate(() => {
-      const links = Array.from(document.querySelectorAll('[href*="emoveRenda"], [onclick*="emoveRenda"]'));
-      const tables = new Set<Element>();
-      const listed = document.getElementById('comprovada');
+    const { formal: existing, informal } = await this.page.evaluate(INCOME_LINKS);
 
-      if (listed) {
-        tables.add(listed);
-      }
-
-      links.forEach((link) => {
-        const table = link.closest('table');
-
-        if (table) {
-          tables.add(table);
-        }
-      });
-
-      return {
-        count: links.length,
-        text: Array.from(tables).map((table) => (table as HTMLElement).innerText).join('\n'),
-      };
-    });
+    if (informal.count > 0 && !this.keptInformal) {
+      this.keptInformal = true;
+      this.done.add('renda-informal');
+      this.note(
+        'concluí o cadastro com a renda informal que já estava cadastrada no CAIXA Aqui (não alterei' +
+          (this.value('Renda Informal Líquida Mensal') ? ' e não cadastrei a renda informal da proposta)' : ')'),
+      );
+    }
 
     if (existing.count === 0) {
       return false;
@@ -1237,15 +1229,12 @@ class Filler {
     return false;
   }
 
-  /** Exclui as rendas que a Caixa já tinha (comprovante com mais de 60 dias), uma por vez. */
+  /** Exclui as rendas formais que a Caixa já tinha (comprovante com mais de 60 dias), uma por vez. */
   private async removeExistingIncomes(total: number): Promise<void> {
     for (let attempt = 0; attempt < total + 5; attempt += 1) {
-      const call = await this.page.evaluate(() => {
-        const link = document.querySelector('[href*="emoveRenda"], [onclick*="emoveRenda"]');
-        const code = link ? `${link.getAttribute('onclick') ?? ''} ${link.getAttribute('href') ?? ''}` : '';
-        const found = code.match(/(remove\w*Renda\w*)\s*\(\s*'?(\d+)'?\s*\)/i);
-        return found ? { name: found[1], index: Number(found[2]) } : null;
-      });
+      const { formal } = await this.page.evaluate(INCOME_LINKS);
+      const found = formal.first.match(/(remove\w*Renda\w*)\s*\(\s*'?(\d+)'?\s*\)/i);
+      const call = found ? { name: found[1], index: Number(found[2]) } : null;
 
       if (!call) {
         this.note(`excluí ${total} renda(s) antiga(s) (comprovante com mais de 60 dias) e cadastrei a renda nova`);
@@ -1395,6 +1384,46 @@ class Filler {
     await ensureLoggedIn(this.page);
   }
 }
+
+/**
+ * Links "Excluir" das rendas que a Caixa já tinha, separados em formais e informais.
+ * Informal: a função é de renda informal ou o link fica depois da "Lista de Rendas Informais".
+ * Roda dentro da página.
+ */
+const INCOME_LINKS = () => {
+  const links = Array.from(document.querySelectorAll('[href*="emoveRenda"], [onclick*="emoveRenda"]'));
+  const header = Array.from(document.querySelectorAll('th, td, h1, h2, h3, h4, span, div')).find(
+    (node) => node.children.length === 0 && /Lista de Rendas Informais/i.test(node.textContent ?? ''),
+  );
+  const groups = {
+    formal: { count: 0, text: '', first: '' },
+    informal: { count: 0, text: '', first: '' },
+  };
+  const tables = { formal: new Set<Element>(), informal: new Set<Element>() };
+  const listed = document.getElementById('comprovada');
+
+  if (listed) {
+    tables.formal.add(listed);
+  }
+
+  for (const link of links) {
+    const code = `${link.getAttribute('onclick') ?? ''} ${link.getAttribute('href') ?? ''}`;
+    const afterInformalList = Boolean(header && header.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const kind = /informal/i.test(code) || afterInformalList ? 'informal' : 'formal';
+    const table = link.closest('table');
+
+    groups[kind].count += 1;
+    groups[kind].first ||= code;
+
+    if (table) {
+      tables[kind].add(table);
+    }
+  }
+
+  groups.formal.text = Array.from(tables.formal).map((table) => (table as HTMLElement).innerText).join('\n');
+  groups.informal.text = Array.from(tables.informal).map((table) => (table as HTMLElement).innerText).join('\n');
+  return groups;
+};
 
 /** Mostra no terminal do robô o campo que demorou (para achar o que deixa o cadastro lento). */
 function logIfSlow(field: string, started: number): void {
