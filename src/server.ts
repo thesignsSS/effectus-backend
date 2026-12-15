@@ -166,6 +166,7 @@ export function buildApp(): WhatsAppController {
     {
       apiKey: env.openRouterApiKey,
       model: env.openRouterModel,
+      fallbackModel: env.openRouterFallbackModel,
       baseUrl: env.openRouterBaseUrl,
     },
     logger,

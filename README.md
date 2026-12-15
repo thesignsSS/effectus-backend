@@ -309,6 +309,7 @@ Para habilitar a extração com IA pelo OpenRouter:
 ```env
 OPENROUTER_API_KEY=sua-chave
 OPENROUTER_MODEL=google/gemini-3.8-flash
+OPENROUTER_FALLBACK_MODEL=openai/gpt-4.1-mini
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 ```
 

@@ -125,7 +125,7 @@ describe('Leitura do cadastro pela IA', () => {
 
     await expect(
       new OpenRouterCustomerRegistrationClient(config, logger).extract(input([document('a.pdf', 2)])),
-    ).rejects.toThrow(/14 imagens: OpenRouter failed with 413.*0 imagens/);
+    ).rejects.toThrow(/14 imagens: IA recusou \(413: payload too large\).*0 imagens/);
   });
 
   it('texto muito longo de um documento é cortado', async () => {

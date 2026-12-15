@@ -35,6 +35,7 @@ export interface Env {
   ocrLanguage: string;
   openRouterApiKey?: string;
   openRouterModel: string;
+  openRouterFallbackModel: string;
   openRouterBaseUrl: string;
   caixaRobotEnabled: boolean;
   caixaRobotApiKey?: string;
@@ -85,6 +86,7 @@ export const env: Env = {
   openRouterApiKey: process.env.OPENROUTER_API_KEY,
   openRouterModel:
     process.env.OPENROUTER_MODEL ?? 'google/gemini-3.8-flash',
+  openRouterFallbackModel: process.env.OPENROUTER_FALLBACK_MODEL ?? 'openai/gpt-4.1-mini',
   openRouterBaseUrl:
     process.env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1',
   caixaRobotEnabled:

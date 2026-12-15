@@ -42,7 +42,7 @@ export class GenerateCustomerRegistrationReportUseCase {
     const extractionEngine = openRouterData
       ? 'OpenRouter + Local'
       : failure
-        ? `Local (a leitura por IA falhou: ${failure.slice(0, 160)})`
+        ? `Local (a leitura por IA falhou: ${failure.slice(0, 400)})`
         : 'Local';
     const data = this.normalizeData(
       openRouterData ? this.mergeData(openRouterData, localData) : localData,
@@ -194,6 +194,14 @@ export class GenerateCustomerRegistrationReportUseCase {
       'Atividade da Renda Informal',
     ] as const) {
       normalized[field] = normalized[field].toUpperCase();
+    }
+
+    // Leitura local às vezes pega o rótulo do formulário no lugar do nome
+    // (ex.: "TIPO DE CONTAOPTANTEDATA DE ADMISSAO" da CTPS). Nome assim fica vazio.
+    for (const field of ['Nome do Cliente Completo', 'Nome do Cliente Reduzido', 'Nome do Pai', 'Nome da Mãe'] as const) {
+      if (looksLikeFormLabel(normalized[field])) {
+        normalized[field] = '';
+      }
     }
 
     normalized['Nacionalidade'] = this.normalizeNationality(
@@ -697,4 +705,13 @@ export class GenerateCustomerRegistrationReportUseCase {
 
 function onlyDigits(value?: string): string {
   return value?.replace(/\D/g, '') ?? '';
+}
+
+const FORM_LABEL_WORDS =
+  /\b(?:TIPO|CONTA|OPTANTE|DATA|ADMISS[AÃ]O|CPF|RG|CNH|NASCIMENTO|FILIA[CÇ][AÃ]O|ASSINATURA|CARTEIRA|DOCUMENTO|REGISTRO|EMISS[AÃ]O|VALIDADE|ENDERE[CÇ]O|N[UÚ]MERO|S[EÉ]RIE|CARGO|SAL[AÁ]RIO|EMPREGADOR)\b|OPTANTE|ADMISS|NASCIMENTO|FILIA[CÇ]/i;
+
+/** Texto que é rótulo de formulário, não nome de pessoa. */
+export function looksLikeFormLabel(value: string): boolean {
+  const text = (value ?? '').trim();
+  return text !== '' && (FORM_LABEL_WORDS.test(text) || /\d/.test(text));
 }
