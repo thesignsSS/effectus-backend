@@ -1,3 +1,4 @@
+import { CAIXA_FIELD_OPTIONS, CAIXA_OCCUPATION_OPTIONS } from '../../domain/constants/caixa-consistency.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import {
@@ -331,6 +332,8 @@ export class CaixaRegistrationHttpRoutes {
         ok: true,
         enabled: this.service.enabled,
         registration: job ? serializeJob(job, isAdmin) : null,
+        // Listas do CAIXA Aqui para o site sugerir nos campos (só admin edita o cadastro).
+        options: isAdmin ? { fields: CAIXA_FIELD_OPTIONS, occupationByType: CAIXA_OCCUPATION_OPTIONS } : null,
       });
       return;
     }

@@ -11,6 +11,9 @@ import {
   sanitizeRegistrationData,
 } from '../domain/constants/caixa-registration-rules.js';
 import { Document } from '../domain/entities/document.entity.js';
+import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
+import type { CustomerRegistrationData } from '../domain/constants/customer-registration-fields.constants.js';
+import type { RegistrationCepChecker } from '../infra/http/correios-cep.js';
 import {
   CaixaRegistrationJob,
   CaixaRegistrationPerson,
@@ -220,7 +223,44 @@ export class CaixaRegistrationService {
     private readonly notificationService: NotificationService,
     private readonly logger: Logger,
     private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'sendForProposal'>,
+    /** Confere nos Correios o CEP lido/editado (PROP-598). */
+    private readonly cepChecker?: RegistrationCepChecker,
   ) {}
+
+  /**
+   * CEP que não existe nos Correios: troca pelo da mesma rua quando é seguro e
+   * escreve em "Alertas do Cadastro" para o operador conferir antes do robô.
+   * Com `previous`, só confere se o CEP mudou (alerta apagado não volta).
+   */
+  private async checkCep(
+    data: CustomerRegistrationData,
+    previous?: Partial<CustomerRegistrationData>,
+  ): Promise<CustomerRegistrationData> {
+    const cep = (data.CEP ?? '').replace(/\D/g, '');
+
+    if (!this.cepChecker || cep.length !== 8 || (previous && cep === (previous.CEP ?? '').replace(/\D/g, ''))) {
+      return data;
+    }
+
+    const check = await this.cepChecker({
+      cep,
+      street: data['Endereço'] ?? '',
+      number: data['Número'] ?? '',
+      district: data['Bairro'] ?? '',
+      city: data['Município'] ?? '',
+      uf: data['UF do Endereço'] ?? '',
+    }).catch(() => ({}) as { cep?: string; alert?: string });
+
+    if (!check.alert) {
+      return data;
+    }
+
+    return {
+      ...data,
+      ...(check.cep ? { CEP: check.cep } : {}),
+      [REGISTRATION_ALERT_FIELD]: appendRegistrationAlert(data[REGISTRATION_ALERT_FIELD], check.alert),
+    };
+  }
 
   get enabled(): boolean {
     return this.config.enabled;
@@ -412,9 +452,10 @@ export class CaixaRegistrationService {
       throw new Error('Pessoa do cadastro não encontrada');
     }
 
-    const edited = applyCaixaDefaults(
-      { ...caixaPersonData(job, person), ...sanitizeRegistrationData(input.data) },
-      this.config.defaults,
+    const previous = caixaPersonData(job, person);
+    const edited = await this.checkCep(
+      applyCaixaDefaults({ ...previous, ...sanitizeRegistrationData(input.data) }, this.config.defaults),
+      previous,
     );
     const registrationData = person === 0 ? edited : job.registrationData;
     const missingFields = person === 0 ? findMissingCaixaFields(edited) : job.missingFields;
@@ -887,7 +928,9 @@ export class CaixaRegistrationService {
         await this.registrationExtractor.extractRegistrationData(session);
       const civilCertificate = hasCivilCertificate(readings);
 
-      const clientData = applyCaixaDefaults(
+      // Leitura nova: os alertas da Effectus recomeçam (o CEP é conferido de novo).
+      const clientData = await this.checkCep({
+        ...applyCaixaDefaults(
         applyCaixaExtractionRules(
           applyProposalFormOverrides(extracted, { ...input.form, name: input.clientName }),
           {
@@ -898,7 +941,9 @@ export class CaixaRegistrationService {
           },
         ),
         this.config.defaults,
-      );
+        ),
+        [REGISTRATION_ALERT_FIELD]: '',
+      });
 
       // Cônjuge ou segundo proponente: o principal é quem tem a (maior) renda.
       const otherExtracted = await this.extractOtherPerson(session, clientData, input.proposalId);

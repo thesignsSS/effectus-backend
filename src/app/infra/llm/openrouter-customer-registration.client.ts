@@ -373,7 +373,7 @@ export class OpenRouterCustomerRegistrationClient
 
     return [
       'Preencha estes campos com base em todos os textos dos documentos e mensagens:',
-      JSON.stringify(CUSTOMER_REGISTRATION_FIELDS),
+      JSON.stringify(CUSTOMER_REGISTRATION_FIELDS.filter((field) => field !== 'Alertas do Cadastro')),
       '',
       ...(other
         ? [
@@ -424,7 +424,8 @@ export class OpenRouterCustomerRegistrationClient
     const data = emptyCustomerRegistrationData();
 
     for (const field of CUSTOMER_REGISTRATION_FIELDS) {
-      const value = output[field];
+      // Alertas do Cadastro são da Effectus, nunca da leitura.
+      const value = field === 'Alertas do Cadastro' ? '' : output[field];
       data[field] =
         typeof value === 'string' || typeof value === 'number'
           ? String(value).trim()

@@ -127,7 +127,11 @@ const COMPLETE_DATA = {
 };
 
 /** Etapa de cada proposta (padrão: Em análise). */
-function buildService(store: MemoryStore, proposalStatuses: Record<string, string> = {}) {
+function buildService(
+  store: MemoryStore,
+  proposalStatuses: Record<string, string> = {},
+  cepChecker?: (address: { cep: string }) => Promise<{ cep?: string; alert?: string }>,
+) {
   const notificationService = {
     notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
     notifyAdminsAboutCaixaRobotSessionLost: vi.fn().mockResolvedValue([]),
@@ -149,6 +153,8 @@ function buildService(store: MemoryStore, proposalStatuses: Record<string, strin
     {} as never,
     notificationService as never,
     logger as never,
+    undefined,
+    cepChecker as never,
   );
   return { service, notificationService, storage };
 }
@@ -434,6 +440,28 @@ describe('CaixaRegistrationService', () => {
     job.updatedAt = new Date(Date.now() - 2 * 60_000).toISOString();
 
     expect((await service.getForProposal('p1'))?.status).toBe('extracting');
+  });
+
+  it('confere nos Correios o CEP editado e deixa alerta para o operador (PROP-598)', async () => {
+    const store = new MemoryStore();
+    const checker = vi.fn(async ({ cep }: { cep: string }) =>
+      cep === '60873640' ? { cep: '60873565', alert: 'o CEP 60873-640 do comprovante não existe nos Correios: troquei pelo 60873-565' } : {},
+    );
+    const { service } = buildService(store, {}, checker);
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'missing_data', missingFields: ['CEP'] });
+
+    const saved = await service.updateData({ proposalId: 'p1', data: { CEP: '60873-640' }, sendToRobot: true });
+    expect(saved.registrationData.CEP).toBe('60873565');
+    expect(saved.registrationData['Alertas do Cadastro']).toMatch(/troquei pelo 60873-565/);
+    expect(saved.status).toBe('missing_data');
+    expect(saved.missingFields.some((item) => item.startsWith('Conferir:'))).toBe(true);
+
+    // Operador conferiu e apagou o alerta: o mesmo CEP não é conferido de novo.
+    checker.mockClear();
+    const cleared = await service.updateData({ proposalId: 'p1', data: { 'Alertas do Cadastro': '' }, sendToRobot: false });
+    expect(checker).not.toHaveBeenCalled();
+    expect(cleared.missingFields.some((item) => item.startsWith('Conferir:'))).toBe(false);
   });
 
   it('volta para a fila quando o admin completa os dados que faltavam', async () => {

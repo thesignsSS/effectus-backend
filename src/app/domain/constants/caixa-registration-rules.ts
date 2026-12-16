@@ -7,6 +7,7 @@ import {
 
 import { closestFormalOccupation, findIncomeIssues } from './caixa-income-rules.js';
 import { applyInformalIncomeRules } from './caixa-informal-income.js';
+import { findConsistencyIssues, fixOccupationByType } from './caixa-consistency.js';
 /**
  * Regras do cadastro de cliente no CAIXA Aqui
  * (Serviços ao Cliente → Negócios → Cadastro de Clientes).
@@ -96,6 +97,9 @@ export function findMissingCaixaFields(
   if (isCnh(data)) {
     missing.push(...CAIXA_CNH_REQUIRED_FIELDS.filter((field) => !isFilled(data[field])));
   }
+
+  // Alertas da Effectus (CEP, ocupação fora da lista do tipo): conferir antes do robô.
+  missing.push(...findConsistencyIssues(data));
 
   if (isMarried(data) && !isFilled(data['CPF do Cônjuge'])) {
     missing.push('CPF do Cônjuge');
@@ -304,7 +308,8 @@ export function applyCaixaExtractionRules(
     result['Tipo de Imóvel'] = APARTMENT_PATTERN.test(address) ? CAIXA_OPTION.apartment : CAIXA_OPTION.house;
   }
 
-  return result;
+  // Tipo INFORMAL: "Ocupação" tem de ser da lista informal (PROP-598: confeiteira virou AÇOUGUEIRO).
+  return fixOccupationByType(result);
 }
 
 /**
