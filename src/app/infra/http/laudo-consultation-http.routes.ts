@@ -183,9 +183,16 @@ export class LaudoConsultationHttpRoutes {
     }
 
     if (pathname === LIST_ROUTE && method === 'GET') {
-      await this.requireAccess(requiredParam(requestUrl, 'userId'));
-      const items = await this.service.list();
-      sendJson(response, 200, { ok: true, items: items.map(serialize), siopi: this.service.siopiStatus() });
+      const user = await this.requireAccess(requiredParam(requestUrl, 'userId'));
+      // Corretor vê só as consultas que ele pediu; admin vê todas.
+      const items = await this.service.list(200, user.isAdmin ? undefined : user.id);
+      sendJson(response, 200, {
+        ok: true,
+        items: items.map(serialize),
+        siopi: this.service.siopiStatus(),
+        // O site mostra o filtro "Pedida por" só para admin.
+        isAdmin: user.isAdmin,
+      });
       return;
     }
 
@@ -209,7 +216,8 @@ export class LaudoConsultationHttpRoutes {
     const attachmentMatch = pathname.match(ATTACHMENT_ROUTE);
 
     if (attachmentMatch && method === 'GET') {
-      await this.requireAccess(requiredParam(requestUrl, 'userId'));
+      const user = await this.requireAccess(requiredParam(requestUrl, 'userId'));
+      await this.requireOwnOrAdmin(user, attachmentMatch[1]);
       const { file, attachment } = await this.service.downloadAttachment(attachmentMatch[1], attachmentMatch[2]);
       response.writeHead(200, {
         'Content-Type': attachment.contentType,
@@ -227,8 +235,8 @@ export class LaudoConsultationHttpRoutes {
     }
 
     if (method === 'GET' && !action) {
-      await this.requireAccess(requiredParam(requestUrl, 'userId'));
-      sendJson(response, 200, { ok: true, item: serialize(await this.service.get(id)) });
+      const user = await this.requireAccess(requiredParam(requestUrl, 'userId'));
+      sendJson(response, 200, { ok: true, item: serialize(await this.requireOwnOrAdmin(user, id)) });
       return;
     }
 
@@ -238,6 +246,7 @@ export class LaudoConsultationHttpRoutes {
 
     const body = await this.readJsonBody(request);
     const admin = await this.requireAccess(requiredBodyString(body, 'userId'));
+    await this.requireOwnOrAdmin(admin, id);
     let updated: LaudoConsultation;
 
     if (action === 'retry') {
@@ -260,6 +269,17 @@ export class LaudoConsultationHttpRoutes {
     }
 
     sendJson(response, 200, { ok: true, item: serialize(updated) });
+  }
+
+  /** Corretor só mexe nas consultas que ele pediu (as outras "não existem" para ele). */
+  private async requireOwnOrAdmin(user: { id: string; isAdmin: boolean }, id: string): Promise<LaudoConsultation> {
+    const consultation = await this.service.get(id);
+
+    if (!user.isAdmin && consultation.requestedBy !== user.id) {
+      throw new HttpError(404, 'Consulta de laudo não encontrada');
+    }
+
+    return consultation;
   }
 
   /** Admin ou usuário liberado em Administração (permissão "Consulta de laudo"). */

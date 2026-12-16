@@ -164,8 +164,9 @@ export class LaudoConsultationService {
     });
   }
 
-  list(limit = 200): Promise<LaudoConsultation[]> {
-    return this.store.list(Math.min(Math.max(limit, 1), 500));
+  /** Admin vê todas; corretor, só as que ele pediu. */
+  list(limit = 200, requestedBy?: string): Promise<LaudoConsultation[]> {
+    return this.store.list(Math.min(Math.max(limit, 1), 500), requestedBy);
   }
 
   async get(id: string): Promise<LaudoConsultation> {
