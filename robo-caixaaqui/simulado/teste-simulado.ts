@@ -201,7 +201,23 @@ assert.equal(informalJa.registro.campos.informalRemovida, undefined, 'renda info
 assert.equal(informalJa.registro.campos.rendaRemovida, '1', 'renda formal antiga foi trocada');
 assert.equal(informalJa.registro.campos.mesComp, '11', 'endereço atualizado');
 assert.ok(!informalJa.registro.campos.rendaInformal, 'renda informal da proposta não foi digitada');
-assert.match(informalJa.resultado.message, /concluí o cadastro com a renda informal que já estava cadastrada no CAIXA Aqui/);
+assert.match(informalJa.resultado.message, /o cadastro ficou com a renda informal que já estava cadastrada no CAIXA Aqui/);
+
+// PROP-598 de verdade: proposta "SEM RENDA" e renda informal na Caixa. A Caixa recusa
+// "Sem Renda" com renda ativa: o robô não salva a renda formal e conclui com a informal.
+const semRendaInformal = await rodar('ja_cadastrado_informal', false, {
+  ...dados,
+  'Característica da Renda': 'SEM RENDA',
+  'Renda Bruta': '',
+  'Renda Líquida': '',
+  'Data do Comprovante de Renda': '',
+});
+assert.equal(semRendaInformal.resultado.status, 'completed', semRendaInformal.resultado.message);
+assert.equal(semRendaInformal.registro.concluido, true);
+assert.equal(semRendaInformal.registro.campos.informalRemovida, undefined);
+assert.doesNotMatch(semRendaInformal.resultado.message, /possui renda ativa/);
+assert.match(semRendaInformal.resultado.message, /renda informal que já estava cadastrada/);
+assert.doesNotMatch(semRendaInformal.resultado.message, /cadastrei a renda nova/);
 
 assert.equal((await rodar('sessao_cai_no_formulario', false)).resultado.status, 'session_lost');
 
