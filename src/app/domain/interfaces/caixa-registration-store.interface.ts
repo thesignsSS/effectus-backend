@@ -99,6 +99,8 @@ export interface CaixaRegistrationJob {
   principalResultMessage: string | null;
   /** Última consulta (só leitura) no CAIXA Aqui. */
   caixaConsult?: CaixaConsult | null;
+  /** Documentos que faltam ou estão vencidos, vistos na última leitura (o corretor vê). */
+  documentIssues?: string[];
 }
 
 export interface CaixaRobotStatus {
@@ -127,6 +129,7 @@ export interface CaixaRegistrationJobPatch {
   currentPerson?: number;
   principalResultMessage?: string | null;
   caixaConsult?: CaixaConsult | null;
+  documentIssues?: string[];
 }
 
 export interface CaixaRegistrationStore {

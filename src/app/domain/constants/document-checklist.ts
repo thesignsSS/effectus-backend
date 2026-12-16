@@ -1,0 +1,68 @@
+import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
+import {
+  CAIXA_FORMAL_INCOME_FIELDS,
+  CAIXA_INFORMAL_INCOME_FIELDS,
+  isFilled,
+  isWithoutIncome,
+} from './caixa-registration-rules.js';
+
+/** A Caixa aceita comprovante de residência de até 60 dias. */
+const RESIDENCE_PROOF_MAX_DAYS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Documentos que faltam ou estão vencidos, em frases curtas para o corretor
+ * (ele anexa tudo junto pelo celular; o sistema confere depois da leitura).
+ * Vazio quando está tudo certo.
+ */
+export function findDocumentIssues(
+  data: Partial<CustomerRegistrationData>,
+  context: { hasCivilCertificate: boolean; documentsRead: number; now?: Date },
+): string[] {
+  if (context.documentsRead === 0) {
+    return ['Nenhum documento pôde ser lido: mande fotos ou PDF legíveis dos documentos do cliente.'];
+  }
+
+  const issues: string[] = [];
+  const now = context.now ?? new Date();
+
+  if (!isFilled(data['Tipo de Documento de Identificação']) && !isFilled(data['Número da Carteira Nacional de Habilitação'])) {
+    issues.push('Documento de identidade com foto (RG ou CNH): não encontrei.');
+  }
+
+  const month = Number((data['Mês do Comprovante de Residência'] ?? '').replace(/\D/g, ''));
+  const year = Number((data['Ano do Comprovante de Residência'] ?? '').replace(/\D/g, ''));
+
+  if (!month || !year) {
+    issues.push('Comprovante de endereço: não encontrei.');
+  } else {
+    // Conta do último dia do mês do comprovante: só avisa quando vencido com certeza.
+    const lastDay = new Date(year, month, 0);
+    const days = Math.floor((now.getTime() - lastDay.getTime()) / DAY_MS);
+
+    if (days > RESIDENCE_PROOF_MAX_DAYS) {
+      issues.push(
+        `Comprovante de endereço de ${String(month).padStart(2, '0')}/${year}: tem mais de ${RESIDENCE_PROOF_MAX_DAYS} dias, mande um mais recente.`,
+      );
+    }
+  }
+
+  if (!isWithoutIncome(data)) {
+    const hasFormal = CAIXA_FORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
+    const hasInformal = CAIXA_INFORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
+
+    if (hasFormal && !isFilled(data['Documento de Comprovante de Renda'])) {
+      issues.push('Comprovante de renda (contracheque, extrato do INSS ou declaração de IR): não encontrei.');
+    } else if (!hasFormal && !hasInformal) {
+      issues.push('Comprovante de renda: não encontrei (se o cliente não tem renda, escreva "sem renda" nas informações da proposta).');
+    }
+  }
+
+  if (!context.hasCivilCertificate) {
+    issues.push(
+      'Certidão de nascimento ou casamento: não encontrei. Sem ela o cadastro vai como SOLTEIRO(A); se o cliente for casado(a), divorciado(a) ou viúvo(a), mande a certidão.',
+    );
+  }
+
+  return issues;
+}
