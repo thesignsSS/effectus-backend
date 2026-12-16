@@ -3,6 +3,14 @@ import path from 'node:path';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import { EFFECTUS_ASSISTANT_KNOWLEDGE } from '../domain/constants/effectus-assistant-knowledge.js';
 import { isStatementAverageRequest } from './bank-statement-average.service.js';
+import { referenciaTrecho } from '../domain/normativos/normativo-chunker.js';
+import type { TrechoEncontrado } from './normativo-knowledge.service.js';
+
+/** Busca nos normativos da Caixa (RAG) e quem pode ver o texto citado. */
+export interface AssistantNormativos {
+  search(question: string): Promise<TrechoEncontrado[]>;
+  isAdmin(userId: string): Promise<boolean>;
+}
 
 type AssistantRole = 'user' | 'assistant';
 
@@ -109,6 +117,7 @@ export class EffectusAssistantService {
     private readonly config: EffectusAssistantServiceConfig,
     private readonly logger: Logger,
     private readonly statementAverage?: { answer(input: { proposalId: string; userId: string }): Promise<string> },
+    private readonly normativos?: AssistantNormativos,
   ) {}
 
   async answer(input: AssistantChatInput): Promise<AssistantChatOutput> {
@@ -155,6 +164,7 @@ export class EffectusAssistantService {
     }
 
     const policy = await this.readPolicy();
+    const normativoContext = await this.normativoContext(input, question);
     const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -177,6 +187,7 @@ export class EffectusAssistantService {
               `Tela atual: ${input.routeLabel?.trim() || 'Não informada'}`,
               `Rota atual: ${input.routePath?.trim() || 'Não informada'}`,
               formatProposalContext(input.proposalContext),
+              ...(normativoContext ? ['', normativoContext] : []),
               'Presuma que a pergunta do usuário é sobre o Effectus, salvo quando ela claramente estiver fora desse contexto.',
               'Não faça perguntas de confirmação como "você quis dizer sobre o Effectus?".',
               'Se o nome do usuário estiver disponível, use o primeiro nome só quando ajudar; não repita o nome sem necessidade.',
@@ -220,6 +231,27 @@ export class EffectusAssistantService {
       blocked: false,
       answer: content,
     };
+  }
+
+  /** Trechos dos normativos ligados à pergunta; falha na busca não derruba o assistente. */
+  private async normativoContext(input: AssistantChatInput, question: string): Promise<string> {
+    if (!this.normativos) return '';
+
+    try {
+      // Pergunta curta de continuação ("e se for MEI?"): busca junto com a anterior.
+      const previous = [...input.history].reverse().find((message) => message.role === 'user')?.content ?? '';
+      const query = question.length < 40 && previous ? `${previous}\n${question}` : question;
+      const [trechos, isAdmin] = await Promise.all([
+        this.normativos.search(query),
+        input.userId ? this.normativos.isAdmin(input.userId).catch(() => false) : Promise.resolve(false),
+      ]);
+      return formatNormativoContext(trechos, isAdmin);
+    } catch (error) {
+      this.logger.warn('Assistente: busca nos normativos falhou', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return '';
+    }
   }
 
   private isBlockedTopic(question: string): boolean {
@@ -270,6 +302,28 @@ function isFileNotFoundError(error: unknown): error is NodeJS.ErrnoException {
     'code' in error &&
     (error as NodeJS.ErrnoException).code === 'ENOENT'
   );
+}
+
+/**
+ * Trechos dos normativos para a IA. Admin pode receber citação literal;
+ * corretor só a explicação com palavras próprias e a referência do item.
+ */
+export function formatNormativoContext(trechos: TrechoEncontrado[], isAdmin: boolean): string {
+  if (trechos.length === 0) return '';
+
+  return [
+    'TRECHOS DOS NORMATIVOS DA CAIXA (confidenciais; use só os que tiverem a ver com a pergunta):',
+    ...trechos.map((trecho, index) =>
+      [`[${index + 1}] ${referenciaTrecho(trecho.documento, trecho.item)}${trecho.titulo ? ` — ${trecho.titulo}` : ''}`, trecho.texto].join('\n'),
+    ),
+    '',
+    'COMO USAR OS TRECHOS:',
+    '- Em dúvida de renda, documento, ocupação ou avaliação, responda com base nesses trechos e termine com a referência entre parênteses, por exemplo "(Fonte: Caderno CCA, item 3.5.4.1)".',
+    '- Se os trechos não respondem a pergunta, diga que não achou isso no normativo e sugira confirmar com a agência. Não invente regra.',
+    isAdmin
+      ? '- O usuário é administrador: pode citar frases do trecho entre aspas quando ajudar.'
+      : '- O usuário é corretor: NUNCA copie nem cite frases do texto dos trechos; explique com suas palavras e informe só a referência (documento e item).',
+  ].join('\n');
 }
 
 function formatProposalContext(
