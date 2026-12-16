@@ -1177,14 +1177,6 @@ export class CaixaRegistrationService {
     }
   }
 
-  // ---- Resumo da semana -----------------------------------------------------
-
-  /** Motivos mais comuns de "Conferir", falha e falta de dados nos últimos dias (admin). */
-  async getWeeklySummary(days = 7): Promise<CaixaWeeklySummary> {
-    const since = new Date(Date.now() - Math.min(Math.max(days, 1), 31) * 24 * 60 * 60_000);
-    return buildCaixaWeeklySummary(await this.store.listForActivity(since, 1000), since);
-  }
-
   // ---- Consulta no CAIXA Aqui (só leitura) ----------------------------------
 
   /**
@@ -1267,6 +1259,14 @@ export class CaixaRegistrationService {
         screenshotPath,
       },
     });
+  }
+
+  // ---- Resumo da semana -----------------------------------------------------
+
+  /** Motivos mais comuns de "Conferir", falha e falta de dados nos últimos dias (admin). */
+  async getWeeklySummary(days = 7): Promise<CaixaWeeklySummary> {
+    const since = new Date(Date.now() - Math.min(Math.max(days, 1), 31) * 24 * 60 * 60_000);
+    return buildCaixaWeeklySummary(await this.store.listForActivity(since, 1000), since);
   }
 
   private async requireJob(proposalId: string): Promise<CaixaRegistrationJob> {
