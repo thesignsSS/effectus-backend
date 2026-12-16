@@ -146,6 +146,22 @@ export interface CaixaAgentActivity {
     statusLabel: string;
     updatedAt: string;
   }>;
+  /** Validador de renda: preenchimentos da validação (memória deste servidor, zera no deploy). */
+  validation: {
+    filling: Array<{ proposalId: string; clientName: string }>;
+    doneToday: number;
+    failedToday: number;
+    recent: IncomeValidationRunRecord[];
+  };
+}
+
+export interface IncomeValidationRunRecord {
+  proposalId: string;
+  clientName: string;
+  documents: number;
+  fields: number;
+  failed: boolean;
+  finishedAt: string;
 }
 
 function saoPauloDay(date: Date): string {
@@ -838,6 +854,18 @@ export class CaixaRegistrationService {
         statusLabel: caixaStatusLabel(job.status),
         updatedAt: job.updatedAt,
       })),
+      validation: this.incomeValidationActivity(today),
+    };
+  }
+
+  /** O que o validador de renda está fazendo e fez hoje (Sala dos agentes). */
+  private incomeValidationActivity(today: string): CaixaAgentActivity['validation'] {
+    const todays = this.validationRuns.filter((run) => saoPauloDay(new Date(run.finishedAt)) === today);
+    return {
+      filling: [...this.validationFilling.entries()].map(([proposalId, clientName]) => ({ proposalId, clientName })),
+      doneToday: todays.filter((run) => !run.failed).length,
+      failedToday: todays.filter((run) => run.failed).length,
+      recent: this.validationRuns.slice(0, 10),
     };
   }
 
@@ -1624,6 +1652,13 @@ export class CaixaRegistrationService {
 
   /** Preenchimentos da validação de renda em andamento (neste servidor), por proposta. */
   private readonly prefillRuns = new Map<string, { marked: Promise<boolean>; done: Promise<void> }>();
+  /** Sala dos agentes: validações sendo preenchidas agora (proposta → cliente) e as últimas feitas. */
+  private readonly validationFilling = new Map<string, string>();
+  private validationRuns: IncomeValidationRunRecord[] = [];
+
+  private recordValidationRun(run: Omit<IncomeValidationRunRecord, 'finishedAt'>) {
+    this.validationRuns = [{ ...run, finishedAt: new Date().toISOString() }, ...this.validationRuns].slice(0, 100);
+  }
 
   /**
    * Proposta entrou em "Validação de Renda" (admin mudou a etapa ou corretor
@@ -1688,6 +1723,7 @@ export class CaixaRegistrationService {
         formData: { ...start.formData, [INCOME_VALIDATION_FILLING_KEY]: new Date().toISOString() },
       });
       marked = true;
+      this.validationFilling.set(proposalId, start.client.name);
       onMarked();
 
       const suggestion = await this.getIncomeValidationSuggestion({ proposalId, userId });
@@ -1785,6 +1821,9 @@ export class CaixaRegistrationService {
         },
       });
       marked = false;
+      if (!nothingToDo) {
+        this.recordValidationRun({ proposalId, clientName: start.client.name, documents: copies.length, fields: Object.keys(plan.patch).length, failed: false });
+      }
 
       this.logger.info('Validação de renda preenchida pelo servidor', {
         proposalId,
@@ -1796,7 +1835,11 @@ export class CaixaRegistrationService {
         proposalId,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (this.validationFilling.has(proposalId)) {
+        this.recordValidationRun({ proposalId, clientName: this.validationFilling.get(proposalId) ?? '', documents: 0, fields: 0, failed: true });
+      }
     } finally {
+      this.validationFilling.delete(proposalId);
       if (marked) {
         // Não terminou: tira a marca para a tela não ficar travada.
         const current = await this.proposalStore.getById({ brokerUserId: userId, proposalId }).catch(() => undefined);
