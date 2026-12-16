@@ -145,7 +145,8 @@ export class CaixaRegistrationHttpRoutes {
       (method === 'GET' && pathname === '/api/caixa-robot/live') ||
       (method === 'POST' && pathname === '/api/caixa-robot/live/input') ||
       (method === 'GET' && pathname === '/api/caixa-registrations/statuses') ||
-      (method === 'GET' && pathname === '/api/agents/activity');
+      (method === 'GET' && pathname === '/api/agents/activity') ||
+      (method === 'GET' && pathname === '/api/caixa-registrations/summary');
 
     if (!isRobotRoute && !isSiteRoute) {
       return false;
@@ -286,6 +287,17 @@ export class CaixaRegistrationHttpRoutes {
   ): Promise<void> {
     const method = request.method ?? 'GET';
     const { pathname } = requestUrl;
+
+    if (pathname === '/api/caixa-registrations/summary') {
+      // Resumo da semana: motivos mais comuns de parada do cadastro. Somente admin.
+      await this.requireAdmin(requiredParam(requestUrl, 'userId'));
+      const days = Number(requestUrl.searchParams.get('days') ?? 7);
+      sendJson(response, 200, {
+        ok: true,
+        summary: await this.service.getWeeklySummary(Number.isFinite(days) ? days : 7),
+      });
+      return;
+    }
 
     if (pathname === '/api/agents/activity') {
       // Sala dos agentes: o que cada agente está fazendo agora. Somente admin.

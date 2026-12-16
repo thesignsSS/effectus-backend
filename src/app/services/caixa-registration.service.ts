@@ -13,6 +13,7 @@ import {
 import { Document } from '../domain/entities/document.entity.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
 import { findDocumentIssues } from '../domain/constants/document-checklist.js';
+import { buildCaixaWeeklySummary, type CaixaWeeklySummary } from '../domain/constants/caixa-weekly-summary.js';
 import type { CustomerRegistrationData } from '../domain/constants/customer-registration-fields.constants.js';
 import type { RegistrationCepChecker } from '../infra/http/correios-cep.js';
 import {
@@ -1174,6 +1175,14 @@ export class CaixaRegistrationService {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  // ---- Resumo da semana -----------------------------------------------------
+
+  /** Motivos mais comuns de "Conferir", falha e falta de dados nos últimos dias (admin). */
+  async getWeeklySummary(days = 7): Promise<CaixaWeeklySummary> {
+    const since = new Date(Date.now() - Math.min(Math.max(days, 1), 31) * 24 * 60 * 60_000);
+    return buildCaixaWeeklySummary(await this.store.listForActivity(since, 1000), since);
   }
 
   // ---- Consulta no CAIXA Aqui (só leitura) ----------------------------------
