@@ -28,6 +28,7 @@ import {
   RenameProposalDocumentInput,
   UpdateProposalInput,
 } from '../../domain/interfaces/proposal-store.interface.js';
+import { reopenFinalizedIncomeValidation } from '../../domain/constants/income-validation-prefill.js';
 
 export interface SupabaseProposalStoreConfig {
   url?: string;
@@ -233,6 +234,7 @@ export class SupabaseProposalStore implements ProposalStore {
     );
     let commentAdded = false;
     let resubmittedForAnalysis = false;
+    let incomeValidationReopened = false;
 
     if (nextStatus !== undefined) {
       if (access.isAdmin) {
@@ -282,6 +284,18 @@ export class SupabaseProposalStore implements ProposalStore {
 
       payload.status = nextStatus;
 
+      // Voltou para "Validação de Renda" com a validação anterior finalizada:
+      // nova rodada em branco (a anterior fica guardada) para o servidor preencher de novo.
+      const reopenedFormData =
+        nextStatus === 'validacao_renda' && currentStatus !== 'validacao_renda'
+          ? reopenFinalizedIncomeValidation(input.formData ?? currentProposal.form_data)
+          : null;
+
+      if (reopenedFormData) {
+        payload.form_data = reopenedFormData;
+        incomeValidationReopened = true;
+      }
+
       if (nextStatus !== currentStatus) {
         nextComments.push(
           buildProposalComment({
@@ -329,7 +343,18 @@ export class SupabaseProposalStore implements ProposalStore {
       );
     }
 
-    if (incomeValidationAuditMessage) {
+    if (incomeValidationReopened) {
+      nextComments.push(
+        buildProposalComment({
+          authorName: getAccessDisplayName(access),
+          authorUserId: input.brokerUserId,
+          authorRole: access.role,
+          message: 'Nova validação de renda aberta (a anterior, finalizada, ficou guardada).',
+          type: 'audit',
+          scope: 'income_validation',
+        }),
+      );
+    } else if (incomeValidationAuditMessage) {
       nextComments.push(
         buildProposalComment({
           authorName: getAccessDisplayName(access),
