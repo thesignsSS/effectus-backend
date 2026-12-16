@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isIncomeValidationFilling,
   planIncomeValidationPrefill,
+  reopenFinalizedIncomeValidation,
 } from '../../src/app/domain/constants/income-validation-prefill.js';
 
 const docs = [
@@ -72,5 +73,34 @@ describe('preenchimento da validação de renda pelo servidor', () => {
     expect(isIncomeValidationFilling({ _preenchendoValidacaoRenda: '2026-12-16T11:58:00Z' }, now)).toBe(true);
     expect(isIncomeValidationFilling({ _preenchendoValidacaoRenda: '2026-12-16T11:50:00Z' }, now)).toBe(false);
     expect(isIncomeValidationFilling({}, now)).toBe(false);
+  });
+});
+
+describe('reopenFinalizedIncomeValidation', () => {
+  const now = new Date('2026-12-16T19:24:00Z');
+
+  it('abre nova rodada em branco e guarda a validação finalizada', () => {
+    const old = { finalized: true, incomeType: 'Renda informal', propertyValue: 'R$ 100.000,00' };
+    const reopened = reopenFinalizedIncomeValidation({ outro: 1, validacao_renda: old }, now);
+
+    expect(reopened).toEqual({
+      outro: 1,
+      validacao_renda: {},
+      validacao_renda_anteriores: [{ ...old, reabertaEm: '2026-12-16T19:24:00.000Z' }],
+    });
+  });
+
+  it('acrescenta às rodadas já guardadas', () => {
+    const reopened = reopenFinalizedIncomeValidation(
+      { validacao_renda: { finalized: true }, validacao_renda_anteriores: [{ finalized: true, reabertaEm: 'x' }] },
+      now,
+    );
+    expect(reopened?.validacao_renda_anteriores).toHaveLength(2);
+  });
+
+  it('não mexe em validação em andamento ou inexistente', () => {
+    expect(reopenFinalizedIncomeValidation({ validacao_renda: { finalized: false, propertyValue: 'R$ 1,00' } }, now)).toBeNull();
+    expect(reopenFinalizedIncomeValidation({}, now)).toBeNull();
+    expect(reopenFinalizedIncomeValidation(null, now)).toBeNull();
   });
 });

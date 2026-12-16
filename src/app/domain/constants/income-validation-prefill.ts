@@ -204,6 +204,32 @@ export function planIncomeValidationPrefill(input: {
   return { patch, copies, notes };
 }
 
+/** Onde ficam guardadas as validações de rodadas anteriores (fora de validacao_renda). */
+export const PREVIOUS_INCOME_VALIDATIONS_KEY = 'validacao_renda_anteriores';
+
+/**
+ * A proposta voltou para "Validação de Renda" e a validação anterior já foi
+ * finalizada: abre uma nova rodada, em branco (o servidor preenche com os
+ * documentos atuais), e guarda a anterior. Null: não há o que reabrir.
+ */
+export function reopenFinalizedIncomeValidation(
+  formData: Record<string, unknown> | null | undefined,
+  now = new Date(),
+): Record<string, unknown> | null {
+  const current = formData?.[INCOME_VALIDATION_KEY];
+  if (!current || typeof current !== 'object' || (current as SavedIncomeValidation).finalized !== true) {
+    return null;
+  }
+  const previous = Array.isArray(formData?.[PREVIOUS_INCOME_VALIDATIONS_KEY])
+    ? (formData?.[PREVIOUS_INCOME_VALIDATIONS_KEY] as unknown[])
+    : [];
+  return {
+    ...formData,
+    [INCOME_VALIDATION_KEY]: {},
+    [PREVIOUS_INCOME_VALIDATIONS_KEY]: [...previous, { ...(current as SavedIncomeValidation), reabertaEm: now.toISOString() }],
+  };
+}
+
 /** Marca de preenchimento em andamento e ainda válida (não caiu). */
 export function isIncomeValidationFilling(formData: Record<string, unknown> | null | undefined, now = Date.now()): boolean {
   const mark = formData?.[INCOME_VALIDATION_FILLING_KEY];
