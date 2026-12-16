@@ -20,7 +20,18 @@ export type IncomeDocumentKind =
   | 'conselho_classe'
   | 'comprovante_residencia'
   | 'certidao'
+  | 'imovel'
+  | 'fgts'
+  | 'fatura_cartao'
+  | 'comprovante_transferencia'
   | 'outro';
+
+/**
+ * Versão das regras abaixo. Mudou a regra: os tipos guardados com versão
+ * antiga são refeitos uma vez (ex.: a matrícula que virou "identidade").
+ */
+export const DOCUMENT_KINDS_VERSION = '2';
+export const DOCUMENT_KINDS_VERSION_KEY = '__versao';
 
 export type IncomeValidationType = 'Renda formal' | 'Renda informal' | 'Renda mista';
 
@@ -46,7 +57,7 @@ const RULES: Array<{ kind: IncomeDocumentKind; pattern: RegExp }> = [
   { kind: 'simulacao', pattern: /simulacao|simulador|sistema de amortizacao|prestacao inicial|espelho/ },
   {
     kind: 'imposto_renda',
-    pattern: /declaracao de ajuste anual|imposto sobre a renda (da )?pessoa fisica|\birpf\b|recibo de entrega da declaracao|declaracao (de )?(imposto de renda|ir)\b/,
+    pattern: /declaracao de ajuste anual|imposto sobre a renda (da )?pessoa fisica|\birpf\b|recibo de entrega da declaracao|comprovante de rendimentos|informe de rendimentos|declaracao (de )?(imposto de renda|ir)\b/,
   },
   { kind: 'darf', pattern: /\bdarf\b|documento de arrecadacao de receitas federais/ },
   {
@@ -65,12 +76,23 @@ const RULES: Array<{ kind: IncomeDocumentKind; pattern: RegExp }> = [
   { kind: 'conselho_classe', pattern: /\b(crea|crm|oab|crc|coren|cro|crp|cau)\b|conselho regional|conselho federal/ },
   { kind: 'certidao', pattern: /certidao de (nascimento|casamento)/ },
   {
-    kind: 'identidade',
-    pattern: /carteira nacional de habilitacao|\bcnh\b|carteira de identidade|registro geral|\brg\b|documento de identidade|identidade civil/,
-  },
-  {
     kind: 'comprovante_residencia',
     pattern: /comprovante de (residencia|endereco)|conta de (energia|luz|agua)|\benel\b|\bcagece\b|\bcoelce\b|fatura de energia/,
+  },
+  // Documentos do imóvel: a matrícula fala em "Registro Geral (de Imóveis)", que parecia RG.
+  {
+    kind: 'imovel',
+    pattern: /^matricula|matricula atualizada|matricula do imovel|registro (geral )?de imoveis|onus reais|inteiro teor/,
+  },
+  { kind: 'fgts', pattern: /extrato (do |de )?fgts|^fgts|fundo de garantia do tempo de servico/ },
+  { kind: 'fatura_cartao', pattern: /^fatura|pagamento minimo|total desta fatura|vencimento da fatura/ },
+  {
+    kind: 'comprovante_transferencia',
+    pattern: /comprovante (de )?(pix|transferencia)|^comprovante ?\d|pix (enviado|recebido)|transferencia (realizada|enviada)/,
+  },
+  {
+    kind: 'identidade',
+    pattern: /carteira nacional de habilitacao|\bcnh\b|carteira de identidade|registro geral|\brg\b|documento de identidade|identidade civil/,
   },
   { kind: 'extrato_bancario', pattern: /extrato|saldo anterior|saldo do dia|saldo disponivel|lancamentos/ },
 ];
