@@ -1,6 +1,6 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import path from 'node:path';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { claimConsult, claimJob, reportConsult, reportResult, sendHeartbeat, setInstalledVersion, type RobotState } from './api.js';
 import { findRepo, installedVersion, updateIfNeeded } from './atualizacao.js';
 import { consultClient, isLoggedIn, keepAlive, registerClient } from './cadastro.js';
@@ -46,6 +46,26 @@ async function showsCaixaError(page: Page): Promise<boolean> {
   return text.length < 2_000 && CAIXA_ERROR_PAGE.test(text);
 }
 
+/** Último print salvo em prints/ (sem extensão), para o índice das telas a revisar. */
+let lastPrintName = '';
+
+/** Statuses em que o robô parou numa tela que não soube resolver. */
+const REVIEW_STATUSES = new Set(['needs_review', 'failed']);
+
+/**
+ * Índice local (prints/telas-para-revisar.jsonl) das telas em que o robô parou:
+ * vira cenário novo no simulado, sempre com dados fictícios. Tem dados de
+ * cliente: fica só neste computador (a pasta prints não vai para o GitHub).
+ */
+async function noteScreenToReview(kind: 'cadastro' | 'consulta', status: string, message: string): Promise<void> {
+  if (!REVIEW_STATUSES.has(status)) {
+    return;
+  }
+
+  const line = JSON.stringify({ em: new Date().toISOString(), tipo: kind, status, mensagem: message, arquivos: lastPrintName });
+  await appendFile(path.join('prints', 'telas-para-revisar.jsonl'), `${line}\n`).catch(() => undefined);
+}
+
 async function screenshotBase64(page: Page, jobId: string): Promise<string | undefined> {
   try {
     const buffer = await page.screenshot({ fullPage: true });
@@ -55,6 +75,7 @@ async function screenshotBase64(page: Page, jobId: string): Promise<string | und
     await mkdir('prints', { recursive: true });
     await writeFile(`${name}.png`, buffer);
     await writeFile(`${name}.html`, await page.content()).catch(() => undefined);
+    lastPrintName = name;
     return buffer.toString('base64');
   } catch (error) {
     log('Não consegui tirar o print da tela', error instanceof Error ? error.message : error);
@@ -169,6 +190,7 @@ async function main(): Promise<void> {
             screenshotBase64: consultShot,
           });
           log(`Consulta (em ${Math.round((Date.now() - consultStarted) / 1000)} s): ${consultResult.status} — ${consultResult.message}`);
+          await noteScreenToReview('consulta', consultResult.status, consultResult.message);
           await keepAlive(page).catch(() => false);
           continue;
         }
@@ -200,6 +222,7 @@ async function main(): Promise<void> {
         screenshotBase64: screenshot,
       });
       log(`Resultado (em ${Math.round((Date.now() - startedAt) / 1000)} s): ${result.status} — ${result.message}`);
+      await noteScreenToReview('cadastro', result.status, result.message);
 
       // Volta ao menu para a próxima volta (e confirma se a sessão segue aberta).
       await keepAlive(page).catch(() => false);
