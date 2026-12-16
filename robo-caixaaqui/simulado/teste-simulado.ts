@@ -552,6 +552,7 @@ assert.match(consultaJa.resultado.snapshot?.informalIncomes ?? '', /CONFEITEIRO/
 assert.match(consultaJa.resultado.snapshot?.formalIncomes ?? '', /COMPROVADA/);
 assert.ok(consultaJa.resultado.snapshot?.fields.some((field) => /Comprovante Resid/i.test(field.label)), JSON.stringify(consultaJa.resultado.snapshot?.fields));
 assert.match(consultaJa.resultado.message, /Nada foi alterado/);
+assert.match(consultaJa.resultado.message, /Comprovante de residência na Caixa: 01\/2025\./);
 assert.equal(consultaJa.registro.concluido, false, 'não concluiu');
 assert.equal(consultaJa.registro.campos.rendaRemovida, undefined, 'não excluiu renda');
 assert.equal(consultaJa.registro.campos.informalRemovida, undefined);

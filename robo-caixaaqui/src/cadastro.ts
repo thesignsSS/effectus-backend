@@ -1827,7 +1827,9 @@ async function runConsult(page: Page, job: RobotJob, dialogs: string[]): Promise
     };
   }
 
-  const proof = snapshot.fields.find((field) => /Comprovante Resid/i.test(field.label));
+  // Mês e ano do comprovante são dois campos na mesma linha.
+  const proofParts = snapshot.fields.filter((field) => /Comprovante Resid/i.test(field.label)).map((field) => field.value);
+  const proof = proofParts.length > 0 ? { value: proofParts.join('/') } : null;
   const summary = [
     'O CPF já tem cadastro no CAIXA Aqui.',
     proof ? `Comprovante de residência na Caixa: ${proof.value}.` : '',
