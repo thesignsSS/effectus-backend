@@ -26,6 +26,7 @@ import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation
 import { MarketingHttpRoutes } from './app/infra/http/marketing-http.routes.js';
 import { NormativosHttpRoutes } from './app/infra/http/normativos-http.routes.js';
 import { OpenRouterEmbeddingsClient } from './app/infra/llm/openrouter-embeddings.client.js';
+import { OpenRouterNormativoQueryRewriter } from './app/infra/llm/openrouter-normativo-query.rewriter.js';
 import { extractNormativoText } from './app/infra/normativos/normativo-text-extractor.js';
 import { SupabaseNormativoStore } from './app/infra/supabase/supabase-normativo.store.js';
 import { NormativoKnowledgeService } from './app/services/normativo-knowledge.service.js';
@@ -260,6 +261,11 @@ export function buildApp(): WhatsAppController {
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
     new OpenRouterEmbeddingsClient({ apiKey: env.openRouterApiKey, baseUrl: env.openRouterBaseUrl }),
     extractNormativoText,
+    new OpenRouterNormativoQueryRewriter({
+      apiKey: env.openRouterApiKey,
+      baseUrl: env.openRouterBaseUrl,
+      model: env.openRouterModel,
+    }),
   );
   caixaRegistrationRoutes.setNormativos(
     new NormativosHttpRoutes(normativoKnowledge, profileStore, logger, 40 * 1024 * 1024),

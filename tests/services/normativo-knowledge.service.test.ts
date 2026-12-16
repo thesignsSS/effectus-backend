@@ -71,3 +71,39 @@ describe('OpenRouterEmbeddingsClient', () => {
     expect(vectors[69]).toEqual([70]);
   });
 });
+
+describe('busca com a dúvida reescrita nos termos do normativo', () => {
+  it('usa os termos reescritos na busca por palavra e junto no embedding', async () => {
+    const store = makeStore([{ similaridade: 0.4 }]);
+    const embedder = { embed: vi.fn(async () => [[1, 0]]) };
+    const service = new NormativoKnowledgeService(store, embedder, async () => '', {
+      rewrite: async () => 'prestador de serviço, plataforma digital',
+    });
+
+    const { termos } = await service.searchWithTerms('motorista de aplicativo comprova renda como?');
+
+    expect(termos).toBe('prestador de serviço, plataforma digital');
+    expect(embedder.embed).toHaveBeenCalledWith(['motorista de aplicativo comprova renda como?\nprestador de serviço, plataforma digital']);
+    expect(store.search.mock.calls[0][0].texto).toBe('prestador | serviço | plataforma | digital');
+  });
+
+  it('reescrita que falha cai na pergunta original', async () => {
+    const store = makeStore();
+    const service = new NormativoKnowledgeService(store, { embed: async () => [[1]] }, async () => '', {
+      rewrite: async () => {
+        throw new Error('fora do ar');
+      },
+    });
+
+    await service.search('espécie 41 do INSS');
+
+    expect(store.search.mock.calls[0][0].texto).toBe('espécie | 41 | inss');
+  });
+
+  it('trecho de palavra exata entra mesmo longe no sentido', async () => {
+    const store = makeStore([{ similaridade: 0.1, exato: true } as never, { similaridade: 0.1 }]);
+    const service = new NormativoKnowledgeService(store, { embed: async () => [[1]] }, async () => '');
+
+    expect(await service.search('cabeleireiro')).toHaveLength(1);
+  });
+});
