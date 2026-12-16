@@ -259,6 +259,180 @@ describe('CaixaRegistrationService', () => {
     expect(storage.download).toHaveBeenCalledOnce();
   });
 
+  it('entrou em Validação de Renda: trava, copia os documentos, preenche e destrava', async () => {
+    const store = new MemoryStore();
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, {
+      registrationData: { 'Tipo de Fonte': 'JURÍDICA', 'Renda Bruta': '3000,00', 'Nome da Fonte Pagadora': 'EMPRESA X' } as never,
+      documentKinds: { 'cnh.pdf': 'identidade', 'holerite.pdf': 'contracheque', __versao: '2' },
+      simulationValues: { propertyValue: 120000 },
+    });
+    let formData: Record<string, unknown> = { outro: 'mantém' };
+    const incomeValidationDocuments: Array<{ id: string; filename: string; displayName: string }> = [];
+    const formDataHistory: Array<Record<string, unknown>> = [];
+    const proposalStore = {
+      getById: vi.fn(async () => ({
+        id: 'p1',
+        client: { name: 'MARIA' },
+        brokerName: 'CORRETOR',
+        formData,
+        documents: [
+          { id: 'd1', displayName: 'cnh.pdf', originalFilename: 'cnh.pdf', filename: 'x1', storageLocation: 'a' },
+          { id: 'd2', displayName: 'holerite.pdf', originalFilename: 'holerite.pdf', filename: 'x2', storageLocation: 'b' },
+        ],
+        incomeValidationDocuments: [...incomeValidationDocuments],
+      })),
+      update: vi.fn(async ({ formData: next }: { formData: Record<string, unknown> }) => {
+        formData = next;
+        formDataHistory.push(next);
+        return undefined;
+      }),
+      addDocuments: vi.fn(async ({ documents }: { documents: Array<{ filename: string; originalFilename: string }> }) => {
+        documents.forEach((document, index) =>
+          incomeValidationDocuments.push({ id: `vr-${index}`, filename: document.filename, displayName: document.originalFilename }),
+        );
+      }),
+    };
+    const storage = {
+      download: vi.fn().mockResolvedValue(Buffer.from('pdf')),
+      upload: vi.fn(async (_buffer: Buffer, filename: string) => `loc/${filename}`),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      proposalStore as never,
+      storage as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+
+    await service.prefillIncomeValidation({ proposalId: 'p1', userId: 'admin-1' });
+
+    // 1ª gravação: só a marca (tela travada); 2ª: validação preenchida e marca removida.
+    expect(formDataHistory[0]).toMatchObject({ outro: 'mantém', _preenchendoValidacaoRenda: expect.any(String) });
+    expect(formData).not.toHaveProperty('_preenchendoValidacaoRenda');
+    expect(formData.outro).toBe('mantém');
+    const saved = formData.validacao_renda as Record<string, unknown>;
+    expect(saved).toMatchObject({
+      incomeType: 'Renda formal',
+      seguridadeDetails: 'RD 720,00',
+      autoFilled: true,
+      documentsByField: {
+        identity_document: [{ id: 'vr-0', name: 'cnh.pdf', source: 'proposal_copy', sourceProposalDocumentId: 'd1' }],
+        formal_income_document: [{ id: 'vr-1', name: 'holerite.pdf', source: 'proposal_copy', sourceProposalDocumentId: 'd2' }],
+      },
+    });
+    expect(String(saved.propertyValue).replace(/\s/g, ' ')).toBe('R$ 120.000,00');
+    expect(saved.autoFillNote).toContain('2 documentos da proposta foram colocados');
+    expect(proposalStore.addDocuments).toHaveBeenCalledWith(expect.objectContaining({ documentScope: 'income_validation' }));
+  });
+
+  it('abrir a validação já preenchida: tira a marca sem mexer na validação; pedido em dobro não preenche duas vezes', async () => {
+    const store = new MemoryStore();
+    const validation = {
+      autoFilled: true,
+      products: ['Conta'],
+      seguridadeDetails: '',
+      incomeType: 'Renda formal',
+      propertyValue: 'R$ 1,00',
+      downPaymentValue: 'R$ 1,00',
+      financedAmountValue: 'R$ 1,00',
+      financingInstallmentValue: 'R$ 1,00',
+      activityDescription: 'x',
+      autoFillNote: 'aviso antigo',
+    };
+    let formData: Record<string, unknown> = { validacao_renda: validation };
+    const writes: Array<Record<string, unknown>> = [];
+    let releaseSuggestion: () => void = () => undefined;
+    const proposalStore = {
+      getById: vi.fn(async () => ({ id: 'p1', client: { name: 'MARIA' }, brokerName: 'C', formData, documents: [], incomeValidationDocuments: [] })),
+      update: vi.fn(async ({ formData: next }: { formData: Record<string, unknown> }) => {
+        formData = next;
+        writes.push(next);
+        return undefined;
+      }),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      proposalStore as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+    const suggestion = vi.spyOn(service, 'getIncomeValidationSuggestion').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseSuggestion = () => resolve({ incomeType: 'Renda formal', values: {}, documents: [{ documentId: 'f', name: 'ficha', kind: 'ficha_cadastro' }] });
+        }),
+    );
+
+    // O site recebe a resposta logo que a marca está gravada, sem esperar o resto.
+    expect(await service.startIncomeValidationPrefill({ proposalId: 'p1', userId: 'corretor-1' })).toBe(true);
+    expect(formData).toHaveProperty('_preenchendoValidacaoRenda');
+    // Segundo pedido com o primeiro em andamento: não começa outro.
+    expect(await service.startIncomeValidationPrefill({ proposalId: 'p1', userId: 'admin-1' })).toBe(true);
+    expect(suggestion).toHaveBeenCalledOnce();
+
+    releaseSuggestion();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(writes).toHaveLength(2);
+    expect(formData).toEqual({ validacao_renda: validation });
+  });
+
+  it('validação finalizada não é preenchida', async () => {
+    const proposalStore = {
+      getById: vi.fn(async () => ({ id: 'p1', formData: { validacao_renda: { finalized: true } }, documents: [], incomeValidationDocuments: [] })),
+      update: vi.fn(),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      new MemoryStore(),
+      proposalStore as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+
+    expect(await service.startIncomeValidationPrefill({ proposalId: 'p1', userId: 'admin-1' })).toBe(false);
+    expect(proposalStore.update).not.toHaveBeenCalled();
+  });
+
+  it('preenchimento da validação que falha no meio tira a marca (a tela não fica travada)', async () => {
+    const store = new MemoryStore();
+    let formData: Record<string, unknown> = {};
+    const proposalStore = {
+      getById: vi.fn(async () => ({ id: 'p1', client: { name: 'MARIA' }, brokerName: 'C', formData, documents: [], incomeValidationDocuments: [] })),
+      update: vi.fn(async ({ formData: next }: { formData: Record<string, unknown> }) => {
+        formData = next;
+        return undefined;
+      }),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      proposalStore as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+    vi.spyOn(service, 'getIncomeValidationSuggestion').mockRejectedValueOnce(new Error('caiu'));
+
+    await service.prefillIncomeValidation({ proposalId: 'p1', userId: 'admin-1' });
+
+    expect(proposalStore.update).toHaveBeenCalledTimes(2);
+    expect(formData).not.toHaveProperty('_preenchendoValidacaoRenda');
+  });
+
   it('validação de renda sem valores guardados: lê o espelho na hora e guarda', async () => {
     const store = new MemoryStore();
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });

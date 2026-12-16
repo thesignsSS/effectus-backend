@@ -383,6 +383,15 @@ export class CaixaRegistrationHttpRoutes {
       return;
     }
 
+    if (method === 'POST' && action === 'income-validation') {
+      // Abriu a validação (admin ou corretor da proposta): o servidor completa o que estiver vazio.
+      const userId = requiredParam(requestUrl, 'brokerUserId');
+      await this.canSeeProposal(userId, proposalId);
+      const filling = await this.service.startIncomeValidationPrefill({ proposalId, userId });
+      sendJson(response, 200, { ok: true, filling });
+      return;
+    }
+
     if (method === 'GET' && action === 'income-validation') {
       // Validação de renda (admin ou corretor da proposta): tipo de renda e onde vai cada documento.
       const userId = requiredParam(requestUrl, 'brokerUserId');
