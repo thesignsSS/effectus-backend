@@ -357,6 +357,54 @@ describe('CaixaRegistrationService', () => {
     expect((await store.getByProposalId('p2'))?.status).not.toBe('failed');
   });
 
+  it('documento novo: relê sozinho quando havia pendência, sem mexer no que o admin editou', async () => {
+    const store = new MemoryStore();
+    const { service, notificationService } = buildService(store);
+    const reextract = vi.spyOn(service, 'reextract').mockResolvedValue({} as never);
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+
+    // Sem pendência e sem faltar dado: nada a fazer.
+    await store.update(job.id, { status: 'needs_review', documentIssues: [] });
+    expect(await service.rereadAfterNewDocuments({ proposalId: 'p1', userId: 'corretor-1' })).toBe('skipped');
+
+    // Na fila do robô: não mexe.
+    await store.update(job.id, { status: 'queued', documentIssues: ['Comprovante de endereço: não encontrei.'] });
+    expect(await service.rereadAfterNewDocuments({ proposalId: 'p1', userId: 'corretor-1' })).toBe('skipped');
+
+    await store.update(job.id, { status: 'needs_review' });
+    expect(await service.rereadAfterNewDocuments({ proposalId: 'p1', userId: 'corretor-1' })).toBe('reread');
+    expect(reextract).toHaveBeenCalledWith({ proposalId: 'p1', adminUserId: 'corretor-1' });
+
+    // Admin editou os dados: só avisa os admins.
+    reextract.mockClear();
+    await store.update(job.id, { status: 'missing_data' });
+    await service.updateData({ proposalId: 'p1', data: { 'Nome do Pai': 'JOSE' }, sendToRobot: false });
+    expect((await store.getByProposalId('p1'))?.editedByAdmin).toBe(true);
+    expect(await service.rereadAfterNewDocuments({ proposalId: 'p1', userId: 'corretor-1' })).toBe('admin_notified');
+    expect(reextract).not.toHaveBeenCalled();
+    expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Cadastro CAIXA: documento novo na proposta' }),
+    );
+  });
+
+  it('documento novo: junta anexos seguidos numa releitura só', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new MemoryStore();
+      const { service } = buildService(store);
+      const reread = vi.spyOn(service, 'rereadAfterNewDocuments').mockResolvedValue('reread');
+      service.onDocumentsAdded({ proposalId: 'p1', userId: 'c' });
+      await vi.advanceTimersByTimeAsync(60_000);
+      service.onDocumentsAdded({ proposalId: 'p1', userId: 'c' });
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(reread).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(reread).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('guarda os documentos que faltam e avisa o corretor no sino', async () => {
     const store = new MemoryStore();
     const extractor = {

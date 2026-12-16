@@ -28,6 +28,7 @@ import { ChatRealtimeGateway } from './chat-realtime.gateway.js';
 import { WebQrCodePresenter } from '../qrcode/web-qr-code.presenter.js';
 import { CaixaRegistrationHttpRoutes } from './caixa-registration-http.routes.js';
 import type { CaixaAgreementLetterService } from '../../services/caixa-agreement-letter.service.js';
+import type { CaixaRegistrationService } from '../../services/caixa-registration.service.js';
 import {
   FormSubmissionDocument,
   FormSubmissionInput,
@@ -96,6 +97,8 @@ export class FormSubmissionHttpServer {
     private readonly logger: Logger,
     private readonly caixaRegistrationRoutes?: CaixaRegistrationHttpRoutes,
     private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'onDocumentsAdded' | 'onDocumentRenamed'>,
+    /** Documento novo: o cadastro CAIXA relê se havia documento pendente. */
+    private readonly caixaRegistration?: Pick<CaixaRegistrationService, 'onDocumentsAdded'>,
   ) {}
 
   start(): void {
@@ -2620,6 +2623,10 @@ export class FormSubmissionHttpServer {
           buffer: Buffer.from(documents[index].contentBase64, 'base64'),
         }));
         setImmediate(() => void this.agreementLetter?.onDocumentsAdded(proposalId, added));
+      }
+
+      if (documentScope === 'proposal' || documentScope === 'income_validation') {
+        this.caixaRegistration?.onDocumentsAdded({ proposalId, userId: brokerUserId });
       }
 
       this.sendJson(response, 201, {
