@@ -59,6 +59,13 @@ class MemoryStore implements CaixaRegistrationStore {
     Object.assign(job, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
     return job;
   }
+  async claimNextConsult() {
+    const job = [...this.jobs.values()].find((item) => item.caixaConsult?.status === 'queued');
+    return job?.caixaConsult
+      ? this.update(job.id, { caixaConsult: { ...job.caixaConsult, status: 'running', startedAt: new Date().toISOString() } })
+      : null;
+  }
+
   async claimNextQueued(canRun?: (job: CaixaRegistrationJob) => Promise<boolean>) {
     for (const job of this.jobs.filter((item) => item.status === 'queued')) {
       if (canRun && !(await canRun(job))) continue;
@@ -462,6 +469,46 @@ describe('CaixaRegistrationService', () => {
     const cleared = await service.updateData({ proposalId: 'p1', data: { 'Alertas do Cadastro': '' }, sendToRobot: false });
     expect(checker).not.toHaveBeenCalled();
     expect(cleared.missingFields.some((item) => item.startsWith('Conferir:'))).toBe(false);
+  });
+
+  it('consulta no CAIXA Aqui: pede, o robô pega, devolve o que leu (sem mexer no cadastro)', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'needs_review' });
+
+    const requested = await service.requestConsult({ proposalId: 'p1', adminUserId: 'admin-1' });
+    expect(requested.caixaConsult?.status).toBe('queued');
+    expect(requested.status).toBe('needs_review');
+    // Pedir de novo enquanto está na fila não cria outra consulta.
+    expect((await service.requestConsult({ proposalId: 'p1', adminUserId: 'admin-1' })).caixaConsult?.requestedAt).toBe(requested.caixaConsult?.requestedAt);
+
+    const claimed = await service.claimConsultForRobot();
+    expect(claimed?.clientCpf).toBe('52998224725');
+    expect(await service.claimConsultForRobot()).toBeNull();
+
+    const lost = await service.reportConsultResult({ jobId: job.id, status: 'session_lost', message: '' });
+    expect(lost.caixaConsult?.status).toBe('queued');
+    await service.claimConsultForRobot();
+
+    const done = await service.reportConsultResult({
+      jobId: job.id,
+      status: 'completed',
+      message: 'O CPF já tem cadastro no CAIXA Aqui. Nada foi alterado.',
+      snapshot: { prefilled: true, informalIncomes: 'CONFEITEIRO(A)' },
+    });
+    expect(done.caixaConsult).toMatchObject({ status: 'done', result: 'completed' });
+    expect(done.status).toBe('needs_review');
+  });
+
+  it('não consulta sem CPF nem com o robô no meio do cadastro', async () => {
+    const store = new MemoryStore();
+    const { service } = buildService(store);
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'missing_data' });
+    await expect(service.requestConsult({ proposalId: 'p1', adminUserId: 'a' })).rejects.toThrow(/CPF/);
+    await store.update(job.id, { status: 'running', clientCpf: '52998224725' });
+    await expect(service.requestConsult({ proposalId: 'p1', adminUserId: 'a' })).rejects.toThrow(/Espere/);
   });
 
   it('volta para a fila quando o admin completa os dados que faltavam', async () => {

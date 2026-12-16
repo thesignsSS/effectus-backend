@@ -1,8 +1,9 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { claimJob, reportResult, sendHeartbeat, type RobotState } from './api.js';
-import { isLoggedIn, keepAlive, registerClient } from './cadastro.js';
+import { claimConsult, claimJob, reportConsult, reportResult, sendHeartbeat, setInstalledVersion, type RobotState } from './api.js';
+import { findRepo, installedVersion, updateIfNeeded } from './atualizacao.js';
+import { consultClient, isLoggedIn, keepAlive, registerClient } from './cadastro.js';
 import { CAIXA_BASE_URL, config, ROBOT_VERSION } from './config.js';
 import { runLiveView } from './live.js';
 import { runSiopiLoop } from './siopi.js';
@@ -69,6 +70,11 @@ async function main(): Promise<void> {
   let stopping = false;
   let busy = false;
   let lastErrorReload = 0;
+  // Atualização automática: confere a main logo que fica parado e depois de tempos em tempos.
+  const updateRepo = findRepo(process.cwd(), config.updateRepo);
+  let lastUpdateCheck = 0;
+  setInstalledVersion(await installedVersion(process.cwd()));
+  log(updateRepo ? `Atualização automática ligada (pela main de ${updateRepo}).` : 'Atualização automática desligada.');
 
   const reportState = async (state: RobotState, message: string | null) => {
     try {
@@ -120,6 +126,52 @@ async function main(): Promise<void> {
       const job = await claimJob();
 
       if (!job) {
+        // Sem cadastro na fila: consulta pedida no site (só lê o CAIXA Aqui, não altera nada).
+        const consult = await claimConsult().catch((error) => {
+          log('Servidor não respondeu à busca de consultas', error instanceof Error ? error.message : error);
+          return null;
+        });
+
+        if (consult) {
+          const consultStarted = Date.now();
+          log(`Consultando ${consult.clientName} no CAIXA Aqui (pedido ${consult.id}).`);
+          busy = true;
+          await reportState('busy', `Consultando ${consult.clientName}`);
+          const consultResult = await consultClient(page, consult).finally(() => {
+            busy = false;
+          });
+          const consultShot = await screenshotBase64(page, `consulta_${consult.id}`);
+          lastActivity = Date.now();
+          await reportConsult({
+            jobId: consult.id,
+            status: consultResult.status,
+            message: consultResult.message,
+            snapshot: consultResult.snapshot,
+            screenshotBase64: consultShot,
+          });
+          log(`Consulta (em ${Math.round((Date.now() - consultStarted) / 1000)} s): ${consultResult.status} — ${consultResult.message}`);
+          await keepAlive(page).catch(() => false);
+          continue;
+        }
+
+        if (updateRepo && Date.now() - lastUpdateCheck > config.updateCheckMs) {
+          lastUpdateCheck = Date.now();
+          const updated = await updateIfNeeded({ robotDir: process.cwd(), repoDir: updateRepo }).catch((error) => {
+            log('Não consegui conferir se há robô novo', error instanceof Error ? error.message : error);
+            return null;
+          });
+
+          if (updated) {
+            // Fecha com calma (o perfil do navegador guarda a sessão do CAIXA Aqui) e o
+            // iniciar-robo.bat abre de novo, já com o código novo.
+            log(`Robô atualizado para a versão ${updated.slice(0, 7)}. Reiniciando...`);
+            stopping = true;
+            await reportState('logged_out', 'Robô reiniciando para atualizar; volta em cerca de 1 minuto.');
+            await context.close().catch(() => undefined);
+            process.exit(0);
+          }
+        }
+
         if (Date.now() - lastActivity > config.keepAliveMs) {
           const stillLogged = await keepAlive(page);
           lastActivity = Date.now();

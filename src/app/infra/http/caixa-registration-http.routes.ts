@@ -2,7 +2,9 @@ import { CAIXA_FIELD_OPTIONS, CAIXA_OCCUPATION_OPTIONS } from '../../domain/cons
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import {
+  CAIXA_CONSULT_RESULT_STATUSES,
   CAIXA_ROBOT_RESULT_STATUSES,
+  CaixaConsultResultStatus,
   CaixaRegistrationJob,
   CaixaRobotResultStatus,
   CaixaRobotState,
@@ -40,8 +42,9 @@ class HttpError extends Error {
   }
 }
 
-const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot|remove-person|itbi))?$/;
+const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot|remove-person|itbi|consult))?$/;
 const ROBOT_RESULT_ROUTE = /^\/api\/caixa-robot\/jobs\/([^/]+)\/result$/;
+const ROBOT_CONSULT_RESULT_ROUTE = /^\/api\/caixa-robot\/consult\/([^/]+)\/result$/;
 const ROBOT_STATES: CaixaRobotState[] = ['ready', 'busy', 'logged_out'];
 
 /**
@@ -134,6 +137,7 @@ export class CaixaRegistrationHttpRoutes {
         (pathname === '/api/caixa-robot/heartbeat' ||
           pathname === '/api/caixa-robot/claim' ||
           pathname === '/api/caixa-robot/live/sync')) ||
+      (method === 'POST' && (pathname === '/api/caixa-robot/consult/claim' || ROBOT_CONSULT_RESULT_ROUTE.test(pathname))) ||
       (method === 'POST' && ROBOT_RESULT_ROUTE.test(pathname));
     const isSiteRoute =
       PROPOSAL_ROUTE.test(pathname) ||
@@ -222,6 +226,35 @@ export class CaixaRegistrationHttpRoutes {
         // Com cônjuge / 2º proponente, vai a pessoa da vez (o principal primeiro).
         job: job ? caixaRobotView(job) : null,
       });
+      return;
+    }
+
+    // Consulta no CAIXA Aqui (só leitura), pedida no site.
+    if (requestUrl.pathname === '/api/caixa-robot/consult/claim') {
+      sendJson(response, 200, { ok: true, job: await this.service.claimConsultForRobot() });
+      return;
+    }
+
+    const consultId = requestUrl.pathname.match(ROBOT_CONSULT_RESULT_ROUTE)?.[1];
+
+    if (consultId) {
+      const consultStatus = body.status;
+
+      if (
+        typeof consultStatus !== 'string' ||
+        !CAIXA_CONSULT_RESULT_STATUSES.includes(consultStatus as CaixaConsultResultStatus)
+      ) {
+        throw new HttpError(400, 'Campo inválido: status');
+      }
+
+      await this.service.reportConsultResult({
+        jobId: consultId,
+        status: consultStatus as CaixaConsultResultStatus,
+        message: optionalString(body.message) ?? '',
+        snapshot: body.snapshot,
+        screenshotBase64: optionalString(body.screenshotBase64) ?? undefined,
+      });
+      sendJson(response, 200, { ok: true });
       return;
     }
 
@@ -352,7 +385,7 @@ export class CaixaRegistrationHttpRoutes {
 
     if (method === 'GET' && action === 'screenshot') {
       await this.requireAdmin(requiredParam(requestUrl, 'brokerUserId'));
-      const screenshot = await this.service.getScreenshot(proposalId);
+      const screenshot = await this.service.getScreenshot(proposalId, requestUrl.searchParams.get('consulta') === '1');
 
       if (!screenshot) {
         throw new HttpError(404, 'Print não encontrado');
@@ -398,6 +431,12 @@ export class CaixaRegistrationHttpRoutes {
       }
 
       const job = await this.service.removePerson({ proposalId, person: body.person });
+      sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
+      return;
+    }
+
+    if (method === 'POST' && action === 'consult') {
+      const job = await this.service.requestConsult({ proposalId, adminUserId });
       sendJson(response, 200, { ok: true, registration: serializeJob(job, true) });
       return;
     }
@@ -523,6 +562,9 @@ function serializeJob(job: CaixaRegistrationJob, isAdmin: boolean) {
       completed: person.completed,
     })),
     currentPerson: job.currentPerson,
+    caixaConsult: job.caixaConsult
+      ? { ...job.caixaConsult, hasScreenshot: Boolean(job.caixaConsult.screenshotPath), screenshotPath: undefined }
+      : null,
     extractionEngine: job.extractionEngine,
     resultMessage: job.resultMessage,
     hasScreenshot: Boolean(job.screenshotPath),

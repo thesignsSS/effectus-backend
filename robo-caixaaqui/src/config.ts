@@ -22,4 +22,7 @@ export const config = {
   keepAliveMs: Math.max(1, Number(process.env.KEEPALIVE_MINUTES ?? 4)) * 60 * 1000,
   browserChannel: process.env.BROWSER_CHANNEL?.trim() || 'chrome',
   profileDir: process.env.PROFILE_DIR?.trim() || './perfil-navegador',
+  /** Clone do effectus-backend para a atualização automática ("desligado" desliga). */
+  updateRepo: process.env.ROBO_ATUALIZAR_REPO,
+  updateCheckMs: Math.max(2, Number(process.env.ROBO_ATUALIZAR_MINUTOS ?? 10)) * 60 * 1000,
 };

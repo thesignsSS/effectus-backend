@@ -11,6 +11,7 @@ import {
   isForeignIdentityCard,
   isIdentityCard,
   isRecentProof,
+  consultClient,
   registerClient,
   setCepFinderForTests,
   toCaixaName,
@@ -529,5 +530,35 @@ assert.equal(toMoney("0,00"), "0,00");
   assert.match(semCep.resultado.message, /o CAIXA Aqui não encontrou o CEP 99999-999 na base dela \("CEP não localizado"\) e não achei nos Correios/);
   assert.doesNotMatch(semCep.resultado.message, /Digite um CEP|seta/);
 }
+
+// Consulta no CAIXA Aqui (só leitura): lê o que a Caixa tem, avança pela seta, não altera nada.
+async function consultar(cenario: Cenario) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  const context = await browser.newContext();
+  const registro = await instalarCaixaSimulado(context, cenario);
+  const page = await context.newPage();
+  await page.goto('https://caixaaqui.caixa.gov.br/caixaaqui/CaixaAquiController');
+  const resultado = await consultClient(page, job());
+  await browser.close();
+  console.log(`consulta ${cenario}:`, resultado.status, '-', resultado.message);
+  return { resultado, registro };
+}
+
+const consultaJa = await consultar('ja_cadastrado_informal');
+assert.equal(consultaJa.resultado.status, 'completed', consultaJa.resultado.message);
+assert.equal(consultaJa.resultado.snapshot?.prefilled, true);
+assert.ok((consultaJa.resultado.snapshot?.partsRead ?? 0) >= 2, 'avançou pela seta até as rendas');
+assert.match(consultaJa.resultado.snapshot?.informalIncomes ?? '', /CONFEITEIRO/);
+assert.match(consultaJa.resultado.snapshot?.formalIncomes ?? '', /COMPROVADA/);
+assert.ok(consultaJa.resultado.snapshot?.fields.some((field) => /Comprovante Resid/i.test(field.label)), JSON.stringify(consultaJa.resultado.snapshot?.fields));
+assert.match(consultaJa.resultado.message, /Nada foi alterado/);
+assert.equal(consultaJa.registro.concluido, false, 'não concluiu');
+assert.equal(consultaJa.registro.campos.rendaRemovida, undefined, 'não excluiu renda');
+assert.equal(consultaJa.registro.campos.informalRemovida, undefined);
+assert.equal(consultaJa.registro.rendaSalva, false);
+
+const consultaNovo = await consultar('novo');
+assert.equal(consultaNovo.resultado.status, 'not_registered', consultaNovo.resultado.message);
+assert.equal(consultaNovo.registro.concluido, false);
 
 console.log('\nTodos os cenários simulados passaram.');
