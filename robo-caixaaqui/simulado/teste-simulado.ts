@@ -219,6 +219,19 @@ assert.doesNotMatch(semRendaInformal.resultado.message, /possui renda ativa/);
 assert.match(semRendaInformal.resultado.message, /renda informal que já estava cadastrada/);
 assert.doesNotMatch(semRendaInformal.resultado.message, /cadastrei a renda nova/);
 
+// PROP-598 na tela real: a renda informal só aparece depois da Renda Formal. A Caixa recusa
+// "Sem Renda" porque o CPF tem renda ativa: não é erro, o robô segue e conclui.
+const rendaAtiva = await rodar('ja_cadastrado_renda_ativa', false, {
+  ...dados,
+  'Característica da Renda': 'SEM RENDA',
+  'Renda Bruta': '',
+  'Renda Líquida': '',
+  'Data do Comprovante de Renda': '',
+});
+assert.equal(rendaAtiva.resultado.status, 'completed', rendaAtiva.resultado.message);
+assert.equal(rendaAtiva.registro.concluido, true);
+assert.match(rendaAtiva.resultado.message, /não marquei "Sem Renda" na Renda Formal porque o CPF já tem renda ativa/);
+
 assert.equal((await rodar('sessao_cai_no_formulario', false)).resultado.status, 'session_lost');
 
 const ambiguo = await rodar('novo', false, { ...dados, 'Estado Civil': 'CASADO (A)' });
