@@ -558,6 +558,19 @@ assert.equal(consultaJa.registro.campos.rendaRemovida, undefined, 'não excluiu 
 assert.equal(consultaJa.registro.campos.informalRemovida, undefined);
 assert.equal(consultaJa.registro.rendaSalva, false);
 
+// A Caixa exige o tipo de logradouro (vazio no cadastro dela) para sair da parte 1:
+// o robô escolhe só na tela, chega nas rendas e não salva nada.
+const consultaTrava = await consultar('ja_cadastrado_sem_tipo_logradouro');
+assert.equal(consultaTrava.resultado.status, 'completed', consultaTrava.resultado.message);
+assert.equal(consultaTrava.resultado.snapshot?.stoppedReason, null, consultaTrava.resultado.message);
+assert.deepEqual(consultaTrava.resultado.snapshot?.chosenOnScreen, [{ label: 'Endereço', value: 'RUA' }]);
+assert.match(consultaTrava.resultado.snapshot?.informalIncomes ?? '', /CONFEITEIRO/);
+assert.match(consultaTrava.resultado.message, /escolhi só na tela \(não salvei\): Endereço = RUA/);
+assert.match(consultaTrava.resultado.message, /Comprovante de residência na Caixa: 11\/2026\./);
+assert.equal(consultaTrava.registro.concluido, false);
+assert.equal(consultaTrava.registro.rendaSalva, false);
+assert.equal(consultaTrava.registro.campos.rendaRemovida, undefined);
+
 const consultaNovo = await consultar('novo');
 assert.equal(consultaNovo.resultado.status, 'not_registered', consultaNovo.resultado.message);
 assert.equal(consultaNovo.registro.concluido, false);

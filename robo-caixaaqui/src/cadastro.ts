@@ -1647,7 +1647,60 @@ export interface ConsultSnapshot {
   partsRead: number;
   /** Por que parou antes do fim (ex.: a Caixa não deixou avançar). */
   stoppedReason: string | null;
+  /**
+   * Listas que estavam vazias e a Caixa exigiu para avançar: o robô escolheu uma
+   * opção só na tela (nada foi salvo), para conseguir chegar nas rendas.
+   */
+  chosenOnScreen?: Array<{ label: string; value: string }>;
 }
+
+/** A Caixa não deixa avançar porque falta escolher/preencher um campo. */
+const REQUIRED_FIELD_DIALOG = /selecione|informe|preencha|obrigat|escolha/i;
+
+/**
+ * Marca as listas vazias e visíveis da parte atual que a mensagem da Caixa pede
+ * (ou todas, se a mensagem não ajudar), com a opção a escolher. Roda na página.
+ * Só listas: texto nunca é inventado.
+ */
+const MARK_EMPTY_SELECTS = (message: string) => {
+  const normalize = (text: string) =>
+    text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const words = normalize(message)
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length > 3 && !/^(selecione|informe|preencha|campo|obrigatorio|escolha|favor)$/.test(word));
+  const selects = (Array.from(document.querySelectorAll('select')) as HTMLSelectElement[]).filter(
+    (select) =>
+      select.offsetParent !== null &&
+      !select.disabled &&
+      (select.selectedIndex < 0 || !select.value || select.selectedIndex === 0 && !select.options[0]?.text.trim()) &&
+      Array.from(select.options).some((option) => option.value && option.text.trim()),
+  );
+  const labelOf = (select: HTMLSelectElement) => {
+    const row = select.closest('tr');
+    return (row?.cells[0]?.innerText ?? select.name ?? '').replace(/\s+/g, ' ').trim();
+  };
+  const scored = selects.map((select) => {
+    const hay = normalize([select.name, select.id, select.title, labelOf(select)].join(' '));
+    return { select, score: words.filter((word) => hay.includes(word) || (word.length >= 6 && hay.includes(word.slice(0, 3)))).length };
+  });
+  const best = Math.max(0, ...scored.map((item) => item.score));
+  const chosen = best > 0 ? scored.filter((item) => item.score === best) : scored;
+
+  return chosen.map(({ select }, index) => {
+    // Opção: a que já aparece no texto da mesma linha (ex.: "RUA" de "RUA B"), senão a primeira.
+    const rowText = normalize(
+      Array.from(select.closest('tr')?.querySelectorAll('input') ?? [])
+        .map((input) => (input as HTMLInputElement).value)
+        .join(' '),
+    );
+    const options = Array.from(select.options).filter((option) => option.value && option.text.trim());
+    const option =
+      options.find((item) => rowText && new RegExp(`(^|\\s)${normalize(item.text.trim())}(\\s|$)`).test(rowText)) ??
+      options[0]!;
+    select.setAttribute('data-robo', `destravar#${index}`);
+    return { selector: `[data-robo="destravar#${index}"]`, value: option.value, label: labelOf(select), text: option.text.trim() };
+  });
+};
 
 export interface ConsultResult {
   status: 'completed' | 'not_registered' | 'blocked' | 'needs_review' | 'session_lost';
@@ -1808,9 +1861,39 @@ async function runConsult(page: Page, job: RobotJob, dialogs: string[]): Promise
     }
 
     const before = await bodyText(page);
-    const dialogsBefore = dialogs.length;
+    let dialogsBefore = dialogs.length;
     await clickAndWait(page, '[data-robo="proxima-parte"]');
     await ensureLoggedIn(page);
+
+    // A Caixa pediu uma lista que está vazia no cadastro dela: escolhe uma opção
+    // só na tela (não salva nada) e tenta a seta de novo, até 3 vezes.
+    for (let attempt = 0; attempt < 3 && (await bodyText(page)) === before; attempt += 1) {
+      const message = dialogs.slice(dialogsBefore).join(' / ');
+
+      if (!REQUIRED_FIELD_DIALOG.test(message)) {
+        break;
+      }
+
+      const picks = await page.evaluate(MARK_EMPTY_SELECTS, message).catch(() => []);
+
+      if (picks.length === 0) {
+        break;
+      }
+
+      for (const pick of picks) {
+        await page.locator(pick.selector).selectOption(pick.value).catch(() => undefined);
+        await settle(page);
+        (snapshot.chosenOnScreen ??= []).push({ label: pick.label || 'campo', value: pick.text });
+      }
+
+      if (!(await markNextArrow(page))) {
+        break;
+      }
+
+      dialogsBefore = dialogs.length;
+      await clickAndWait(page, '[data-robo="proxima-parte"]');
+      await ensureLoggedIn(page);
+    }
 
     if ((await bodyText(page)) === before) {
       const reason = dialogs.slice(dialogsBefore).join(' / ');
@@ -1841,6 +1924,9 @@ async function runConsult(page: Page, job: RobotJob, dialogs: string[]): Promise
           snapshot.informalIncomes ? 'Tem renda informal cadastrada.' : 'Sem renda informal cadastrada.',
         ]),
     snapshot.stoppedReason ? `Parei antes do fim: ${snapshot.stoppedReason}.` : '',
+    snapshot.chosenOnScreen?.length
+      ? `Para avançar, escolhi só na tela (não salvei): ${snapshot.chosenOnScreen.map((item) => `${item.label} = ${item.value}`).join('; ')}. Esse campo está vazio no cadastro da Caixa.`
+      : '',
     'Nada foi alterado.',
   ]
     .filter(Boolean)

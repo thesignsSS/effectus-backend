@@ -26,7 +26,9 @@ export type Cenario =
   /** Residência antiga e renda INFORMAL já cadastrada (PROP-598): fica como está. */
   | 'ja_cadastrado_informal'
   /** Como a tela real da PROP-598: a renda ativa (informal) não aparece na parte da Renda Formal. */
-  | 'ja_cadastrado_renda_ativa';
+  | 'ja_cadastrado_renda_ativa'
+  /** Cadastro antigo sem "tipo de logradouro": a Caixa não deixa avançar da parte 1 sem ele. */
+  | 'ja_cadastrado_sem_tipo_logradouro';
 
 const hoje = new Date();
 const MES_ATUAL = String(hoje.getMonth() + 1).padStart(2, '0');
@@ -150,7 +152,7 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
   <table><tr><th class="titulo" colspan="2">Telefone</th></tr>
     <tr><td>Telefone Celular</td><td><input name="ddd" size="2"> <input name="cel"></td></tr></table>
   <table><tr><th class="titulo">E-mail</th></tr><tr><td><input name="email"></td></tr></table>
-  <a href="#" onclick="document.forms[0].submit(); return false;"><img alt="" src="${BASE}/img/seta_direita.png" width="20" height="30"></a>
+  <a href="#" onclick="if (window.exigeTipoLog && !document.forms[0].tipoLog.value) { alert('Selecione o tipo de logradouro.'); return false; } document.forms[0].submit(); return false;"><img alt="" src="${BASE}/img/seta_direita.png" width="20" height="30"></a>
   </form>
   <script>
     function carregaCidades(uf, alvo) {
@@ -343,6 +345,10 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte1(true, 'nao', ['01', '2025']));
         }
 
+        if (cenario === 'ja_cadastrado_sem_tipo_logradouro') {
+          return html(parte1(true, 'nao', ['11', '2026']).replace('<form', '<script>window.exigeTipoLog = true;</script><form'));
+        }
+
         return html(parte1(cenario === 'ja_cadastrado', cenario === 'postback_documento' ? 'envia' : 'nao'));
       case '/postback':
         registro.campos.postbacks = String(Number(registro.campos.postbacks ?? 0) + 1);
@@ -372,7 +378,7 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte2().replace('<form', '<script>window.rendaAtiva = true;</script><form'));
         }
 
-        if (cenario === 'ja_cadastrado_informal') {
+        if (cenario === 'ja_cadastrado_informal' || cenario === 'ja_cadastrado_sem_tipo_logradouro') {
           return html(parte2(rendaExistente('6/2026'), rendaInformalExistente));
         }
 
