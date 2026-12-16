@@ -327,6 +327,11 @@ describe('CaixaRegistrationService', () => {
     expect(String(saved.propertyValue).replace(/\s/g, ' ')).toBe('R$ 120.000,00');
     expect(saved.autoFillNote).toContain('2 documentos da proposta foram colocados');
     expect(proposalStore.addDocuments).toHaveBeenCalledWith(expect.objectContaining({ documentScope: 'income_validation' }));
+
+    // Sala dos agentes: o validador de renda conta o que fez hoje.
+    const { validation } = await service.getAgentActivity();
+    expect(validation).toMatchObject({ filling: [], doneToday: 1, failedToday: 0 });
+    expect(validation.recent[0]).toMatchObject({ proposalId: 'p1', documents: 2, failed: false });
   });
 
   it('abrir a validação já preenchida: tira a marca sem mexer na validação; pedido em dobro não preenche duas vezes', async () => {
@@ -431,6 +436,7 @@ describe('CaixaRegistrationService', () => {
 
     expect(proposalStore.update).toHaveBeenCalledTimes(2);
     expect(formData).not.toHaveProperty('_preenchendoValidacaoRenda');
+    expect((await service.getAgentActivity()).validation).toMatchObject({ filling: [], doneToday: 0, failedToday: 1 });
   });
 
   it('validação de renda sem valores guardados: lê o espelho na hora e guarda', async () => {
@@ -590,6 +596,7 @@ describe('CaixaRegistrationService', () => {
     expect(activity.running).toMatchObject({ clientName: 'BRUNO SILVA', person: 'Proponente principal' });
     expect(activity.counts).toMatchObject({ queued: 1, doneToday: 1 });
     expect(activity.recent).toHaveLength(4);
+    expect(activity.validation).toEqual({ filling: [], doneToday: 0, failedToday: 0, recent: [] });
   });
 
   it('pedido preso em "Lendo documentos" (servidor reiniciou) vira falha com aviso', async () => {
