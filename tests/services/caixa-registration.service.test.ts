@@ -219,6 +219,87 @@ describe('CaixaRegistrationService', () => {
     expect(notificationService.notifyAdminsAboutCaixaRegistration).not.toHaveBeenCalled();
   });
 
+  it('validação de renda: documento lido antes, com nome sem pista, é lido na hora e classificado pelo texto', async () => {
+    const store = new MemoryStore();
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { simulationValues: { propertyValue: 1 } });
+    const proposal = {
+      id: 'p1',
+      client: { name: 'MARIA' },
+      brokerName: 'CORRETOR',
+      documents: [
+        { id: 'd1', displayName: 'IMG_9.jpg', originalFilename: 'IMG_9.jpg', filename: 'x1', storageLocation: 'a' },
+        { id: 'd2', displayName: 'rg.jpg', originalFilename: 'rg.jpg', filename: 'x2', storageLocation: 'b' },
+      ],
+      incomeValidationDocuments: [],
+    };
+    const storage = { download: vi.fn().mockResolvedValue(Buffer.from('img')) };
+    const extract = {
+      execute: vi.fn().mockResolvedValue({ text: 'EMPRESA FICTICIA Total de vencimentos 3.000,00 Líquido a receber 2.500,00', confidence: 1, visionInputs: [] }),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      { getById: vi.fn().mockResolvedValue(proposal) } as never,
+      storage as never,
+      extract as never,
+      {} as never,
+      {} as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+
+    const suggestion = await service.getIncomeValidationSuggestion({ proposalId: 'p1', userId: 'corretor-1' });
+    expect(suggestion.documents.map((document) => document.kind)).toEqual(['contracheque', 'identidade']);
+    // Só o de nome sem pista foi lido.
+    expect(storage.download).toHaveBeenCalledExactlyOnceWith('a');
+    expect((await store.getById(job.id))!.documentKinds).toEqual({ 'IMG_9.jpg': 'contracheque' });
+
+    // Na próxima vez usa o tipo guardado.
+    await service.getIncomeValidationSuggestion({ proposalId: 'p1', userId: 'corretor-1' });
+    expect(storage.download).toHaveBeenCalledOnce();
+  });
+
+  it('validação de renda sem valores guardados: lê o espelho na hora e guarda', async () => {
+    const store = new MemoryStore();
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    const proposal = {
+      id: 'p1',
+      client: { name: 'MARIA' },
+      brokerName: 'CORRETOR',
+      documents: [
+        { id: 'd1', displayName: 'rg.jpg', originalFilename: 'rg.jpg', filename: 'x1', storageLocation: 'a' },
+        { id: 'd2', displayName: 'Espelho proposta.pdf', originalFilename: 'espelho.pdf', filename: 'x2', storageLocation: 'b' },
+      ],
+      incomeValidationDocuments: [],
+    };
+    const storage = { download: vi.fn().mockResolvedValue(Buffer.from('pdf')) };
+    const extract = { execute: vi.fn().mockResolvedValue({ text: 'Valor de compra e venda R$ 200.000,00', confidence: 1, visionInputs: [] }) };
+    const reader = { read: vi.fn().mockResolvedValue({ financedAmountValue: 160000 }) };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      { getById: vi.fn().mockResolvedValue(proposal) } as never,
+      storage as never,
+      extract as never,
+      {} as never,
+      {} as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      undefined,
+      undefined,
+      reader,
+    );
+
+    const suggestion = await service.getIncomeValidationSuggestion({ proposalId: 'p1', userId: 'corretor-1' });
+    expect(storage.download).toHaveBeenCalledExactlyOnceWith('b');
+    expect(suggestion.values).toEqual({ propertyValue: 200000, financedAmountValue: 160000 });
+    expect(suggestion.documents.map((document) => document.kind)).toEqual(['identidade', 'simulacao']);
+    expect((await store.getById(job.id))!.simulationValues).toEqual({ propertyValue: 200000, financedAmountValue: 160000 });
+
+    // Na próxima vez usa o que guardou, sem ler de novo.
+    await service.getIncomeValidationSuggestion({ proposalId: 'p1', userId: 'corretor-1' });
+    expect(storage.download).toHaveBeenCalledOnce();
+  });
+
   it('cadastro concluído: guarda a ficha cadastro (PDF da tela final) na proposta', async () => {
     const store = new MemoryStore();
     const { service, storage, proposalStore } = buildService(store);
@@ -463,6 +544,7 @@ describe('CaixaRegistrationService', () => {
     const proposalStore = {
       getById: vi.fn(async () => ({
         id: 'p1',
+        client: { name: 'MARIA' },
         documents: [
           { id: 'd1', displayName: 'IMG_1.jpg', originalFilename: 'IMG_1.jpg', filename: 'x1' },
           { id: 'd2', displayName: 'extrato 6 meses.pdf', originalFilename: 'extrato.pdf', filename: 'x2' },

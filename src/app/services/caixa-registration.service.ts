@@ -1432,7 +1432,39 @@ export class CaixaRegistrationService {
     }
 
     const job = await this.store.getByProposalId(input.proposalId);
-    const kinds = job?.documentKinds ?? {};
+    const who = { clientName: proposal.client.name, brokerName: proposal.brokerName };
+    const cache = new Map<string, RemittanceDocumentReading | undefined>();
+    const kinds = { ...(job?.documentKinds ?? {}) };
+    const nameOf = (document: { displayName: string; originalFilename: string; filename: string }) =>
+      document.displayName || document.originalFilename || document.filename;
+    const storedKind = (document: { displayName: string; originalFilename: string; filename: string }) =>
+      kinds[nameOf(document)] ?? kinds[document.originalFilename] ?? kinds[document.filename];
+
+    // Documento sem tipo guardado e que o nome não diz (ex.: "IMG_123.jpg", lido antes
+    // desta função existir): lê agora e classifica pelo texto. Fica guardado.
+    const unknown = proposal.documents.filter(
+      (document) => !storedKind(document) && classifyIncomeDocument(nameOf(document)) === 'outro',
+    );
+    for (const document of unknown.slice(0, 12)) {
+      const reading = await this.readDocumentNow(document, who, cache);
+      kinds[nameOf(document)] = classifyIncomeDocument(nameOf(document), reading?.text ?? '');
+    }
+    if (job && unknown.length > 0) {
+      await this.store.update(job.id, { documentKinds: kinds }).catch(() => undefined);
+    }
+
+    const kindOf = (document: { displayName: string; originalFilename: string; filename: string }) =>
+      (storedKind(document) as IncomeDocumentKind | undefined) ?? classifyIncomeDocument(nameOf(document));
+    const simulationValues =
+      job?.simulationValues ??
+      (await this.readSimulationNow(
+        job,
+        [...proposal.documents, ...(proposal.incomeValidationDocuments ?? [])].filter(
+          (document) => kindOf(document) === 'simulacao',
+        ),
+        who,
+        cache,
+      ));
     const allPeople = job ? [job.registrationData, ...job.people.map((person) => person.registrationData)] : [];
     const incomeType = job ? incomeValidationTypeOf(allPeople) : null;
     const activityDescription = buildActivityDescription(allPeople);
@@ -1440,19 +1472,99 @@ export class CaixaRegistrationService {
     return {
       incomeType,
       values: {
-        ...(job?.simulationValues ?? {}),
+        ...(simulationValues ?? {}),
         ...(activityDescription ? { activityDescription } : {}),
       },
-      documents: proposal.documents.map((document) => {
-        const name = document.displayName || document.originalFilename || document.filename;
-        const stored = kinds[name] ?? kinds[document.originalFilename] ?? kinds[document.filename];
-        return {
-          documentId: document.id,
-          name,
-          kind: (stored as IncomeDocumentKind | undefined) ?? classifyIncomeDocument(name),
-        };
-      }),
+      documents: proposal.documents.map((document) => ({
+        documentId: document.id,
+        name: nameOf(document),
+        kind: kindOf(document),
+      })),
     };
+  }
+
+  /**
+   * Proposta lida antes de existir esta leitura (ou simulação/espelho anexado
+   * depois): lê na hora a simulação ou o espelho e guarda o resultado, para
+   * não precisar de "Ler de novo". Falha vira aviso no log.
+   */
+  /** Lê um documento da proposta (texto e imagens), uma vez por pedido; falha devolve undefined. */
+  private async readDocumentNow(
+    source: { displayName: string; originalFilename: string; filename: string; storageLocation: string },
+    who: { clientName: string; brokerName: string },
+    cache: Map<string, RemittanceDocumentReading | undefined>,
+  ): Promise<RemittanceDocumentReading | undefined> {
+    if (cache.has(source.storageLocation)) {
+      return cache.get(source.storageLocation);
+    }
+
+    let result: RemittanceDocumentReading | undefined;
+    try {
+      const filename = source.displayName || source.originalFilename || source.filename;
+      const extension = getFileExtension(filename);
+      const reading = await this.extractDocumentInfo.execute({
+        document: new Document(filename, extension, await this.storageService.download(source.storageLocation), 'effectus-site', new Date()),
+        filename,
+        clientName: who.clientName,
+        brokerName: who.brokerName,
+      });
+
+      result = reading
+        ? {
+            filename,
+            originalName: filename,
+            extension,
+            text: reading.text,
+            confidence: reading.confidence,
+            receivedAt: new Date().toISOString(),
+            visionInputs: reading.visionInputs,
+          }
+        : undefined;
+    } catch (error) {
+      this.logger.warn('Validação de renda: não consegui ler um documento da proposta', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    cache.set(source.storageLocation, result);
+    return result;
+  }
+
+  private async readSimulationNow(
+    job: CaixaRegistrationJob | null,
+    documents: Array<{ displayName: string; originalFilename: string; filename: string; storageLocation: string }>,
+    who: { clientName: string; brokerName: string },
+    cache = new Map<string, RemittanceDocumentReading | undefined>(),
+  ): Promise<SimulationValues | undefined> {
+    if (documents.length === 0) {
+      return undefined;
+    }
+
+    try {
+      const readings: RemittanceDocumentReading[] = [];
+
+      // A simulação mais recente primeiro; no máximo duas, para não demorar.
+      for (const source of [...documents].reverse().slice(0, 2)) {
+        const reading = await this.readDocumentNow(source, who, cache);
+        if (reading) readings.push(reading);
+      }
+
+      const values = await this.readSimulationValues(
+        readings,
+        Object.fromEntries(readings.map((reading) => [reading.originalName, 'simulacao'])),
+      );
+
+      if (values && job) {
+        await this.store.update(job.id, { simulationValues: values });
+      }
+
+      return values;
+    } catch (error) {
+      this.logger.warn('Validação de renda: não consegui ler a simulação/espelho na hora', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
   }
 
   /**
