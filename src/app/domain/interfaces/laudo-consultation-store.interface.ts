@@ -91,7 +91,8 @@ export interface LaudoConsultationStore {
     requestedByName: string;
   }): Promise<LaudoConsultation>;
   getById(id: string): Promise<LaudoConsultation | null>;
-  list(limit: number): Promise<LaudoConsultation[]>;
+  /** Mais recentes primeiro; com `requestedBy`, só as pedidas por esse usuário. */
+  list(limit: number, requestedBy?: string): Promise<LaudoConsultation[]>;
   update(id: string, patch: LaudoConsultationPatch): Promise<LaudoConsultation>;
   /** Pega o próximo da fila (mais antigo em `queued`) e marca como `running`. */
   claimNext(): Promise<LaudoConsultation | null>;

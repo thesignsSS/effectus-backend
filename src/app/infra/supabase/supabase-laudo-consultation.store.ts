@@ -101,12 +101,14 @@ export class SupabaseLaudoConsultationStore implements LaudoConsultationStore {
     return data ? mapRow(data as Row) : null;
   }
 
-  async list(limit: number): Promise<LaudoConsultation[]> {
-    const { data, error } = await this.client
-      .from(TABLE)
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(limit);
+  async list(limit: number, requestedBy?: string): Promise<LaudoConsultation[]> {
+    let query = this.client.from(TABLE).select('*');
+
+    if (requestedBy) {
+      query = query.eq('requested_by', requestedBy);
+    }
+
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(limit);
 
     if (error) {
       throw new Error(`Supabase laudo_consultations list failed: ${error.message}`);
