@@ -13,6 +13,14 @@ import {
 import { Document } from '../domain/entities/document.entity.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
 import { findDocumentIssues } from '../domain/constants/document-checklist.js';
+import { pngToA4Pdf } from '../infra/pdf/image-to-pdf.js';
+import {
+  CAIXA_REGISTRATION_FORM_FILENAME_PREFIX,
+  classifyIncomeDocument,
+  incomeValidationTypeOf,
+  type IncomeDocumentKind,
+  type IncomeValidationType,
+} from '../domain/constants/income-validation-documents.js';
 import { buildCaixaWeeklySummary, type CaixaWeeklySummary } from '../domain/constants/caixa-weekly-summary.js';
 import type { CustomerRegistrationData } from '../domain/constants/customer-registration-fields.constants.js';
 import type { RegistrationCepChecker } from '../infra/http/correios-cep.js';
@@ -650,6 +658,12 @@ export class CaixaRegistrationService {
       ? await this.saveScreenshot(job, input.screenshotBase64)
       : job.screenshotPath;
 
+    // Cadastro concluído: a tela final do CAIXA Aqui é a ficha cadastro (protocolo,
+    // dados e assinaturas). Vai para a proposta, para a validação de renda.
+    if (input.status === 'completed' && input.screenshotBase64) {
+      await this.attachRegistrationForm(job, input.screenshotBase64);
+    }
+
     if (input.status === 'session_lost') {
       return this.store.update(job.id, {
         status: 'queued',
@@ -979,6 +993,10 @@ export class CaixaRegistrationService {
           ]
         : [];
       const missingFields = findMissingCaixaFields(registrationData);
+      // Tipo de cada documento lido: a validação de renda põe cada um no lugar certo.
+      const documentKinds = Object.fromEntries(
+        readings.map((reading) => [reading.originalName, classifyIncomeDocument(reading.originalName, reading.text)]),
+      );
       const documentIssues = findDocumentIssues(registrationData, {
         hasCivilCertificate: civilCertificate,
         documentsRead: readings.length,
@@ -1008,6 +1026,7 @@ export class CaixaRegistrationService {
         principalResultMessage: null,
         missingFields,
         documentIssues,
+        documentKinds,
         // Leitura nova: os dados voltam a ser os dos documentos.
         editedByAdmin: false,
         extractionEngine,
@@ -1094,6 +1113,53 @@ export class CaixaRegistrationService {
         finishedAt: new Date().toISOString(),
       });
       await this.notifyResult(updated);
+    }
+  }
+
+  /** Guarda a ficha cadastro (PDF da tela final) nos documentos da proposta; falha só vira aviso no log. */
+  private async attachRegistrationForm(job: CaixaRegistrationJob, base64: string): Promise<void> {
+    try {
+      const [adminUserId] = await this.notificationService.listAdminUserIds();
+
+      if (!adminUserId) {
+        this.logger.warn('Cadastro CAIXA: sem admin para anexar a ficha cadastro', { proposalId: job.proposalId });
+        return;
+      }
+
+      const data = caixaPersonData(job, job.currentPerson);
+      const name = (data['Nome do Cliente Completo'] || job.clientName || 'cliente').trim();
+      const cpf = (data['CPF do Cliente'] || job.clientCpf || '').replace(/\D/g, '');
+      const title = `${CAIXA_REGISTRATION_FORM_FILENAME_PREFIX} - ${name}`;
+      const png = Buffer.from(base64.replace(/^data:image\/\w+;base64,/, ''), 'base64');
+      const pdf = await pngToA4Pdf(png, title);
+      const filename = `ficha_cadastro_caixa_${cpf || job.proposalId}_${Date.now()}.pdf`;
+      const storageLocation = await this.storageService.upload(pdf, filename, {
+        clientName: job.clientName,
+        brokerName: 'robo-caixa',
+      });
+
+      await this.proposalStore.addDocuments({
+        brokerUserId: adminUserId,
+        proposalId: job.proposalId,
+        documentScope: 'proposal',
+        documents: [
+          {
+            filename,
+            originalFilename: `${title}.pdf`,
+            storageLocation,
+            contentType: 'application/pdf',
+            sizeBytes: pdf.length,
+            uploadedAt: new Date().toISOString(),
+            uploadedByUserId: adminUserId,
+          },
+        ],
+      });
+      this.logger.info('Cadastro CAIXA: ficha cadastro anexada à proposta', { proposalId: job.proposalId });
+    } catch (error) {
+      this.logger.warn('Cadastro CAIXA: não consegui anexar a ficha cadastro', {
+        proposalId: job.proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -1333,6 +1399,44 @@ export class CaixaRegistrationService {
   async getWeeklySummary(days = 7): Promise<CaixaWeeklySummary> {
     const since = new Date(Date.now() - Math.min(Math.max(days, 1), 31) * 24 * 60 * 60_000);
     return buildCaixaWeeklySummary(await this.store.listForActivity(since, 1000), since);
+  }
+
+  // ---- Validação de renda -----------------------------------------------------
+
+  /**
+   * Sugestão para a validação de renda: formal/informal/mista pelo cadastro
+   * lido e o tipo de cada documento da proposta (o site põe cada um no espaço
+   * certo, só nos espaços vazios). Documento que não passou pela leitura é
+   * classificado pelo nome.
+   */
+  async getIncomeValidationSuggestion(input: { proposalId: string; userId: string }): Promise<{
+    incomeType: IncomeValidationType | null;
+    documents: Array<{ documentId: string; name: string; kind: IncomeDocumentKind }>;
+  }> {
+    const proposal = await this.proposalStore.getById({ brokerUserId: input.userId, proposalId: input.proposalId });
+
+    if (!proposal) {
+      throw new Error('Proposta não encontrada');
+    }
+
+    const job = await this.store.getByProposalId(input.proposalId);
+    const kinds = job?.documentKinds ?? {};
+    const incomeType = job
+      ? incomeValidationTypeOf([job.registrationData, ...job.people.map((person) => person.registrationData)])
+      : null;
+
+    return {
+      incomeType,
+      documents: proposal.documents.map((document) => {
+        const name = document.displayName || document.originalFilename || document.filename;
+        const stored = kinds[name] ?? kinds[document.originalFilename] ?? kinds[document.filename];
+        return {
+          documentId: document.id,
+          name,
+          kind: (stored as IncomeDocumentKind | undefined) ?? classifyIncomeDocument(name),
+        };
+      }),
+    };
   }
 
   private async requireJob(proposalId: string): Promise<CaixaRegistrationJob> {

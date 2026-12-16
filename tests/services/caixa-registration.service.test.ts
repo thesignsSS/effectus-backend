@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { grayPng } from '../helpers-png.js';
 import {
   CaixaRegistrationJob,
   CaixaRegistrationJobPatch,
@@ -148,6 +149,7 @@ function buildService(
     getById: vi.fn(async ({ proposalId }: { proposalId: string }) => ({
       status: proposalStatuses[proposalId] ?? 'em_analise',
     })),
+    addDocuments: vi.fn().mockResolvedValue(undefined),
   };
   const storage = { upload: vi.fn().mockResolvedValue('robo/print.png'), download: vi.fn() };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -163,7 +165,7 @@ function buildService(
     undefined,
     cepChecker as never,
   );
-  return { service, notificationService, storage };
+  return { service, notificationService, storage, proposalStore };
 }
 
 async function queuedJob(store: MemoryStore) {
@@ -215,6 +217,51 @@ describe('CaixaRegistrationService', () => {
     expect(result.status).toBe('queued');
     expect(result.attempts).toBe(0);
     expect(notificationService.notifyAdminsAboutCaixaRegistration).not.toHaveBeenCalled();
+  });
+
+  it('cadastro concluído: guarda a ficha cadastro (PDF da tela final) na proposta', async () => {
+    const store = new MemoryStore();
+    const { service, storage, proposalStore } = buildService(store);
+    await queuedJob(store);
+    const claimed = await service.claimNextForRobot();
+
+    const result = await service.reportRobotResult({
+      jobId: claimed!.id,
+      status: 'completed',
+      message: 'Cadastro concluído no CAIXA Aqui. Protocolo 123456.',
+      screenshotBase64: grayPng(800, 2000).toString('base64'),
+    });
+
+    expect(result.status).toBe('completed');
+    // print da tela + PDF da ficha
+    expect(storage.upload).toHaveBeenCalledTimes(2);
+    const [pdf, filename] = storage.upload.mock.calls[1]!;
+    expect((pdf as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+    expect(filename).toMatch(/^ficha_cadastro_caixa_52998224725_\d+\.pdf$/);
+    expect(proposalStore.addDocuments).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proposalId: 'p1',
+        brokerUserId: 'admin-1',
+        documentScope: 'proposal',
+        documents: [expect.objectContaining({ originalFilename: 'Ficha cadastro CAIXA - MARIA.pdf', contentType: 'application/pdf' })],
+      }),
+    );
+  });
+
+  it('cadastro que não concluiu não gera ficha', async () => {
+    const store = new MemoryStore();
+    const { service, proposalStore } = buildService(store);
+    await queuedJob(store);
+    const claimed = await service.claimNextForRobot();
+
+    await service.reportRobotResult({
+      jobId: claimed!.id,
+      status: 'needs_review',
+      message: 'Parou na renda.',
+      screenshotBase64: grayPng(10, 10).toString('base64'),
+    });
+
+    expect(proposalStore.addDocuments).not.toHaveBeenCalled();
   });
 
   it('salva o print e avisa os admins quando conclui', async () => {
@@ -403,6 +450,46 @@ describe('CaixaRegistrationService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('validação de renda: diz se é formal/informal e o tipo de cada documento da proposta', async () => {
+    const store = new MemoryStore();
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, {
+      registrationData: { 'Atividade da Renda Informal': 'CONFEITEIRO(A)' } as never,
+      documentKinds: { 'IMG_1.jpg': 'identidade' },
+    });
+    const proposalStore = {
+      getById: vi.fn(async () => ({
+        id: 'p1',
+        documents: [
+          { id: 'd1', displayName: 'IMG_1.jpg', originalFilename: 'IMG_1.jpg', filename: 'x1' },
+          { id: 'd2', displayName: 'extrato 6 meses.pdf', originalFilename: 'extrato.pdf', filename: 'x2' },
+          { id: 'd3', displayName: 'foto.jpg', originalFilename: 'foto.jpg', filename: 'x3' },
+        ],
+      })),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      proposalStore as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+
+    const suggestion = await service.getIncomeValidationSuggestion({ proposalId: 'p1', userId: 'corretor-1' });
+    expect(proposalStore.getById).toHaveBeenCalledWith({ brokerUserId: 'corretor-1', proposalId: 'p1' });
+    expect(suggestion).toEqual({
+      incomeType: 'Renda informal',
+      documents: [
+        { documentId: 'd1', name: 'IMG_1.jpg', kind: 'identidade' },
+        { documentId: 'd2', name: 'extrato 6 meses.pdf', kind: 'extrato_bancario' },
+        { documentId: 'd3', name: 'foto.jpg', kind: 'outro' },
+      ],
+    });
   });
 
   it('guarda os documentos que faltam e avisa o corretor no sino', async () => {
