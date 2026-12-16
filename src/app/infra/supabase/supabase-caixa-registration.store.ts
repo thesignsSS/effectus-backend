@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
+  CaixaConsult,
   CaixaRegistrationJob,
   CaixaRegistrationJobPatch,
   CaixaRegistrationStore,
@@ -142,7 +143,7 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
     const row = toRow(patch);
 
     // As pessoas extras moram na mesma coluna dos dados: grava a coluna inteira.
-    const packedKeys = ['registrationData', 'people', 'currentPerson', 'principalResultMessage'] as const;
+    const packedKeys = ['registrationData', 'people', 'currentPerson', 'principalResultMessage', 'caixaConsult'] as const;
 
     if (packedKeys.some((key) => patch[key] !== undefined)) {
       const current = packedKeys.every((key) => patch[key] !== undefined) ? null : await this.getById(id);
@@ -154,6 +155,7 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
           patch.principalResultMessage !== undefined
             ? patch.principalResultMessage
             : current?.principalResultMessage ?? null,
+        caixaConsult: patch.caixaConsult !== undefined ? patch.caixaConsult : current?.caixaConsult ?? null,
       });
     }
 
@@ -216,6 +218,31 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
     }
 
     return null;
+  }
+
+  async claimNextConsult(): Promise<CaixaRegistrationJob | null> {
+    const { data, error } = await this.client
+      .from(JOBS_TABLE)
+      .select('*')
+      .eq(`registration_data->${CONSULT_KEY}->>status`, 'queued')
+      .order('updated_at', { ascending: true })
+      .limit(1);
+
+    if (error) {
+      throw new Error(`Supabase caixa_registration_jobs consult claim failed: ${error.message}`);
+    }
+
+    const row = ((data as JobRow[] | null) ?? [])[0];
+    const job = row ? mapJob(row) : null;
+
+    if (!job?.caixaConsult) {
+      return null;
+    }
+
+    // Só existe um robô: não precisa de trava além do status.
+    return this.update(job.id, {
+      caixaConsult: { ...job.caixaConsult, status: 'running', startedAt: new Date().toISOString() },
+    });
   }
 
   async listStaleRunning(olderThan: Date): Promise<CaixaRegistrationJob[]> {
@@ -312,8 +339,11 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
 const PEOPLE_KEY = '_pessoas';
 const CURRENT_PERSON_KEY = '_pessoaAtual';
 const PRINCIPAL_RESULT_KEY = '_resultadoPrincipal';
+const CONSULT_KEY = '_consultaCaixa';
 
-type PackedFields = Pick<CaixaRegistrationJob, 'registrationData' | 'people' | 'currentPerson' | 'principalResultMessage'>;
+type PackedFields = Pick<CaixaRegistrationJob, 'registrationData' | 'people' | 'currentPerson' | 'principalResultMessage'> & {
+  caixaConsult?: CaixaConsult | null;
+};
 
 export function packRegistrationData(fields: PackedFields): Record<string, unknown> {
   const packed: Record<string, unknown> = { ...fields.registrationData };
@@ -327,6 +357,10 @@ export function packRegistrationData(fields: PackedFields): Record<string, unkno
     packed[PRINCIPAL_RESULT_KEY] = fields.principalResultMessage;
   }
 
+  if (fields.caixaConsult) {
+    packed[CONSULT_KEY] = fields.caixaConsult;
+  }
+
   return packed;
 }
 
@@ -335,6 +369,7 @@ export function unpackRegistrationData(value: Record<string, unknown> | null): P
     [PEOPLE_KEY]: people,
     [CURRENT_PERSON_KEY]: currentPerson,
     [PRINCIPAL_RESULT_KEY]: principalResultMessage,
+    [CONSULT_KEY]: caixaConsult,
     ...registrationData
   } = value ?? {};
 
@@ -343,6 +378,7 @@ export function unpackRegistrationData(value: Record<string, unknown> | null): P
     people: Array.isArray(people) ? (people as CaixaRegistrationJob['people']) : [],
     currentPerson: typeof currentPerson === 'number' ? currentPerson : 0,
     principalResultMessage: typeof principalResultMessage === 'string' ? principalResultMessage : null,
+    ...(caixaConsult && typeof caixaConsult === 'object' ? { caixaConsult: caixaConsult as CaixaConsult } : {}),
   };
 }
 

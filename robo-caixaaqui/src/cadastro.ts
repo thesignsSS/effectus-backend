@@ -1632,3 +1632,214 @@ export function findProofMonths(text: string): Array<{ month: number; year: numb
     year: Number(found[2]),
   }));
 }
+
+// ---- Consulta no CAIXA Aqui (só leitura) ------------------------------------
+
+/** O que o CAIXA Aqui já tem do CPF, lido sem alterar nada. */
+export interface ConsultSnapshot {
+  /** A Caixa já conhecia o CPF (formulário veio preenchido). */
+  prefilled: boolean;
+  /** Campos com valor, na ordem da tela ("Parte 1 · CEP" → "60873565"). */
+  fields: Array<{ label: string; value: string }>;
+  /** Rendas que a Caixa já tem (texto de cada lista). */
+  formalIncomes: string;
+  informalIncomes: string;
+  partsRead: number;
+  /** Por que parou antes do fim (ex.: a Caixa não deixou avançar). */
+  stoppedReason: string | null;
+}
+
+export interface ConsultResult {
+  status: 'completed' | 'not_registered' | 'blocked' | 'needs_review' | 'session_lost';
+  message: string;
+  snapshot?: ConsultSnapshot;
+}
+
+/** Valores dos campos visíveis da parte atual, com o rótulo da linha da tabela. Roda na página. */
+const VISIBLE_FIELDS = () => {
+  const result: Array<{ label: string; value: string }> = [];
+  const controls = Array.from(document.querySelectorAll('input, select, textarea')) as Array<
+    HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+  >;
+
+  for (const control of controls) {
+    const type = (control.getAttribute('type') ?? '').toLowerCase();
+
+    if (control.offsetParent === null || /^(hidden|button|submit|image|reset|password|file)$/.test(type)) {
+      continue;
+    }
+
+    let value = '';
+
+    if (control instanceof HTMLSelectElement) {
+      value = control.selectedIndex > 0 ? (control.options[control.selectedIndex]?.text ?? '') : '';
+    } else if (type === 'checkbox' || type === 'radio') {
+      value = (control as HTMLInputElement).checked ? 'marcado' : '';
+    } else {
+      value = control.value;
+    }
+
+    value = value.replace(/\s+/g, ' ').trim();
+
+    if (!value) {
+      continue;
+    }
+
+    // Rótulo: a célula anterior da mesma linha, senão a primeira célula da linha.
+    const cell = control.closest('td');
+    const row = control.closest('tr');
+    let label = '';
+    let previous = cell?.previousElementSibling as HTMLElement | null | undefined;
+
+    while (previous && !label) {
+      label = previous.innerText?.replace(/\s+/g, ' ').trim() ?? '';
+      previous = previous.previousElementSibling as HTMLElement | null;
+    }
+
+    if (!label && row) {
+      label = (row.cells[0]?.innerText ?? '').replace(/\s+/g, ' ').trim();
+    }
+
+    if (type === 'radio' || type === 'checkbox') {
+      const own = control.closest('label')?.innerText ?? control.nextSibling?.textContent ?? '';
+      label = `${label} ${own}`.replace(/\s+/g, ' ').trim();
+    }
+
+    result.push({ label: (label || control.getAttribute('name') || 'campo').slice(0, 80), value: value.slice(0, 200) });
+  }
+
+  return result;
+};
+
+/**
+ * Consulta o CPF no CAIXA Aqui e lê o que a Caixa já tem, parte por parte,
+ * avançando só pela seta ">". Não digita em campo nenhum, não salva renda, não
+ * exclui nada e não clica em "Concluir Cadastro". Pergunta de confirmação é
+ * sempre respondida NÃO.
+ */
+export async function consultClient(page: Page, job: RobotJob): Promise<ConsultResult> {
+  const dialogs: string[] = [];
+  const onDialog = (dialog: { message(): string; type(): string; accept(): Promise<void>; dismiss(): Promise<void> }) => {
+    dialogs.push(dialog.message());
+    void (dialog.type() === 'confirm' ? dialog.dismiss() : dialog.accept()).catch(() => undefined);
+  };
+  page.on('dialog', onDialog);
+
+  try {
+    return await runConsult(page, job, dialogs);
+  } catch (error) {
+    if (error instanceof SessionLostError) {
+      return { status: 'session_lost', message: 'A sessão do CAIXA Aqui caiu durante a consulta.' };
+    }
+
+    const message = error instanceof Error ? error.message : String(error);
+    return { status: 'needs_review', message: `Erro inesperado do robô na consulta: ${message.slice(0, 500)}` };
+  } finally {
+    page.off('dialog', onDialog);
+  }
+}
+
+async function runConsult(page: Page, job: RobotJob, dialogs: string[]): Promise<ConsultResult> {
+  const cpf = (job.data['CPF do Cliente'] || job.clientCpf).replace(/\D/g, '');
+  await openCadastroScreen(page);
+
+  if ((await markControls(page, 'cpf-consulta', CPF_CONSULTA)) === 0) {
+    return { status: 'needs_review', message: 'Não encontrei o campo "CPF do Cliente" na tela de cadastro.' };
+  }
+
+  await page.locator('[data-robo="cpf-consulta#0"]').fill(cpf);
+  await clickAndWait(page, (await markButtonNear(page, 'cpf-consulta#0', /^Consultar$/i))
+    ? '[data-robo="cpf-consulta#0-botao"]'
+    : 'text=Consultar');
+  await ensureLoggedIn(page);
+
+  const blocked = findBlockedMessage(await bodyText(page), dialogs);
+  if (blocked) {
+    return { status: 'blocked', message: blocked };
+  }
+
+  const identification = await passPositiveIdentification(page, job.data, dialogs);
+  if (identification) {
+    return { status: identification.status === 'blocked' ? 'blocked' : 'needs_review', message: identification.message };
+  }
+
+  if (!(await hasFormField(page))) {
+    const error = findErrorMessage(dialogs);
+    return {
+      status: 'needs_review',
+      message: error ? `O CAIXA Aqui respondeu: ${error}` : 'Depois de consultar o CPF a tela não mostrou o formulário de cadastro.',
+    };
+  }
+
+  if (await servedByOtherAgreement(page, dialogs)) {
+    return { status: 'blocked', message: OTHER_AGREEMENT_MESSAGE };
+  }
+
+  const prefilled = await looksAlreadyRegistered(page);
+  const snapshot: ConsultSnapshot = {
+    prefilled,
+    fields: [],
+    formalIncomes: '',
+    informalIncomes: '',
+    partsRead: 0,
+    stoppedReason: null,
+  };
+
+  for (let part = 1; part <= 8; part += 1) {
+    const fields = await page.evaluate(VISIBLE_FIELDS).catch(() => [] as Array<{ label: string; value: string }>);
+    snapshot.fields.push(...fields.map((field) => ({ label: `Parte ${part} · ${field.label}`, value: field.value })));
+    const incomes = await page.evaluate(INCOME_LINKS).catch(() => null);
+
+    if (incomes?.formal.text) snapshot.formalIncomes = incomes.formal.text.slice(0, 2000);
+    if (incomes?.informal.text) snapshot.informalIncomes = incomes.informal.text.slice(0, 2000);
+    snapshot.partsRead = part;
+
+    if (!prefilled) {
+      break; // CPF novo: não há o que ler nas outras partes
+    }
+
+    if (await markButton(page, 'concluir-consulta', FINISH_BUTTON)) {
+      break; // chegou no fim: NÃO clica em "Concluir Cadastro"
+    }
+
+    if (!(await markNextArrow(page))) {
+      snapshot.stoppedReason = `não achei a seta ">" depois da parte ${part}`;
+      break;
+    }
+
+    const before = await bodyText(page);
+    const dialogsBefore = dialogs.length;
+    await clickAndWait(page, '[data-robo="proxima-parte"]');
+    await ensureLoggedIn(page);
+
+    if ((await bodyText(page)) === before) {
+      const reason = dialogs.slice(dialogsBefore).join(' / ');
+      snapshot.stoppedReason = `a Caixa não deixou avançar da parte ${part}${reason ? ` (${reason})` : ''}`;
+      break;
+    }
+  }
+
+  if (!prefilled) {
+    return {
+      status: 'not_registered',
+      message: 'O CPF ainda não tem cadastro no CAIXA Aqui: o formulário abriu vazio.',
+      snapshot,
+    };
+  }
+
+  // Mês e ano do comprovante são dois campos na mesma linha.
+  const proofParts = snapshot.fields.filter((field) => /Comprovante Resid/i.test(field.label)).map((field) => field.value);
+  const proof = proofParts.length > 0 ? { value: proofParts.join('/') } : null;
+  const summary = [
+    'O CPF já tem cadastro no CAIXA Aqui.',
+    proof ? `Comprovante de residência na Caixa: ${proof.value}.` : '',
+    snapshot.formalIncomes ? 'Tem renda formal cadastrada.' : 'Sem renda formal cadastrada.',
+    snapshot.informalIncomes ? 'Tem renda informal cadastrada.' : 'Sem renda informal cadastrada.',
+    snapshot.stoppedReason ? `Parei antes do fim: ${snapshot.stoppedReason}.` : '',
+    'Nada foi alterado.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return { status: 'completed', message: summary, snapshot };
+}

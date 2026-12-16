@@ -41,8 +41,15 @@ async function call<T>(path: string, body: unknown): Promise<T> {
   return payload;
 }
 
+/** Versão instalada (hash da pasta do robô na main), mostrada no site junto da versão. */
+let installed = '';
+
+export function setInstalledVersion(hash: string | null): void {
+  installed = hash ? hash.slice(0, 7) : '';
+}
+
 export async function sendHeartbeat(state: RobotState, message: string | null): Promise<void> {
-  await call('/caixa-robot/heartbeat', { state, message, robotVersion: ROBOT_VERSION });
+  await call('/caixa-robot/heartbeat', { state, message, robotVersion: installed ? `${ROBOT_VERSION}+${installed}` : ROBOT_VERSION });
 }
 
 export async function claimJob(): Promise<RobotJob | null> {
@@ -59,6 +66,29 @@ export async function reportResult(input: {
   await call(`/caixa-robot/jobs/${encodeURIComponent(input.jobId)}/result`, {
     status: input.status,
     message: input.message.slice(0, 2000),
+    screenshotBase64: input.screenshotBase64,
+  });
+}
+
+// ---- Consulta no CAIXA Aqui (só leitura) -------------------------------------
+
+/** Próxima consulta pedida no site ("Consultar no CAIXA Aqui"). */
+export async function claimConsult(): Promise<RobotJob | null> {
+  const payload = await call<{ job: RobotJob | null }>('/caixa-robot/consult/claim', {});
+  return payload.job;
+}
+
+export async function reportConsult(input: {
+  jobId: string;
+  status: string;
+  message: string;
+  snapshot?: unknown;
+  screenshotBase64?: string;
+}): Promise<void> {
+  await call(`/caixa-robot/consult/${encodeURIComponent(input.jobId)}/result`, {
+    status: input.status,
+    message: input.message.slice(0, 2000),
+    snapshot: input.snapshot,
     screenshotBase64: input.screenshotBase64,
   });
 }

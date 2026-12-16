@@ -15,6 +15,7 @@ import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/con
 import type { CustomerRegistrationData } from '../domain/constants/customer-registration-fields.constants.js';
 import type { RegistrationCepChecker } from '../infra/http/correios-cep.js';
 import {
+  CaixaConsultResultStatus,
   CaixaRegistrationJob,
   CaixaRegistrationPerson,
   CaixaRegistrationStatus,
@@ -569,14 +570,16 @@ export class CaixaRegistrationService {
     });
   }
 
-  async getScreenshot(proposalId: string): Promise<Buffer | null> {
+  /** Print do último cadastro, ou da última consulta no CAIXA Aqui (`consult`). */
+  async getScreenshot(proposalId: string, consult = false): Promise<Buffer | null> {
     const job = await this.store.getByProposalId(proposalId);
+    const path = consult ? job?.caixaConsult?.screenshotPath : job?.screenshotPath;
 
-    if (!job?.screenshotPath) {
+    if (!path) {
       return null;
     }
 
-    return this.storageService.download(job.screenshotPath);
+    return this.storageService.download(path);
   }
 
   // ---- Robô -------------------------------------------------------------
@@ -1150,6 +1153,90 @@ export class CaixaRegistrationService {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  // ---- Consulta no CAIXA Aqui (só leitura) ----------------------------------
+
+  /**
+   * Admin pede para o robô ler o que o CAIXA Aqui já tem do CPF (cadastro,
+   * comprovante de residência, rendas) antes de cadastrar. Nada é alterado lá.
+   */
+  async requestConsult(input: { proposalId: string; adminUserId: string }): Promise<CaixaRegistrationJob> {
+    const job = await this.requireJob(input.proposalId);
+
+    if (job.status === 'running' || job.status === 'extracting') {
+      throw new Error('Espere o robô ou a leitura dos documentos terminar para consultar o CAIXA Aqui.');
+    }
+
+    const cpf = (caixaPersonData(job, 0)['CPF do Cliente'] || job.clientCpf || '').replace(/\D/g, '');
+
+    if (cpf.length !== 11) {
+      throw new Error('Informe o CPF do cliente no Cadastro CAIXA antes de consultar.');
+    }
+
+    const current = job.caixaConsult;
+    const pendingSince = current && current.status !== 'done' ? Date.parse(current.startedAt ?? current.requestedAt) : NaN;
+
+    // Já pedida e o robô ainda não terminou (há menos de 15 min): não pede de novo.
+    if (Number.isFinite(pendingSince) && Date.now() - pendingSince < 15 * 60 * 1000) {
+      return job;
+    }
+
+    return this.store.update(job.id, {
+      caixaConsult: {
+        status: 'queued',
+        requestedAt: new Date().toISOString(),
+        requestedBy: input.adminUserId,
+        startedAt: null,
+        finishedAt: null,
+        result: null,
+        message: null,
+        snapshot: null,
+        screenshotPath: current?.screenshotPath ?? null,
+      },
+    });
+  }
+
+  /** Robô sem cadastro na fila pega a próxima consulta (sempre do proponente principal). */
+  async claimConsultForRobot(): Promise<ReturnType<typeof caixaRobotView> | null> {
+    const job = await this.store.claimNextConsult();
+    return job ? caixaRobotView({ ...job, currentPerson: 0 }) : null;
+  }
+
+  async reportConsultResult(input: {
+    jobId: string;
+    status: CaixaConsultResultStatus;
+    message: string;
+    snapshot?: unknown;
+    screenshotBase64?: string;
+  }): Promise<CaixaRegistrationJob> {
+    const job = await this.store.getById(input.jobId);
+
+    if (!job?.caixaConsult) {
+      throw new Error('Consulta do CAIXA Aqui não encontrada');
+    }
+
+    if (input.status === 'session_lost') {
+      return this.store.update(job.id, { caixaConsult: { ...job.caixaConsult, status: 'queued', startedAt: null } });
+    }
+
+    const screenshotPath = input.screenshotBase64
+      ? await this.saveScreenshot(job, input.screenshotBase64)
+      : job.caixaConsult.screenshotPath;
+
+    this.logger.info('Cadastro CAIXA: consulta no CAIXA Aqui terminou', { proposalId: job.proposalId, result: input.status });
+
+    return this.store.update(job.id, {
+      caixaConsult: {
+        ...job.caixaConsult,
+        status: 'done',
+        finishedAt: new Date().toISOString(),
+        result: input.status,
+        message: input.message.slice(0, 2000),
+        snapshot: input.snapshot ?? null,
+        screenshotPath,
+      },
+    });
   }
 
   private async requireJob(proposalId: string): Promise<CaixaRegistrationJob> {

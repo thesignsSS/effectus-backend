@@ -29,6 +29,35 @@ export type CaixaRobotResultStatus = (typeof CAIXA_ROBOT_RESULT_STATUSES)[number
 
 export type CaixaRobotState = 'ready' | 'busy' | 'logged_out';
 
+/** Respostas do robô na consulta (só leitura) do CPF no CAIXA Aqui. */
+export const CAIXA_CONSULT_RESULT_STATUSES = [
+  'completed',
+  'not_registered',
+  'blocked',
+  'needs_review',
+  // A sessão caiu: a consulta volta para a fila.
+  'session_lost',
+] as const;
+
+export type CaixaConsultResultStatus = (typeof CAIXA_CONSULT_RESULT_STATUSES)[number];
+
+/**
+ * "Consultar no CAIXA Aqui": o robô lê o que a Caixa já tem do CPF (cadastro,
+ * comprovante de residência, rendas) sem alterar nada, antes de cadastrar.
+ */
+export interface CaixaConsult {
+  status: 'queued' | 'running' | 'done';
+  requestedAt: string;
+  requestedBy: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  result: Exclude<CaixaConsultResultStatus, 'session_lost'> | null;
+  message: string | null;
+  /** O que o robô leu (campos de cada parte e listas de rendas). */
+  snapshot: unknown;
+  screenshotPath: string | null;
+}
+
 export type CaixaRegistrationPersonRole = 'conjuge' | 'segundo_proponente';
 
 /**
@@ -68,6 +97,8 @@ export interface CaixaRegistrationJob {
   currentPerson: number;
   /** Resposta do robô no cadastro do proponente principal (guardada ao passar para a próxima pessoa). */
   principalResultMessage: string | null;
+  /** Última consulta (só leitura) no CAIXA Aqui. */
+  caixaConsult?: CaixaConsult | null;
 }
 
 export interface CaixaRobotStatus {
@@ -95,6 +126,7 @@ export interface CaixaRegistrationJobPatch {
   people?: CaixaRegistrationPerson[];
   currentPerson?: number;
   principalResultMessage?: string | null;
+  caixaConsult?: CaixaConsult | null;
 }
 
 export interface CaixaRegistrationStore {
@@ -116,6 +148,8 @@ export interface CaixaRegistrationStore {
    * `canRun`: pula (deixa na fila) os pedidos que ainda não podem ir para o robô.
    */
   claimNextQueued(canRun?: (job: CaixaRegistrationJob) => Promise<boolean>): Promise<CaixaRegistrationJob | null>;
+  /** Passa a consulta mais antiga pedida no site para "running" e devolve o pedido. */
+  claimNextConsult(): Promise<CaixaRegistrationJob | null>;
   /** Pedidos em `running` desde antes de `olderThan` (robô travou ou foi desligado). */
   listStaleRunning(olderThan: Date): Promise<CaixaRegistrationJob[]>;
   /** Pedidos em "Lendo documentos" sem atualização desde olderThan. */
