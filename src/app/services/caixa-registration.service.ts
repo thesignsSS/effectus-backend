@@ -51,7 +51,14 @@ import { Logger } from '../domain/interfaces/logger.interface.js';
 import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
 import { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
 import { GenerateCustomerRegistrationReportUseCase } from '../use-cases/generate-customer-registration-report.usecase.js';
-import { getFileExtension } from '../utils/file-validator.js';
+import { generateDocumentFileName, getContentTypeByFilename, getFileExtension } from '../utils/file-validator.js';
+import {
+  INCOME_VALIDATION_FILLING_KEY,
+  INCOME_VALIDATION_KEY,
+  planIncomeValidationPrefill,
+  type SavedIncomeValidation,
+  type SavedIncomeValidationDocument,
+} from '../domain/constants/income-validation-prefill.js';
 import { CaixaAgreementLetterService, isOtherAgreementBlock, isUnblockedReply } from './caixa-agreement-letter.service.js';
 import { NotificationService } from './notification.service.js';
 import { OneDriveService } from './onedrive.service.js';
@@ -224,6 +231,13 @@ export function extractionTimeoutMs(documentCount: number): number {
 export const STALE_EXTRACTING_MS = 10 * 60_000;
 const EXTRACTION_FAILED_MESSAGE =
   'A leitura dos documentos não terminou (documentos grandes demais ou o servidor reiniciou). Use "Ler documentos de novo" ou complete os dados à mão.';
+
+/** form_data sem a marca de "preenchendo a validação de renda". */
+function withoutFillingMark(formData: Record<string, unknown> | undefined): Record<string, unknown> {
+  const copy = { ...(formData ?? {}) };
+  delete copy[INCOME_VALIDATION_FILLING_KEY];
+  return copy;
+}
 
 export class CaixaRegistrationService {
   private extractionChain: Promise<void> = Promise.resolve();
@@ -1606,6 +1620,192 @@ export class CaixaRegistrationService {
     }
 
     return Object.keys(values).length > 0 ? values : undefined;
+  }
+
+  /** Preenchimentos da validação de renda em andamento (neste servidor), por proposta. */
+  private readonly prefillRuns = new Map<string, { marked: Promise<boolean>; done: Promise<void> }>();
+
+  /**
+   * Proposta entrou em "Validação de Renda" (admin mudou a etapa ou corretor
+   * enviou): o servidor preenche a validação sozinho. Enquanto isso a marca
+   * INCOME_VALIDATION_FILLING_KEY fica no form_data e o site trava a tela;
+   * no fim a marca sai e a tela volta a ser editável para conferência.
+   * Só preenche o que estiver vazio; falha vira aviso no log.
+   */
+  async prefillIncomeValidation(input: { proposalId: string; userId: string }): Promise<void> {
+    await this.prefillRun(input).done;
+  }
+
+  /**
+   * Pedido do site ao abrir a validação: começa o preenchimento (ou junta-se
+   * ao que já está em andamento) e responde assim que a marca estiver gravada
+   * (true) — o resto segue em segundo plano. False: não havia o que fazer.
+   */
+  startIncomeValidationPrefill(input: { proposalId: string; userId: string }): Promise<boolean> {
+    return this.prefillRun(input).marked;
+  }
+
+  /** Um preenchimento por proposta: o segundo pedido espera o mesmo. */
+  private prefillRun(input: { proposalId: string; userId: string }) {
+    const existing = this.prefillRuns.get(input.proposalId);
+
+    if (existing) {
+      return existing;
+    }
+
+    let resolveMarked: (value: boolean) => void = () => undefined;
+    const marked = new Promise<boolean>((resolve) => {
+      resolveMarked = resolve;
+    });
+    const done = this.runIncomeValidationPrefill(input, () => resolveMarked(true)).finally(() => {
+      resolveMarked(false);
+      this.prefillRuns.delete(input.proposalId);
+    });
+    const run = { marked, done };
+    this.prefillRuns.set(input.proposalId, run);
+    return run;
+  }
+
+  private async runIncomeValidationPrefill(
+    input: { proposalId: string; userId: string },
+    /** Chamado quando a marca já está gravada (a tela do site já pode travar). */
+    onMarked: () => void,
+  ): Promise<void> {
+    const { proposalId, userId } = input;
+    let marked = false;
+
+    try {
+      const start = await this.proposalStore.getById({ brokerUserId: userId, proposalId });
+      const savedStart = (start?.formData?.[INCOME_VALIDATION_KEY] ?? {}) as SavedIncomeValidation;
+
+      if (!start || savedStart.finalized) {
+        return;
+      }
+
+      await this.proposalStore.update({
+        proposalId,
+        brokerUserId: userId,
+        formData: { ...start.formData, [INCOME_VALIDATION_FILLING_KEY]: new Date().toISOString() },
+      });
+      marked = true;
+      onMarked();
+
+      const suggestion = await this.getIncomeValidationSuggestion({ proposalId, userId });
+      const plan = planIncomeValidationPrefill({
+        saved: savedStart,
+        incomeType: suggestion.incomeType,
+        values: suggestion.values,
+        documents: suggestion.documents,
+        hasRegistrationForm: suggestion.documents.some((document) => document.kind === 'ficha_cadastro'),
+      });
+
+      // Cópia dos documentos da proposta para a validação (como "Usar documentos da proposta").
+      const createdAt = new Date();
+      const copies: Array<{
+        fieldId: string;
+        sourceId: string;
+        document: Parameters<ProposalStore['addDocuments']>[0]['documents'][number];
+      }> = [];
+
+      for (const [index, copy] of plan.copies.entries()) {
+        const source = start.documents.find((document) => document.id === copy.documentId);
+        if (!source) continue;
+
+        const originalFilename = source.displayName || source.originalFilename || source.filename;
+        const buffer = await this.storageService.download(source.storageLocation);
+        const filename = generateDocumentFileName({
+          createdAt,
+          sender: 'validacao',
+          originalName: originalFilename,
+          messageId: `vr${index + 1}`,
+          clientName: start.client.name,
+          brokerName: start.brokerName,
+        });
+        const storageLocation = await this.storageService.upload(buffer, filename, {
+          clientName: start.client.name,
+          brokerName: start.brokerName,
+        });
+        copies.push({
+          fieldId: copy.fieldId,
+          sourceId: source.id,
+          document: {
+            filename,
+            originalFilename,
+            storageLocation,
+            contentType: getContentTypeByFilename(filename),
+            sizeBytes: buffer.length,
+            uploadedAt: createdAt.toISOString(),
+            uploadedByUserId: userId,
+          },
+        });
+      }
+
+      if (copies.length > 0) {
+        await this.proposalStore.addDocuments({
+          brokerUserId: userId,
+          proposalId,
+          documentScope: 'income_validation',
+          documents: copies.map((copy) => copy.document),
+        });
+      }
+
+      // Lê de novo antes de gravar: não perde o que mudou em outras partes do form_data.
+      const current = (await this.proposalStore.getById({ brokerUserId: userId, proposalId })) ?? start;
+      const saved = (current.formData?.[INCOME_VALIDATION_KEY] ?? {}) as SavedIncomeValidation;
+      const documentsByField: Record<string, SavedIncomeValidationDocument[]> = { ...(saved.documentsByField ?? {}) };
+
+      for (const copy of copies) {
+        const created = current.incomeValidationDocuments.find((document) => document.filename === copy.document.filename);
+        documentsByField[copy.fieldId] = [
+          ...(documentsByField[copy.fieldId] ?? []),
+          {
+            id: created?.id,
+            name: created?.displayName || copy.document.originalFilename,
+            sizeBytes: copy.document.sizeBytes,
+            source: 'proposal_copy',
+            sourceProposalDocumentId: copy.sourceId,
+          },
+        ];
+      }
+
+      const formData = withoutFillingMark(current.formData);
+      const nothingToDo = copies.length === 0 && Object.keys(plan.patch).length === 0;
+      await this.proposalStore.update({
+        proposalId,
+        brokerUserId: userId,
+        // Nada a preencher: só tira a marca (sem mexer na validação, sem comentário de auditoria).
+        formData: nothingToDo ? formData : {
+          ...formData,
+          [INCOME_VALIDATION_KEY]: {
+            ...saved,
+            ...plan.patch,
+            documentsByField,
+            autoFillNote: plan.notes.length > 0 ? `${plan.notes.join(' ')} Confira antes de enviar.` : '',
+          },
+        },
+      });
+      marked = false;
+
+      this.logger.info('Validação de renda preenchida pelo servidor', {
+        proposalId,
+        documentos: copies.length,
+        campos: Object.keys(plan.patch).length,
+      });
+    } catch (error) {
+      this.logger.warn('Validação de renda: não consegui preencher sozinho', {
+        proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      if (marked) {
+        // Não terminou: tira a marca para a tela não ficar travada.
+        const current = await this.proposalStore.getById({ brokerUserId: userId, proposalId }).catch(() => undefined);
+        if (current) {
+          const formData = withoutFillingMark(current.formData);
+          await this.proposalStore.update({ proposalId, brokerUserId: userId, formData }).catch(() => undefined);
+        }
+      }
+    }
   }
 
   private async requireJob(proposalId: string): Promise<CaixaRegistrationJob> {

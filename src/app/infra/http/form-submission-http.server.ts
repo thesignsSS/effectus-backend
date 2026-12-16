@@ -98,7 +98,7 @@ export class FormSubmissionHttpServer {
     private readonly caixaRegistrationRoutes?: CaixaRegistrationHttpRoutes,
     private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'onDocumentsAdded' | 'onDocumentRenamed'>,
     /** Documento novo: o cadastro CAIXA relê se havia documento pendente. */
-    private readonly caixaRegistration?: Pick<CaixaRegistrationService, 'onDocumentsAdded'>,
+    private readonly caixaRegistration?: Pick<CaixaRegistrationService, 'onDocumentsAdded' | 'startIncomeValidationPrefill'>,
   ) {}
 
   start(): void {
@@ -2101,6 +2101,11 @@ export class FormSubmissionHttpServer {
 
       if (effects) {
         void this.runProposalUpdateEffects(effects, result?.statusLabel);
+      }
+
+      // Entrou em "Validação de Renda": o servidor preenche a validação (a tela fica travada até acabar).
+      if (effects?.statusChangedTo === 'validacao_renda') {
+        void this.caixaRegistration?.startIncomeValidationPrefill({ proposalId, userId: brokerUserId });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
