@@ -6,7 +6,7 @@ import { findRepo, installedVersion, updateIfNeeded } from './atualizacao.js';
 import { consultClient, isLoggedIn, keepAlive, registerClient } from './cadastro.js';
 import { CAIXA_BASE_URL, config, ROBOT_VERSION } from './config.js';
 import { runLiveView } from './live.js';
-import { runSiopiLoop } from './siopi.js';
+import { isSiopiSessionOpen, runSiopiLoop } from './siopi.js';
 
 const LOGIN_MESSAGE =
   'Sessão do CAIXA Aqui fechada. Qualquer admin pode entrar pelo site (Propostas → "Entrar no CAIXA Aqui") ou na janela do robô.';
@@ -117,6 +117,25 @@ async function main(): Promise<void> {
           await page.goto(CAIXA_BASE_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => undefined);
         }
 
+        // Atualização automática só com o CAIXA Aqui E o SIOPI fechados: reiniciar o
+        // navegador derruba as duas sessões, então ninguém perde o login (à noite,
+        // quando as sessões caem, o robô se atualiza sozinho).
+        if (updateRepo && isSiopiSessionOpen() === false && Date.now() - lastUpdateCheck > config.updateCheckMs) {
+          lastUpdateCheck = Date.now();
+          const updated = await updateIfNeeded({ robotDir: process.cwd(), repoDir: updateRepo }).catch((error) => {
+            log('Não consegui conferir se há robô novo', error instanceof Error ? error.message : error);
+            return null;
+          });
+
+          if (updated) {
+            log(`Robô atualizado para a versão ${updated.slice(0, 7)}. Reiniciando...`);
+            stopping = true;
+            await reportState('logged_out', 'Robô reiniciando para atualizar; volta em cerca de 1 minuto.');
+            await context.close().catch(() => undefined);
+            process.exit(0);
+          }
+        }
+
         await reportState('logged_out', LOGIN_MESSAGE);
         await sleep(config.pollMs);
         continue;
@@ -152,24 +171,6 @@ async function main(): Promise<void> {
           log(`Consulta (em ${Math.round((Date.now() - consultStarted) / 1000)} s): ${consultResult.status} — ${consultResult.message}`);
           await keepAlive(page).catch(() => false);
           continue;
-        }
-
-        if (updateRepo && Date.now() - lastUpdateCheck > config.updateCheckMs) {
-          lastUpdateCheck = Date.now();
-          const updated = await updateIfNeeded({ robotDir: process.cwd(), repoDir: updateRepo }).catch((error) => {
-            log('Não consegui conferir se há robô novo', error instanceof Error ? error.message : error);
-            return null;
-          });
-
-          if (updated) {
-            // Fecha com calma (o perfil do navegador guarda a sessão do CAIXA Aqui) e o
-            // iniciar-robo.bat abre de novo, já com o código novo.
-            log(`Robô atualizado para a versão ${updated.slice(0, 7)}. Reiniciando...`);
-            stopping = true;
-            await reportState('logged_out', 'Robô reiniciando para atualizar; volta em cerca de 1 minuto.');
-            await context.close().catch(() => undefined);
-            process.exit(0);
-          }
         }
 
         if (Date.now() - lastActivity > config.keepAliveMs) {

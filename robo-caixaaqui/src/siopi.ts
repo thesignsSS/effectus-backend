@@ -584,6 +584,13 @@ async function keepLocalCopy(job: LaudoJob, buffer: Buffer): Promise<void> {
   }
 }
 
+/** Sessão do SIOPI aberta na última volta do ciclo (null: ainda não conferiu). */
+let siopiSessionOpen: boolean | null = null;
+
+export function isSiopiSessionOpen(): boolean | null {
+  return siopiSessionOpen;
+}
+
 /** Ciclo do SIOPI: aba própria, independente do cadastro no CAIXA Aqui. */
 export async function runSiopiLoop(context: BrowserContext, isStopping: () => boolean): Promise<void> {
   const page = await context.newPage();
@@ -594,6 +601,7 @@ export async function runSiopiLoop(context: BrowserContext, isStopping: () => bo
   while (!isStopping()) {
     try {
       const loggedIn = await isSiopiLoggedIn(page);
+      siopiSessionOpen = loggedIn;
 
       if (loggedIn !== lastLogged) {
         log(loggedIn ? 'Sessão do SIOPI aberta.' : SIOPI_LOGIN_MESSAGE);
