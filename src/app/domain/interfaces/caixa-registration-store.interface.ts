@@ -1,3 +1,4 @@
+import type { SimulationValues } from '../constants/simulation-values.js';
 import { CustomerRegistrationData } from '../constants/customer-registration-fields.constants.js';
 
 export const CAIXA_REGISTRATION_STATUSES = [
@@ -105,6 +106,8 @@ export interface CaixaRegistrationJob {
   editedByAdmin?: boolean;
   /** Tipo de cada documento lido (nome do arquivo → tipo), para a validação de renda. */
   documentKinds?: Record<string, string>;
+  /** Valores lidos da simulação (imóvel, entrada, financiado, prestação), para a validação de renda. */
+  simulationValues?: SimulationValues;
 }
 
 export interface CaixaRobotStatus {
@@ -136,6 +139,7 @@ export interface CaixaRegistrationJobPatch {
   documentIssues?: string[];
   editedByAdmin?: boolean;
   documentKinds?: Record<string, string>;
+  simulationValues?: SimulationValues;
 }
 
 export interface CaixaRegistrationStore {

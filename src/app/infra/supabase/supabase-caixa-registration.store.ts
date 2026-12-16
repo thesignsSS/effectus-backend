@@ -1,3 +1,4 @@
+import type { SimulationValues } from '../../domain/constants/simulation-values.js';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   CaixaConsult,
@@ -152,6 +153,7 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
       'documentIssues',
       'editedByAdmin',
       'documentKinds',
+      'simulationValues',
     ] as const;
 
     if (packedKeys.some((key) => patch[key] !== undefined)) {
@@ -168,6 +170,7 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
         documentIssues: patch.documentIssues ?? current?.documentIssues,
         editedByAdmin: patch.editedByAdmin ?? current?.editedByAdmin,
         documentKinds: patch.documentKinds ?? current?.documentKinds,
+        simulationValues: patch.simulationValues ?? current?.simulationValues,
       });
     }
 
@@ -355,12 +358,14 @@ const CONSULT_KEY = '_consultaCaixa';
 const DOCUMENT_ISSUES_KEY = '_documentosPendentes';
 const EDITED_KEY = '_editadoPeloAdmin';
 const DOCUMENT_KINDS_KEY = '_tiposDocumentos';
+const SIMULATION_VALUES_KEY = '_valoresSimulacao';
 
 type PackedFields = Pick<CaixaRegistrationJob, 'registrationData' | 'people' | 'currentPerson' | 'principalResultMessage'> & {
   caixaConsult?: CaixaConsult | null;
   documentIssues?: string[];
   editedByAdmin?: boolean;
   documentKinds?: Record<string, string>;
+  simulationValues?: SimulationValues;
 };
 
 export function packRegistrationData(fields: PackedFields): Record<string, unknown> {
@@ -391,6 +396,10 @@ export function packRegistrationData(fields: PackedFields): Record<string, unkno
     packed[DOCUMENT_KINDS_KEY] = fields.documentKinds;
   }
 
+  if (fields.simulationValues && Object.keys(fields.simulationValues).length > 0) {
+    packed[SIMULATION_VALUES_KEY] = fields.simulationValues;
+  }
+
   return packed;
 }
 
@@ -403,6 +412,7 @@ export function unpackRegistrationData(value: Record<string, unknown> | null): P
     [DOCUMENT_ISSUES_KEY]: documentIssues,
     [EDITED_KEY]: editedByAdmin,
     [DOCUMENT_KINDS_KEY]: documentKinds,
+    [SIMULATION_VALUES_KEY]: simulationValues,
     ...registrationData
   } = value ?? {};
 
@@ -418,6 +428,9 @@ export function unpackRegistrationData(value: Record<string, unknown> | null): P
     ...(editedByAdmin === true ? { editedByAdmin: true } : {}),
     ...(documentKinds && typeof documentKinds === 'object' && !Array.isArray(documentKinds)
       ? { documentKinds: documentKinds as Record<string, string> }
+      : {}),
+    ...(simulationValues && typeof simulationValues === 'object' && !Array.isArray(simulationValues)
+      ? { simulationValues: simulationValues as SimulationValues }
       : {}),
   };
 }

@@ -14,6 +14,13 @@ import { Document } from '../domain/entities/document.entity.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
 import { findDocumentIssues } from '../domain/constants/document-checklist.js';
 import { pngToA4Pdf } from '../infra/pdf/image-to-pdf.js';
+import type { OpenRouterSimulationReader } from '../infra/llm/openrouter-simulation.reader.js';
+import {
+  buildActivityDescription,
+  mergeSimulationValues,
+  parseSimulationText,
+  type SimulationValues,
+} from '../domain/constants/simulation-values.js';
 import {
   CAIXA_REGISTRATION_FORM_FILENAME_PREFIX,
   classifyIncomeDocument,
@@ -240,6 +247,8 @@ export class CaixaRegistrationService {
     private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'sendForProposal'>,
     /** Confere nos Correios o CEP lido/editado (PROP-598). */
     private readonly cepChecker?: RegistrationCepChecker,
+    /** Lê os valores da simulação anexada, para a validação de renda. */
+    private readonly simulationReader?: Pick<OpenRouterSimulationReader, 'read'>,
   ) {}
 
   /**
@@ -997,6 +1006,7 @@ export class CaixaRegistrationService {
       const documentKinds = Object.fromEntries(
         readings.map((reading) => [reading.originalName, classifyIncomeDocument(reading.originalName, reading.text)]),
       );
+      const simulationValues = await this.readSimulationValues(readings, documentKinds);
       const documentIssues = findDocumentIssues(registrationData, {
         hasCivilCertificate: civilCertificate,
         documentsRead: readings.length,
@@ -1027,6 +1037,7 @@ export class CaixaRegistrationService {
         missingFields,
         documentIssues,
         documentKinds,
+        simulationValues,
         // Leitura nova: os dados voltam a ser os dos documentos.
         editedByAdmin: false,
         extractionEngine,
@@ -1412,6 +1423,7 @@ export class CaixaRegistrationService {
   async getIncomeValidationSuggestion(input: { proposalId: string; userId: string }): Promise<{
     incomeType: IncomeValidationType | null;
     documents: Array<{ documentId: string; name: string; kind: IncomeDocumentKind }>;
+    values: SimulationValues & { activityDescription?: string };
   }> {
     const proposal = await this.proposalStore.getById({ brokerUserId: input.userId, proposalId: input.proposalId });
 
@@ -1421,12 +1433,16 @@ export class CaixaRegistrationService {
 
     const job = await this.store.getByProposalId(input.proposalId);
     const kinds = job?.documentKinds ?? {};
-    const incomeType = job
-      ? incomeValidationTypeOf([job.registrationData, ...job.people.map((person) => person.registrationData)])
-      : null;
+    const allPeople = job ? [job.registrationData, ...job.people.map((person) => person.registrationData)] : [];
+    const incomeType = job ? incomeValidationTypeOf(allPeople) : null;
+    const activityDescription = buildActivityDescription(allPeople);
 
     return {
       incomeType,
+      values: {
+        ...(job?.simulationValues ?? {}),
+        ...(activityDescription ? { activityDescription } : {}),
+      },
       documents: proposal.documents.map((document) => {
         const name = document.displayName || document.originalFilename || document.filename;
         const stored = kinds[name] ?? kinds[document.originalFilename] ?? kinds[document.filename];
@@ -1437,6 +1453,30 @@ export class CaixaRegistrationService {
         };
       }),
     };
+  }
+
+  /**
+   * Valores da simulação anexada: IA primeiro, e o texto (rótulo seguido do
+   * valor) completa o que a IA não trouxe. Sem simulação: nada.
+   */
+  private async readSimulationValues(
+    readings: RemittanceDocumentReading[],
+    kinds: Record<string, string>,
+  ): Promise<SimulationValues | undefined> {
+    const simulations = readings.filter((reading) => kinds[reading.originalName] === 'simulacao');
+    let values: SimulationValues = {};
+
+    for (const reading of simulations) {
+      const byAi =
+        (await this.simulationReader?.read({
+          filename: reading.originalName,
+          text: reading.text,
+          imageDataUrls: (reading.visionInputs ?? []).map((input) => input.dataUrl),
+        })) ?? {};
+      values = mergeSimulationValues(values, mergeSimulationValues(byAi, parseSimulationText(reading.text)));
+    }
+
+    return Object.keys(values).length > 0 ? values : undefined;
   }
 
   private async requireJob(proposalId: string): Promise<CaixaRegistrationJob> {
