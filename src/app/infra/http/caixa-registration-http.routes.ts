@@ -23,6 +23,7 @@ import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync
 import type { ItbiService } from '../../services/itbi.service.js';
 import type { LaudoConsultationHttpRoutes } from './laudo-consultation-http.routes.js';
 import type { MarketingHttpRoutes } from './marketing-http.routes.js';
+import type { NormativosHttpRoutes } from './normativos-http.routes.js';
 import type { OfficeStats } from '../supabase/supabase-office-stats.store.js';
 
 export interface CaixaRegistrationRoutesConfig {
@@ -75,6 +76,13 @@ export class CaixaRegistrationHttpRoutes {
 
   private marketing?: MarketingHttpRoutes;
 
+  private normativos?: NormativosHttpRoutes;
+
+  /** Normativos da Caixa (RAG do assistente): mesma chave do site destas rotas. */
+  setNormativos(routes: NormativosHttpRoutes): void {
+    this.normativos = routes;
+  }
+
   /** Marketing (imóveis para anúncios): mesma chave do site destas rotas. */
   setMarketing(routes: MarketingHttpRoutes): void {
     this.marketing = routes;
@@ -109,6 +117,16 @@ export class CaixaRegistrationHttpRoutes {
   ): Promise<boolean> {
     const { pathname } = requestUrl;
     const method = request.method ?? 'GET';
+
+    if (this.normativos?.isSiteRoute(pathname)) {
+      if (!isSiteAuthorized()) {
+        sendJson(response, 401, { ok: false, error: 'Não autorizado' });
+        return true;
+      }
+
+      await this.normativos.handle(request, requestUrl, response);
+      return true;
+    }
 
     if (this.marketing?.isSiteRoute(pathname)) {
       if (!isSiteAuthorized()) {

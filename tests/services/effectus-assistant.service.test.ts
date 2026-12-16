@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EFFECTUS_ASSISTANT_KNOWLEDGE } from '../../src/app/domain/constants/effectus-assistant-knowledge.js';
 import {
   EffectusAssistantService,
+  formatNormativoContext,
   isBlockedAssistantTopic,
 } from '../../src/app/services/effectus-assistant.service.js';
 
@@ -63,5 +64,50 @@ describe('assistente Effectus', () => {
     expect(result).toEqual({ blocked: false, answer: 'resposta' });
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body.messages[0].content).toContain('REGRAS DE RENDA DA CAIXA');
+  });
+});
+
+describe('assistente com os normativos (RAG)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const trecho = { id: 't1', documento: 'Manual Fictício', item: '2.1', titulo: 'DOCUMENTO DE TESTE', texto: 'Texto fictício do item.', similaridade: 0.7 };
+
+  it('corretor recebe só a referência; admin pode citar', () => {
+    const corretor = formatNormativoContext([trecho], false);
+    expect(corretor).toContain('[1] Manual Fictício, item 2.1 — DOCUMENTO DE TESTE');
+    expect(corretor).toContain('NUNCA copie nem cite frases');
+    expect(formatNormativoContext([trecho], true)).toContain('pode citar frases');
+    expect(formatNormativoContext([], false)).toBe('');
+  });
+
+  it('manda os trechos achados para a IA', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const normativos = { search: vi.fn().mockResolvedValue([trecho]), isAdmin: vi.fn().mockResolvedValue(false) };
+    const service = new EffectusAssistantService(
+      { apiKey: 'test', model: 'm', baseUrl: 'https://ia.test', policyFilePath: '/nao/existe.md' },
+      logger as never,
+      undefined,
+      normativos,
+    );
+
+    await service.answer({ message: 'e o prazo?', history: [{ role: 'user', content: 'documento de teste vale?' }], userId: 'u1' });
+
+    expect(normativos.search).toHaveBeenCalledWith('documento de teste vale?\ne o prazo?');
+    const system = JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].content as string;
+    expect(system).toContain('Texto fictício do item.');
+    expect(system).toContain('NUNCA copie');
+  });
+
+  it('busca que falha não derruba a resposta', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) }));
+    const service = new EffectusAssistantService(
+      { apiKey: 'test', model: 'm', baseUrl: 'https://ia.test', policyFilePath: '/nao/existe.md' },
+      logger as never,
+      undefined,
+      { search: vi.fn().mockRejectedValue(new Error('fora do ar')), isAdmin: vi.fn() },
+    );
+
+    await expect(service.answer({ message: 'pergunta qualquer sobre renda', history: [] })).resolves.toMatchObject({ answer: 'ok' });
   });
 });

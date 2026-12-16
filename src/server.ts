@@ -24,6 +24,11 @@ import { ItbiService } from './app/services/itbi.service.js';
 import { LaudoConsultationService } from './app/services/laudo-consultation.service.js';
 import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation-http.routes.js';
 import { MarketingHttpRoutes } from './app/infra/http/marketing-http.routes.js';
+import { NormativosHttpRoutes } from './app/infra/http/normativos-http.routes.js';
+import { OpenRouterEmbeddingsClient } from './app/infra/llm/openrouter-embeddings.client.js';
+import { extractNormativoText } from './app/infra/normativos/normativo-text-extractor.js';
+import { SupabaseNormativoStore } from './app/infra/supabase/supabase-normativo.store.js';
+import { NormativoKnowledgeService } from './app/services/normativo-knowledge.service.js';
 import { SupabaseMarketingPropertyStore } from './app/infra/supabase/supabase-marketing-property.store.js';
 import { MarketingPropertyService } from './app/services/marketing-property.service.js';
 import { SupabaseLaudoConsultationStore, SupabaseSiopiCartorioStore } from './app/infra/supabase/supabase-laudo-consultation.store.js';
@@ -251,6 +256,14 @@ export function buildApp(): WhatsAppController {
     serviceRoleKey: env.supabaseServiceRoleKey,
   });
   caixaRegistrationRoutes.setOfficeStats(() => officeStatsStore.get());
+  const normativoKnowledge = new NormativoKnowledgeService(
+    new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+    new OpenRouterEmbeddingsClient({ apiKey: env.openRouterApiKey, baseUrl: env.openRouterBaseUrl }),
+    extractNormativoText,
+  );
+  caixaRegistrationRoutes.setNormativos(
+    new NormativosHttpRoutes(normativoKnowledge, profileStore, logger, 40 * 1024 * 1024),
+  );
   caixaRegistrationRoutes.setMarketing(
     new MarketingHttpRoutes(
       new MarketingPropertyService(
@@ -310,6 +323,13 @@ export function buildApp(): WhatsAppController {
       ),
       logger,
     ),
+    {
+      search: (question) => normativoKnowledge.search(question),
+      isAdmin: async (userId) => {
+        const profile = await profileStore.getById(userId);
+        return Boolean(profile?.isAdmin && profile.isActive);
+      },
+    },
   );
   new FormSubmissionHttpServer(
     {
