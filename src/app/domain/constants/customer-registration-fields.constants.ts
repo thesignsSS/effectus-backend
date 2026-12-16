@@ -66,6 +66,8 @@ export const CUSTOMER_REGISTRATION_FIELDS = [
   'Agência de Relacionamento UF',
   'Agência de Relacionamento Município',
   'Código e Nome da Agência',
+  // Escrito pela Effectus (não pela leitura): o que conferir antes de mandar ao robô.
+  'Alertas do Cadastro',
 ] as const;
 
 export type CustomerRegistrationField =
