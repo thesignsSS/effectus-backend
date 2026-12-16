@@ -33,7 +33,7 @@ export class OpenRouterSimulationReader {
             {
               role: 'system',
               content: [
-                'Você lê simulações de financiamento habitacional (CAIXA ou outro banco).',
+                'Você lê simulações de financiamento habitacional e espelhos de proposta (CAIXA ou outro banco).',
                 'Copie do documento, em reais, só valores que estiverem ESCRITOS nele:',
                 'valorImovel (valor do imóvel ou de avaliação/compra), valorEntrada (entrada ou recursos próprios),',
                 'valorFinanciado (valor do financiamento) e prestacao (primeira prestação ou encargo inicial).',

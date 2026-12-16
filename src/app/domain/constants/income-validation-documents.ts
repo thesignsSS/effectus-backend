@@ -42,7 +42,8 @@ function normalize(text: string): string {
  */
 const RULES: Array<{ kind: IncomeDocumentKind; pattern: RegExp }> = [
   { kind: 'ficha_cadastro', pattern: /ficha (de )?cadastr|imprimir formulario|assinatura do correspondente/ },
-  { kind: 'simulacao', pattern: /simulacao|simulador|sistema de amortizacao|prestacao inicial/ },
+  // Espelho da proposta: traz os mesmos valores da simulação (imóvel, entrada, financiado, prestação).
+  { kind: 'simulacao', pattern: /simulacao|simulador|sistema de amortizacao|prestacao inicial|espelho/ },
   {
     kind: 'imposto_renda',
     pattern: /declaracao de ajuste anual|imposto sobre a renda (da )?pessoa fisica|\birpf\b|recibo de entrega da declaracao|declaracao (de )?(imposto de renda|ir)\b/,
@@ -50,7 +51,8 @@ const RULES: Array<{ kind: IncomeDocumentKind; pattern: RegExp }> = [
   { kind: 'darf', pattern: /\bdarf\b|documento de arrecadacao de receitas federais/ },
   {
     kind: 'contracheque',
-    pattern: /contracheque|contra cheque|holerite|demonstrativo de pagamento|recibo de pagamento( de salario)?|folha de pagamento|demonstrativo de rendimentos/,
+    pattern:
+      /contracheque|contra cheque|holerite|demonstrativo de pagamento|recibo de pagamento( de salario)?|folha de pagamento|demonstrativo de rendimentos|total de vencimentos|total de proventos|liquido a receber|vencimentos e descontos|salario base/,
   },
   {
     kind: 'beneficio_inss',
