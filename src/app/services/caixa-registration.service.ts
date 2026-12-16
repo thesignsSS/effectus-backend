@@ -215,6 +215,10 @@ export class CaixaRegistrationService {
   /** Pedidos esperando a vez na fila de leitura (uma proposta por vez). */
   private readonly waitingExtraction = new Set<string>();
 
+  /** Documento novo: espera mais anexos antes de reler (o corretor manda um por vez). */
+  private readonly rereadTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  rereadDelayMs = 2 * 60 * 1000;
+
   constructor(
     private readonly config: CaixaRegistrationServiceConfig,
     private readonly store: CaixaRegistrationStore,
@@ -483,6 +487,7 @@ export class CaixaRegistrationService {
       clientCpf: registrationData['CPF do Cliente'] || job.clientCpf,
       status,
       resultMessage: status === 'queued' ? null : job.resultMessage,
+      editedByAdmin: true,
     });
   }
 
@@ -511,7 +516,7 @@ export class CaixaRegistrationService {
       status = 'queued';
     }
 
-    return this.store.update(job.id, { people, currentPerson, status, resultMessage });
+    return this.store.update(job.id, { people, currentPerson, status, resultMessage, editedByAdmin: true });
   }
 
   /**
@@ -1002,6 +1007,8 @@ export class CaixaRegistrationService {
         principalResultMessage: null,
         missingFields,
         documentIssues,
+        // Leitura nova: os dados voltam a ser os dos documentos.
+        editedByAdmin: false,
         extractionEngine,
         clientCpf: registrationData['CPF do Cliente'] || job.clientCpf,
         clientName: registrationData['Nome do Cliente Completo'] || job.clientName,
@@ -1174,6 +1181,65 @@ export class CaixaRegistrationService {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  // ---- Documento novo na proposta -----------------------------------------
+
+  /**
+   * Corretor anexou documento: se a proposta tem documento pendente (ou faltam
+   * dados), relê sozinho depois de uns minutos, para juntar os anexos seguidos.
+   */
+  onDocumentsAdded(input: { proposalId: string; userId: string }): void {
+    if (!this.config.enabled) {
+      return;
+    }
+
+    clearTimeout(this.rereadTimers.get(input.proposalId));
+    const timer = setTimeout(() => {
+      this.rereadTimers.delete(input.proposalId);
+      void this.rereadAfterNewDocuments(input).catch((error) =>
+        this.logger.warn('Cadastro CAIXA: releitura por documento novo falhou', {
+          proposalId: input.proposalId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }, this.rereadDelayMs);
+    timer.unref?.();
+    this.rereadTimers.set(input.proposalId, timer);
+  }
+
+  /** Devolve o que fez (para os testes e o log). */
+  async rereadAfterNewDocuments(input: {
+    proposalId: string;
+    userId: string;
+  }): Promise<'reread' | 'admin_notified' | 'skipped'> {
+    const job = await this.store.getByProposalId(input.proposalId);
+
+    // Só antes do cadastro e quando algo faltava: na fila ou no robô não mexe.
+    if (
+      !job ||
+      !['missing_data', 'needs_review', 'failed'].includes(job.status) ||
+      ((job.documentIssues?.length ?? 0) === 0 && job.status !== 'missing_data')
+    ) {
+      return 'skipped';
+    }
+
+    if (job.editedByAdmin) {
+      // Reler apagaria o que o admin corrigiu à mão: só avisa.
+      await this.safeNotify(() =>
+        this.notificationService.notifyAdminsAboutCaixaRegistration({
+          proposalId: job.proposalId,
+          type: 'caixa_registration_attention',
+          title: 'Cadastro CAIXA: documento novo na proposta',
+          message: `O corretor anexou documento novo em ${job.clientName || 'uma proposta'} com documentos pendentes. Os dados foram editados à mão, então não reli sozinho: confira e, se quiser, use "Ler documentos de novo".`,
+        }),
+      );
+      return 'admin_notified';
+    }
+
+    await this.reextract({ proposalId: input.proposalId, adminUserId: input.userId });
+    this.logger.info('Cadastro CAIXA: documento novo, lendo de novo', { proposalId: input.proposalId });
+    return 'reread';
   }
 
   // ---- Consulta no CAIXA Aqui (só leitura) ----------------------------------

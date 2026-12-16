@@ -330,6 +330,7 @@ export function buildApp(): WhatsAppController {
     logger,
     caixaRegistrationRoutes,
     caixaAgreementLetter,
+    caixaRegistrationService,
   ).start();
   const remittanceSessionService = new RemittanceSessionService();
   const processIncomingDocument = new ProcessIncomingDocumentUseCase(

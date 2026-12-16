@@ -101,6 +101,8 @@ export interface CaixaRegistrationJob {
   caixaConsult?: CaixaConsult | null;
   /** Documentos que faltam ou estão vencidos, vistos na última leitura (o corretor vê). */
   documentIssues?: string[];
+  /** Admin mexeu nos dados depois da última leitura: documento novo não relê sozinho. */
+  editedByAdmin?: boolean;
 }
 
 export interface CaixaRobotStatus {
@@ -130,6 +132,7 @@ export interface CaixaRegistrationJobPatch {
   principalResultMessage?: string | null;
   caixaConsult?: CaixaConsult | null;
   documentIssues?: string[];
+  editedByAdmin?: boolean;
 }
 
 export interface CaixaRegistrationStore {

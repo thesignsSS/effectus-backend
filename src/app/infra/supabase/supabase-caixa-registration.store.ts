@@ -150,6 +150,7 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
       'principalResultMessage',
       'caixaConsult',
       'documentIssues',
+      'editedByAdmin',
     ] as const;
 
     if (packedKeys.some((key) => patch[key] !== undefined)) {
@@ -164,6 +165,7 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
             : current?.principalResultMessage ?? null,
         caixaConsult: patch.caixaConsult !== undefined ? patch.caixaConsult : current?.caixaConsult ?? null,
         documentIssues: patch.documentIssues ?? current?.documentIssues,
+        editedByAdmin: patch.editedByAdmin ?? current?.editedByAdmin,
       });
     }
 
@@ -349,10 +351,12 @@ const CURRENT_PERSON_KEY = '_pessoaAtual';
 const PRINCIPAL_RESULT_KEY = '_resultadoPrincipal';
 const CONSULT_KEY = '_consultaCaixa';
 const DOCUMENT_ISSUES_KEY = '_documentosPendentes';
+const EDITED_KEY = '_editadoPeloAdmin';
 
 type PackedFields = Pick<CaixaRegistrationJob, 'registrationData' | 'people' | 'currentPerson' | 'principalResultMessage'> & {
   caixaConsult?: CaixaConsult | null;
   documentIssues?: string[];
+  editedByAdmin?: boolean;
 };
 
 export function packRegistrationData(fields: PackedFields): Record<string, unknown> {
@@ -375,6 +379,10 @@ export function packRegistrationData(fields: PackedFields): Record<string, unkno
     packed[DOCUMENT_ISSUES_KEY] = fields.documentIssues;
   }
 
+  if (fields.editedByAdmin) {
+    packed[EDITED_KEY] = true;
+  }
+
   return packed;
 }
 
@@ -385,6 +393,7 @@ export function unpackRegistrationData(value: Record<string, unknown> | null): P
     [PRINCIPAL_RESULT_KEY]: principalResultMessage,
     [CONSULT_KEY]: caixaConsult,
     [DOCUMENT_ISSUES_KEY]: documentIssues,
+    [EDITED_KEY]: editedByAdmin,
     ...registrationData
   } = value ?? {};
 
@@ -397,6 +406,7 @@ export function unpackRegistrationData(value: Record<string, unknown> | null): P
     ...(Array.isArray(documentIssues)
       ? { documentIssues: documentIssues.filter((item): item is string => typeof item === 'string') }
       : {}),
+    ...(editedByAdmin === true ? { editedByAdmin: true } : {}),
   };
 }
 
