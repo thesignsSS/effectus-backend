@@ -131,6 +131,7 @@ export class ProcessFormSubmissionUseCase {
         .startForProposal({
           proposalId: savedProposal.id,
           proposalCode: savedProposal.proposalCode,
+          brokerUserId: input.brokerUserId,
           clientName: input.clientName,
           brokerName: input.brokerName,
           form: {

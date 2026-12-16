@@ -201,6 +201,28 @@ export class NotificationService {
     return this.store.listUserIdsByRole('admin');
   }
 
+  /** Documentos que faltam ou estão vencidos, vistos na leitura da proposta. */
+  async notifyBrokerAboutDocumentIssues(input: {
+    proposalId: string;
+    proposalCode: string;
+    brokerUserId: string;
+    issues: string[];
+  }): Promise<NotificationItem[]> {
+    const first = input.issues.slice(0, 3).map((issue) => issue.split(':')[0]).join(', ');
+    const more = input.issues.length > 3 ? ' e outros' : '';
+
+    return this.store.createMany([
+      {
+        userId: input.brokerUserId,
+        proposalId: input.proposalId,
+        // Tipo já aceito pela tabela de avisos (sem migration).
+        type: 'caixa_registration_attention',
+        title: `Documentos pendentes na proposta ${input.proposalCode}`,
+        message: `Confira na proposta o que falta mandar: ${first}${more}.`,
+      },
+    ]);
+  }
+
   async notifyAdminsAboutCaixaRegistration(input: {
     proposalId: string;
     type: 'caixa_registration_completed' | 'caixa_registration_attention';

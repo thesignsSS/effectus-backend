@@ -357,6 +357,46 @@ describe('CaixaRegistrationService', () => {
     expect((await store.getByProposalId('p2'))?.status).not.toBe('failed');
   });
 
+  it('guarda os documentos que faltam e avisa o corretor no sino', async () => {
+    const store = new MemoryStore();
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({ data: {}, extractionEngine: 'teste' })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const notificationService = {
+      notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+      notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
+      listAdminUserIds: vi.fn().mockResolvedValue([]),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      {} as never,
+      extractor as never,
+      notificationService as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      brokerUserId: 'corretor-1',
+      clientName: 'MARIA',
+      brokerName: 'CORRETOR',
+      form: {} as never,
+      documents: [],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const job = (await store.getByProposalId('p1'))!;
+    expect(job.documentIssues).toEqual([expect.stringMatching(/^Nenhum documento pôde ser lido/)]);
+    expect(notificationService.notifyBrokerAboutDocumentIssues).toHaveBeenCalledWith(
+      expect.objectContaining({ brokerUserId: 'corretor-1', proposalCode: 'PROP-1', issues: job.documentIssues }),
+    );
+  });
+
   it('ler de novo depois de cadastrado: lê e para em "Conferir", sem voltar sozinho ao robô', async () => {
     const store = new MemoryStore();
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });

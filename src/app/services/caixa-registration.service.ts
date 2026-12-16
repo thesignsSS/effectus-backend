@@ -12,6 +12,7 @@ import {
 } from '../domain/constants/caixa-registration-rules.js';
 import { Document } from '../domain/entities/document.entity.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
+import { findDocumentIssues } from '../domain/constants/document-checklist.js';
 import type { CustomerRegistrationData } from '../domain/constants/customer-registration-fields.constants.js';
 import type { RegistrationCepChecker } from '../infra/http/correios-cep.js';
 import {
@@ -274,6 +275,8 @@ export class CaixaRegistrationService {
   async startForProposal(input: {
     proposalId: string;
     proposalCode: string;
+    /** Corretor da proposta: recebe no sino a lista de documentos que faltam. */
+    brokerUserId?: string;
     clientName: string;
     brokerName: string;
     form: CaixaRegistrationForm;
@@ -970,6 +973,10 @@ export class CaixaRegistrationService {
           ]
         : [];
       const missingFields = findMissingCaixaFields(registrationData);
+      const documentIssues = findDocumentIssues(registrationData, {
+        hasCivilCertificate: civilCertificate,
+        documentsRead: readings.length,
+      });
       const missing = hasPendingMissing({ missingFields, people, currentPerson: 0 });
       // Já cadastrado antes: o admin confere e decide se manda atualizar no CAIXA Aqui.
       // Leitura de novo nunca manda sozinha ao robô: o admin confere e decide.
@@ -994,6 +1001,7 @@ export class CaixaRegistrationService {
         currentPerson: 0,
         principalResultMessage: null,
         missingFields,
+        documentIssues,
         extractionEngine,
         clientCpf: registrationData['CPF do Cliente'] || job.clientCpf,
         clientName: registrationData['Nome do Cliente Completo'] || job.clientName,
@@ -1008,7 +1016,20 @@ export class CaixaRegistrationService {
         status,
         missingFields: missingFields.length,
         otherPerson: arranged.second?.role ?? null,
+        documentIssues: documentIssues.length,
       });
+
+      // Corretor: lista do que falta mandar (só na leitura do envio da proposta).
+      if (input.brokerUserId && documentIssues.length > 0) {
+        await this.safeNotify(() =>
+          this.notificationService.notifyBrokerAboutDocumentIssues({
+            proposalId: input.proposalId,
+            proposalCode: input.proposalCode,
+            brokerUserId: input.brokerUserId!,
+            issues: documentIssues,
+          }),
+        );
+      }
 
       if (status === 'missing_data') {
         await this.notifyResult(updated, input.proposalCode);

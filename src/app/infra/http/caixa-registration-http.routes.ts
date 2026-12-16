@@ -540,6 +540,8 @@ function serializeJob(job: CaixaRegistrationJob, isAdmin: boolean) {
     updatedAt: job.updatedAt,
     finishedAt: job.finishedAt,
     reviewedAt: job.reviewedAt,
+    // O corretor também vê: é o que ele precisa mandar.
+    documentIssues: job.documentIssues ?? [],
   };
 
   if (!isAdmin) {

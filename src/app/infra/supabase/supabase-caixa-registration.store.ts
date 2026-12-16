@@ -143,7 +143,14 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
     const row = toRow(patch);
 
     // As pessoas extras moram na mesma coluna dos dados: grava a coluna inteira.
-    const packedKeys = ['registrationData', 'people', 'currentPerson', 'principalResultMessage', 'caixaConsult'] as const;
+    const packedKeys = [
+      'registrationData',
+      'people',
+      'currentPerson',
+      'principalResultMessage',
+      'caixaConsult',
+      'documentIssues',
+    ] as const;
 
     if (packedKeys.some((key) => patch[key] !== undefined)) {
       const current = packedKeys.every((key) => patch[key] !== undefined) ? null : await this.getById(id);
@@ -156,6 +163,7 @@ export class SupabaseCaixaRegistrationStore implements CaixaRegistrationStore {
             ? patch.principalResultMessage
             : current?.principalResultMessage ?? null,
         caixaConsult: patch.caixaConsult !== undefined ? patch.caixaConsult : current?.caixaConsult ?? null,
+        documentIssues: patch.documentIssues ?? current?.documentIssues,
       });
     }
 
@@ -340,9 +348,11 @@ const PEOPLE_KEY = '_pessoas';
 const CURRENT_PERSON_KEY = '_pessoaAtual';
 const PRINCIPAL_RESULT_KEY = '_resultadoPrincipal';
 const CONSULT_KEY = '_consultaCaixa';
+const DOCUMENT_ISSUES_KEY = '_documentosPendentes';
 
 type PackedFields = Pick<CaixaRegistrationJob, 'registrationData' | 'people' | 'currentPerson' | 'principalResultMessage'> & {
   caixaConsult?: CaixaConsult | null;
+  documentIssues?: string[];
 };
 
 export function packRegistrationData(fields: PackedFields): Record<string, unknown> {
@@ -361,6 +371,10 @@ export function packRegistrationData(fields: PackedFields): Record<string, unkno
     packed[CONSULT_KEY] = fields.caixaConsult;
   }
 
+  if (fields.documentIssues) {
+    packed[DOCUMENT_ISSUES_KEY] = fields.documentIssues;
+  }
+
   return packed;
 }
 
@@ -370,6 +384,7 @@ export function unpackRegistrationData(value: Record<string, unknown> | null): P
     [CURRENT_PERSON_KEY]: currentPerson,
     [PRINCIPAL_RESULT_KEY]: principalResultMessage,
     [CONSULT_KEY]: caixaConsult,
+    [DOCUMENT_ISSUES_KEY]: documentIssues,
     ...registrationData
   } = value ?? {};
 
@@ -379,6 +394,9 @@ export function unpackRegistrationData(value: Record<string, unknown> | null): P
     currentPerson: typeof currentPerson === 'number' ? currentPerson : 0,
     principalResultMessage: typeof principalResultMessage === 'string' ? principalResultMessage : null,
     ...(caixaConsult && typeof caixaConsult === 'object' ? { caixaConsult: caixaConsult as CaixaConsult } : {}),
+    ...(Array.isArray(documentIssues)
+      ? { documentIssues: documentIssues.filter((item): item is string => typeof item === 'string') }
+      : {}),
   };
 }
 
