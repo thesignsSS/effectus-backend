@@ -3,6 +3,7 @@ import path from 'node:path';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { claimConsult, claimJob, reportConsult, reportResult, sendHeartbeat, setInstalledVersion, type RobotState } from './api.js';
 import { findRepo, installedVersion, updateIfNeeded } from './atualizacao.js';
+import { cleanupPrints } from './limpeza.js';
 import { consultClient, isLoggedIn, keepAlive, registerClient } from './cadastro.js';
 import { CAIXA_BASE_URL, config, ROBOT_VERSION } from './config.js';
 import { runLiveView } from './live.js';
@@ -95,6 +96,18 @@ async function main(): Promise<void> {
   const updateRepo = findRepo(process.cwd(), config.updateRepo);
   let lastUpdateCheck = 0;
   setInstalledVersion(await installedVersion(process.cwd()));
+
+  // Limpeza dos prints (dados de cliente): 30 dias, ou 180 para as telas a revisar.
+  const runCleanup = () =>
+    void cleanupPrints()
+      .then(({ removed, indexLinesRemoved }) => {
+        if (removed > 0 || indexLinesRemoved > 0) {
+          log(`Limpeza dos prints: apaguei ${removed} arquivo(s) antigo(s) e ${indexLinesRemoved} linha(s) do índice.`);
+        }
+      })
+      .catch((error) => log('Não consegui limpar os prints antigos', error instanceof Error ? error.message : error));
+  runCleanup();
+  setInterval(runCleanup, 24 * 60 * 60 * 1000).unref();
   log(updateRepo ? `Atualização automática ligada (pela main de ${updateRepo}).` : 'Atualização automática desligada.');
 
   const reportState = async (state: RobotState, message: string | null) => {
