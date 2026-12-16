@@ -42,7 +42,7 @@ class HttpError extends Error {
   }
 }
 
-const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot|remove-person|itbi|consult))?$/;
+const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot|remove-person|itbi|consult|income-validation))?$/;
 const ROBOT_RESULT_ROUTE = /^\/api\/caixa-robot\/jobs\/([^/]+)\/result$/;
 const ROBOT_CONSULT_RESULT_ROUTE = /^\/api\/caixa-robot\/consult\/([^/]+)\/result$/;
 const ROBOT_STATES: CaixaRobotState[] = ['ready', 'busy', 'logged_out'];
@@ -380,6 +380,15 @@ export class CaixaRegistrationHttpRoutes {
         // Listas do CAIXA Aqui para o site sugerir nos campos (só admin edita o cadastro).
         options: isAdmin ? { fields: CAIXA_FIELD_OPTIONS, occupationByType: CAIXA_OCCUPATION_OPTIONS } : null,
       });
+      return;
+    }
+
+    if (method === 'GET' && action === 'income-validation') {
+      // Validação de renda (admin ou corretor da proposta): tipo de renda e onde vai cada documento.
+      const userId = requiredParam(requestUrl, 'brokerUserId');
+      await this.canSeeProposal(userId, proposalId);
+      const suggestion = await this.service.getIncomeValidationSuggestion({ proposalId, userId });
+      sendJson(response, 200, { ok: true, ...suggestion });
       return;
     }
 

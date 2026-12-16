@@ -103,6 +103,8 @@ export interface CaixaRegistrationJob {
   documentIssues?: string[];
   /** Admin mexeu nos dados depois da última leitura: documento novo não relê sozinho. */
   editedByAdmin?: boolean;
+  /** Tipo de cada documento lido (nome do arquivo → tipo), para a validação de renda. */
+  documentKinds?: Record<string, string>;
 }
 
 export interface CaixaRobotStatus {
@@ -133,6 +135,7 @@ export interface CaixaRegistrationJobPatch {
   caixaConsult?: CaixaConsult | null;
   documentIssues?: string[];
   editedByAdmin?: boolean;
+  documentKinds?: Record<string, string>;
 }
 
 export interface CaixaRegistrationStore {
