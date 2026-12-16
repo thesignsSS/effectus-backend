@@ -24,6 +24,8 @@ import {
 import {
   CAIXA_REGISTRATION_FORM_FILENAME_PREFIX,
   classifyIncomeDocument,
+  DOCUMENT_KINDS_VERSION,
+  DOCUMENT_KINDS_VERSION_KEY,
   incomeValidationTypeOf,
   type IncomeDocumentKind,
   type IncomeValidationType,
@@ -1003,9 +1005,12 @@ export class CaixaRegistrationService {
         : [];
       const missingFields = findMissingCaixaFields(registrationData);
       // Tipo de cada documento lido: a validação de renda põe cada um no lugar certo.
-      const documentKinds = Object.fromEntries(
-        readings.map((reading) => [reading.originalName, classifyIncomeDocument(reading.originalName, reading.text)]),
-      );
+      const documentKinds: Record<string, string> = {
+        ...Object.fromEntries(
+          readings.map((reading) => [reading.originalName, classifyIncomeDocument(reading.originalName, reading.text)]),
+        ),
+        [DOCUMENT_KINDS_VERSION_KEY]: DOCUMENT_KINDS_VERSION,
+      };
       const simulationValues = await this.readSimulationValues(readings, documentKinds);
       const documentIssues = findDocumentIssues(registrationData, {
         hasCivilCertificate: civilCertificate,
@@ -1434,7 +1439,9 @@ export class CaixaRegistrationService {
     const job = await this.store.getByProposalId(input.proposalId);
     const who = { clientName: proposal.client.name, brokerName: proposal.brokerName };
     const cache = new Map<string, RemittanceDocumentReading | undefined>();
-    const kinds = { ...(job?.documentKinds ?? {}) };
+    // Tipos guardados com regras antigas são refeitos (uma vez).
+    const upToDate = job?.documentKinds?.[DOCUMENT_KINDS_VERSION_KEY] === DOCUMENT_KINDS_VERSION;
+    const kinds: Record<string, string> = upToDate ? { ...job!.documentKinds } : {};
     const nameOf = (document: { displayName: string; originalFilename: string; filename: string }) =>
       document.displayName || document.originalFilename || document.filename;
     const storedKind = (document: { displayName: string; originalFilename: string; filename: string }) =>
@@ -1445,11 +1452,21 @@ export class CaixaRegistrationService {
     const unknown = proposal.documents.filter(
       (document) => !storedKind(document) && classifyIncomeDocument(nameOf(document)) === 'outro',
     );
-    for (const document of unknown.slice(0, 12)) {
-      const reading = await this.readDocumentNow(document, who, cache);
-      kinds[nameOf(document)] = classifyIncomeDocument(nameOf(document), reading?.text ?? '');
-    }
-    if (job && unknown.length > 0) {
+    // Quatro por vez, no máximo 24: a primeira abertura não pode demorar demais.
+    const queue = unknown.slice(0, 24);
+    await Promise.all(
+      Array.from({ length: Math.min(4, queue.length) }, async () => {
+        for (let document = queue.shift(); document; document = queue.shift()) {
+          const reading = await this.readDocumentNow(document, who, cache);
+          kinds[nameOf(document)] = classifyIncomeDocument(nameOf(document), reading?.text ?? '');
+        }
+      }),
+    );
+    if (job && (unknown.length > 0 || !upToDate)) {
+      for (const document of proposal.documents) {
+        kinds[nameOf(document)] ??= classifyIncomeDocument(nameOf(document));
+      }
+      kinds[DOCUMENT_KINDS_VERSION_KEY] = DOCUMENT_KINDS_VERSION;
       await this.store.update(job.id, { documentKinds: kinds }).catch(() => undefined);
     }
 

@@ -22,6 +22,21 @@ describe('tipo de cada documento para a validação de renda', () => {
     expect(classifyIncomeDocument('extrato de pagamento de beneficio.pdf')).toBe('beneficio_inss');
   });
 
+  it('documentos que não são de renda não entram como extrato ou identidade', () => {
+    expect(classifyIncomeDocument('MATRÍCULA ATUALIZADA RESIDENCIAL TESTE.pdf')).toBe('imovel');
+    expect(classifyIncomeDocument('doc.pdf', 'CARTÓRIO DE REGISTRO GERAL DE IMÓVEIS matrícula 123')).toBe('imovel');
+    expect(classifyIncomeDocument('EXTRATO FGTS - TESTE.pdf')).toBe('fgts');
+    expect(classifyIncomeDocument('FATURA JUNHO - TESTE.pdf')).toBe('fatura_cartao');
+    expect(classifyIncomeDocument('comprovante2026-12-09_204415.pdf')).toBe('comprovante_transferencia');
+    expect(classifyIncomeDocument('doc.pdf', 'Comprovante de transferência Pix enviado R$ 50,00')).toBe('comprovante_transferencia');
+    // extrato que cita fatura/FGTS continua extrato; contracheque que cita FGTS continua contracheque
+    expect(classifyIncomeDocument('EXTRATOS BANCÁRIOS - TESTE.pdf')).toBe('extrato_bancario');
+    expect(classifyIncomeDocument('doc.pdf', 'Extrato conta corrente saldo anterior PAGTO FATURA CARTAO SAQUE FGTS')).toBe('extrato_bancario');
+    expect(classifyIncomeDocument('doc.pdf', 'Demonstrativo de pagamento Base FGTS 3.000,00')).toBe('contracheque');
+    expect(classifyIncomeDocument('D. P. - AGOSTO - TESTE - 2026.pdf', 'Recibo de pagamento de salário')).toBe('contracheque');
+    expect(classifyIncomeDocument('informe.pdf', 'Comprovante de rendimentos pagos e de imposto sobre a renda retido na fonte')).toBe('imposto_renda');
+    expect(classifyIncomeDocument('conta de luz.jpg', 'fatura de energia')).toBe('comprovante_residencia');
+  });
   it('sem pista no nome, pelo texto lido', () => {
     expect(classifyIncomeDocument('IMG_2031.jpg', 'REPÚBLICA FEDERATIVA DO BRASIL CARTEIRA NACIONAL DE HABILITAÇÃO')).toBe('identidade');
     expect(classifyIncomeDocument('doc1.pdf', 'DEMONSTRATIVO DE PAGAMENTO DE SALÁRIO Empresa X')).toBe('contracheque');
