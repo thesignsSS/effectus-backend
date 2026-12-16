@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const imapState = vi.hoisted(() => ({
   instances: [] as unknown[],
-  inbox: [] as { uid: number; inReplyTo?: string; references?: string; from: string; source: string }[],
+  inbox: [] as { uid: number; inReplyTo?: string; references?: string; from: string; source: string; messageId?: string; bodyStructure?: unknown }[],
   mailboxes: [] as { path: string; specialUse?: string }[],
   lockedMailbox: '',
 }));
 
 const dbState = vi.hoisted(() => ({
-  pending: [] as { message_id: string; proposal_id: string; broker_user_id: string; subject: string; sent_at: string }[],
+  pending: [] as { message_id: string; proposal_id: string; broker_user_id: string; subject: string; sent_at: string; replied_at?: string | null }[],
   gteArgs: [] as unknown[][],
   updates: [] as { values: unknown; filters: [string, unknown][] }[],
 }));
@@ -20,7 +20,7 @@ vi.mock('imapflow', () => ({
       // Sem { uid: true } o imapflow trata a lista como posição na caixa, e UIDs recentes não existem.
       if (!options?.uid) return;
       for (const message of imapState.inbox) {
-        yield { uid: message.uid, envelope: { inReplyTo: message.inReplyTo, from: [{ address: message.from }] }, headers: message.references ? Buffer.from(`References: ${message.references}\r\n`) : undefined };
+        yield { uid: message.uid, bodyStructure: message.bodyStructure, envelope: { messageId: message.messageId, inReplyTo: message.inReplyTo, from: [{ address: message.from }] }, headers: message.references ? Buffer.from(`References: ${message.references}\r\n`) : undefined };
       }
     });
     fetchOne = vi.fn(async (uid: string) => ({ source: Buffer.from(imapState.inbox.find((message) => String(message.uid) === uid)?.source ?? '') }));
@@ -65,16 +65,37 @@ function mime(from: string, subject: string, body: string) {
   return [`From: ${from}`, `Subject: ${subject}`, 'Date: Tue, 02 Dec 2026 15:40:00 +0000', 'MIME-Version: 1.0', 'Content-Type: text/plain; charset="UTF-8"', '', body].join('\r\n');
 }
 
-function createService(notifier = { notifyAdminsAboutEmailReply: vi.fn(async () => []) }) {
-  const proposalStore = { appendAuditComment: vi.fn(async () => undefined) };
+function mimeWithPdf(from: string, subject: string, body: string, filename: string) {
+  const pdf = Buffer.from('%PDF-1.4 extrato ficticio').toString('base64');
+  return [
+    `From: ${from}`, `Subject: ${subject}`, 'Date: Tue, 02 Dec 2026 15:40:00 +0000', 'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="b1"', '',
+    '--b1', 'Content-Type: text/plain; charset="UTF-8"', '', body,
+    '--b1', `Content-Type: application/pdf; name="${filename}"`, `Content-Disposition: attachment; filename="${filename}"`, 'Content-Transfer-Encoding: base64', '', pdf,
+    '--b1', 'Content-Type: image/png; name="logo.png"', 'Content-Disposition: inline; filename="logo.png"', 'Content-ID: <logo>', 'Content-Transfer-Encoding: base64', '', Buffer.from('png').toString('base64'),
+    '--b1--',
+  ].join('\r\n');
+}
+
+const PDF_STRUCTURE = { type: 'multipart/mixed', childNodes: [{ type: 'text/plain' }, { type: 'application/pdf', disposition: 'attachment' }] };
+
+function createService(notifier = { notifyAdminsAboutEmailReply: vi.fn(async () => []) }, withStorage = false, existingDocuments: { filename: string }[] = []) {
+  const proposalStore = {
+    appendAuditComment: vi.fn(async () => undefined),
+    getById: vi.fn(async () => ({ documents: existingDocuments, incomeValidationDocuments: [], emailDocuments: [] })),
+    getProposalContext: vi.fn(async () => ({ clientName: 'Cliente Ficticio' })),
+    addDocuments: vi.fn(async () => undefined),
+  };
+  const storage = { upload: vi.fn(async (_file: Buffer, filename: string) => `supabase://docs/${filename}`) };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new ProposalEmailReplySyncService(
     { user: 'integracao@example.com', appPassword: 'x', supabaseUrl: 'http://supabase.test', serviceRoleKey: 'k' },
     proposalStore as never,
     logger,
     notifier,
+    withStorage ? storage : undefined,
   );
-  return { service, proposalStore, logger, notifier, run: () => (service as unknown as { sync(): Promise<void> }).sync() };
+  return { service, proposalStore, storage, logger, notifier, run: () => (service as unknown as { sync(): Promise<void> }).sync() };
 }
 
 describe('ProposalEmailReplySyncService.sync', () => {
@@ -218,6 +239,75 @@ describe('ProposalEmailReplySyncService.sync', () => {
     const { run, proposalStore } = createService();
     await run();
     expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ProposalEmailReplySyncService: anexos da agência', () => {
+  beforeEach(() => {
+    imapState.instances.length = 0;
+    imapState.inbox = [];
+    imapState.mailboxes = [];
+    dbState.pending = [];
+    dbState.updates = [];
+  });
+
+  it('guarda o PDF anexado na primeira resposta nos documentos da proposta (sem o logo do corpo)', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Extrato FGTS', sent_at: new Date().toISOString(), replied_at: null }];
+    imapState.inbox = [{ uid: 7, messageId: '<resp1@caixa>', inReplyTo: '<enviado@x>', from: 'ag@x.com', bodyStructure: PDF_STRUCTURE, source: mimeWithPdf('ag@x.com', 'Re: Extrato FGTS', 'Segue extrato.', 'extrato fgts.pdf') }];
+    const { run, proposalStore, storage } = createService(undefined, true);
+    await run();
+
+    expect(storage.upload).toHaveBeenCalledTimes(1);
+    const [content, filename] = storage.upload.mock.calls[0]!;
+    expect(content.toString()).toContain('%PDF-1.4');
+    expect(filename).toMatch(/^email_[0-9a-f]{12}_1_extrato_fgts\.pdf$/);
+    expect(proposalStore.addDocuments).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'p1', brokerUserId: 'u1', documentScope: 'proposal', documents: [expect.objectContaining({ originalFilename: 'extrato fgts.pdf', contentType: 'application/pdf' })] }));
+    const { message } = proposalStore.appendAuditComment.mock.calls[0]![0] as { message: string };
+    expect(message).toBe('Resposta recebida de ag@x.com ao e-mail "Extrato FGTS". Anexo guardado nos documentos da proposta: extrato fgts.pdf.');
+  });
+
+  it('extrato numa resposta seguinte (envio já respondido) também é guardado, uma vez só', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Extrato FGTS', sent_at: new Date().toISOString(), replied_at: new Date().toISOString() }];
+    imapState.inbox = [
+      { uid: 8, messageId: '<resp1@caixa>', inReplyTo: '<enviado@x>', from: 'ag@x.com', bodyStructure: { type: 'text/plain' }, source: mime('ag@x.com', 'Re: Extrato FGTS', 'Recebido, vou solicitar.') },
+      { uid: 9, messageId: '<resp2@caixa>', inReplyTo: '<resp1@caixa>', references: '<enviado@x> <resp1@caixa>', from: 'ag@x.com', bodyStructure: PDF_STRUCTURE, source: mimeWithPdf('ag@x.com', 'Re: Extrato FGTS', 'Segue.', 'extrato.pdf') },
+    ];
+    const first = createService(undefined, true);
+    await first.run();
+
+    const imap = imapState.instances[0] as { fetchOne: ReturnType<typeof vi.fn> };
+    expect(imap.fetchOne).toHaveBeenCalledTimes(1);
+    expect(imap.fetchOne.mock.calls[0]?.[0]).toBe('9');
+    expect(dbState.updates).toHaveLength(0);
+    expect(first.proposalStore.addDocuments).toHaveBeenCalledTimes(1);
+    const { message } = first.proposalStore.appendAuditComment.mock.calls[0]![0] as { message: string };
+    expect(message).toBe('Anexo recebido de ag@x.com em resposta ao e-mail "Extrato FGTS". Anexo guardado nos documentos da proposta: extrato.pdf.');
+    expect(first.notifier.notifyAdminsAboutEmailReply).toHaveBeenCalledTimes(1);
+
+    // Próxima rodada: o arquivo já está na proposta, nada é baixado de novo.
+    const savedName = (first.storage.upload.mock.calls[0]![1]) as string;
+    const second = createService(undefined, true, [{ filename: savedName }]);
+    await second.run();
+    expect(second.storage.upload).not.toHaveBeenCalled();
+    expect(second.proposalStore.appendAuditComment).not.toHaveBeenCalled();
+  });
+
+  it('sem armazenamento configurado, envios já respondidos nem abrem a caixa de e-mail', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Extrato FGTS', sent_at: new Date().toISOString(), replied_at: new Date().toISOString() }];
+    const { run } = createService();
+    await run();
+    expect(imapState.instances).toHaveLength(0);
+  });
+
+  it('falha ao guardar o anexo não impede registrar a resposta', async () => {
+    dbState.pending = [{ message_id: '<enviado@x>', proposal_id: 'p1', broker_user_id: 'u1', subject: 'Extrato FGTS', sent_at: new Date().toISOString(), replied_at: null }];
+    imapState.inbox = [{ uid: 10, messageId: '<resp1@caixa>', inReplyTo: '<enviado@x>', from: 'ag@x.com', bodyStructure: PDF_STRUCTURE, source: mimeWithPdf('ag@x.com', 'Re: Extrato FGTS', 'Segue.', 'extrato.pdf') }];
+    const { run, storage, proposalStore, logger } = createService(undefined, true);
+    storage.upload.mockRejectedValueOnce(new Error('storage fora'));
+    await run();
+    expect(dbState.updates).toHaveLength(1);
+    expect(proposalStore.appendAuditComment).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledWith('Falha ao guardar anexos de resposta por e-mail', expect.anything());
   });
 });
 

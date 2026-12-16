@@ -157,7 +157,7 @@ export function buildApp(): WhatsAppController {
     appPassword: env.gmailSmtpAppPassword,
     supabaseUrl: env.supabaseUrl,
     serviceRoleKey: env.supabaseServiceRoleKey,
-  }, proposalStore, logger, notificationService);
+  }, proposalStore, logger, notificationService, storageProvider);
   proposalEmailReplySyncService.start();
   const chatRealtimeGateway = new ChatRealtimeGateway(
     {
