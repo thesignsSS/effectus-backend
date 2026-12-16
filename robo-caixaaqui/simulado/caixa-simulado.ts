@@ -24,7 +24,9 @@ export type Cenario =
   /** Já cadastrado: residência e renda com comprovantes de mais de 60 dias. */
   | 'ja_cadastrado_antigo'
   /** Residência antiga e renda INFORMAL já cadastrada (PROP-598): fica como está. */
-  | 'ja_cadastrado_informal';
+  | 'ja_cadastrado_informal'
+  /** Como a tela real da PROP-598: a renda ativa (informal) não aparece na parte da Renda Formal. */
+  | 'ja_cadastrado_renda_ativa';
 
 const hoje = new Date();
 const MES_ATUAL = String(hoje.getMonth() + 1).padStart(2, '0');
@@ -255,7 +257,7 @@ function parte2(existente = '', informalExistente = ''): string {
       var linha = document.createElement('tr');
       var semRenda = document.forms[0].caract.value === '2';
       // Como na Caixa (PROP-598): "sem renda" não salva se já há renda informal ativa.
-      if (semRenda && document.querySelector('a[href*="removeRendaInformal"]')) { alert("Cliente cadastrado como 'sem renda' possui renda ativa! Atualizar o cadastro do cliente!"); return; }
+      if (semRenda && (window.rendaAtiva || document.querySelector('a[href*="removeRendaInformal"]'))) { alert("Cliente cadastrado como 'sem renda' possui renda ativa! Atualizar o cadastro do cliente!"); return; }
       // Como na Caixa: renda COMPROVADA só salva com o comprovante e a data MM/AAAA.
       if (!semRenda && !document.forms[0].comprovante.value) { alert('Selecione um comprovante de renda.'); return; }
       if (!semRenda && !/^\\d{2}\\/\\d{4}$/.test(document.forms[0].dtRefCompr.value)) { alert('Preencha a data de referencia do comprovante.'); return; }
@@ -337,7 +339,7 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte1(true, 'nao', [MES_ATUAL, ANO_ATUAL]));
         }
 
-        if (cenario === 'ja_cadastrado_renda_recente' || cenario === 'ja_cadastrado_antigo' || cenario === 'ja_cadastrado_informal') {
+        if (cenario === 'ja_cadastrado_renda_recente' || cenario === 'ja_cadastrado_antigo' || cenario === 'ja_cadastrado_informal' || cenario === 'ja_cadastrado_renda_ativa') {
           return html(parte1(true, 'nao', ['01', '2025']));
         }
 
@@ -364,6 +366,10 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
 
         if (cenario === 'ja_cadastrado_antigo') {
           return html(parte2(rendaExistente('6/2026')));
+        }
+
+        if (cenario === 'ja_cadastrado_renda_ativa') {
+          return html(parte2().replace('<form', '<script>window.rendaAtiva = true;</script><form'));
         }
 
         if (cenario === 'ja_cadastrado_informal') {

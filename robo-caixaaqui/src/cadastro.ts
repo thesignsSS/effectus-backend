@@ -1360,6 +1360,15 @@ class Filler {
 
     if (!/Lista de Rendas Formais[\s\S]*(Jur[ií]dica|F[ií]sica|Sem Renda)/i.test(await bodyText(this.page))) {
       const shown = this.dialogs.slice(dialogsBefore).join(' / ');
+
+      // "Cliente cadastrado como 'sem renda' possui renda ativa!": o CPF já tem renda (ex.:
+      // informal) no CAIXA Aqui, que fica como está. Na tela real a lista de rendas informais
+      // vem depois da Renda Formal, então o robô só fica sabendo aqui (PROP-598).
+      if (isWithoutIncome(this.value('Característica da Renda')) && /possui renda ativa/i.test(shown)) {
+        this.note('não marquei "Sem Renda" na Renda Formal porque o CPF já tem renda ativa no CAIXA Aqui');
+        return;
+      }
+
       this.problem(
         'cliquei em "Salvar" na Renda Formal, mas a renda não apareceu na lista' + (shown ? ` (a Caixa disse: ${shown})` : ''),
       );
