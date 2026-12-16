@@ -1833,8 +1833,13 @@ async function runConsult(page: Page, job: RobotJob, dialogs: string[]): Promise
   const summary = [
     'O CPF já tem cadastro no CAIXA Aqui.',
     proof ? `Comprovante de residência na Caixa: ${proof.value}.` : '',
-    snapshot.formalIncomes ? 'Tem renda formal cadastrada.' : 'Sem renda formal cadastrada.',
-    snapshot.informalIncomes ? 'Tem renda informal cadastrada.' : 'Sem renda informal cadastrada.',
+    // Parou antes das rendas: não dá para dizer que não tem renda.
+    ...(snapshot.stoppedReason && !snapshot.formalIncomes && !snapshot.informalIncomes
+      ? ['Não cheguei nas rendas, então não sei se há renda cadastrada.']
+      : [
+          snapshot.formalIncomes ? 'Tem renda formal cadastrada.' : 'Sem renda formal cadastrada.',
+          snapshot.informalIncomes ? 'Tem renda informal cadastrada.' : 'Sem renda informal cadastrada.',
+        ]),
     snapshot.stoppedReason ? `Parei antes do fim: ${snapshot.stoppedReason}.` : '',
     'Nada foi alterado.',
   ]
