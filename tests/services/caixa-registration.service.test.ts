@@ -458,6 +458,7 @@ describe('CaixaRegistrationService', () => {
     await store.update(job.id, {
       registrationData: { 'Atividade da Renda Informal': 'CONFEITEIRO(A)' } as never,
       documentKinds: { 'IMG_1.jpg': 'identidade' },
+      simulationValues: { propertyValue: 220000, financedAmountValue: 176000 },
     });
     const proposalStore = {
       getById: vi.fn(async () => ({
@@ -484,6 +485,11 @@ describe('CaixaRegistrationService', () => {
     expect(proposalStore.getById).toHaveBeenCalledWith({ brokerUserId: 'corretor-1', proposalId: 'p1' });
     expect(suggestion).toEqual({
       incomeType: 'Renda informal',
+      values: {
+        propertyValue: 220000,
+        financedAmountValue: 176000,
+        activityDescription: 'CONFEITEIRO(A) (renda informal)',
+      },
       documents: [
         { documentId: 'd1', name: 'IMG_1.jpg', kind: 'identidade' },
         { documentId: 'd2', name: 'extrato 6 meses.pdf', kind: 'extrato_bancario' },
@@ -568,6 +574,60 @@ describe('CaixaRegistrationService', () => {
     expect(after.missingFields).toEqual([]);
     expect(after.status).toBe('needs_review');
     expect(after.resultMessage).toContain('Cadastro anterior: Cadastro concluído. Protocolo 123.');
+  });
+
+  it('leitura com simulação anexada: guarda os valores (IA primeiro, texto completa)', async () => {
+    const store = new MemoryStore();
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'missing_data', resultMessage: null });
+    const proposal = {
+      id: 'p1',
+      proposalCode: 'PROP-1',
+      client: { name: 'MARIA', cpf: '529.982.247-25', email: 'maria@exemplo.com', phone: '85999999999' },
+      brokerName: 'CORRETOR',
+      additionalInfo: '',
+      formData: {},
+      documents: [
+        { displayName: 'rg.pdf', originalFilename: 'rg.pdf', storageLocation: 'x' },
+        { displayName: 'simulacao.pdf', originalFilename: 'simulacao.pdf', storageLocation: 'y' },
+      ],
+      incomeValidationDocuments: [],
+    };
+    const simulationText = 'SIMULADOR HABITACIONAL Valor do imóvel R$ 220.000,00 Primeira prestação R$ 1.650,32';
+    const reader = { read: vi.fn().mockResolvedValue({ propertyValue: 221000, financedAmountValue: 176000 }) };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      { getById: vi.fn().mockResolvedValue(proposal) } as never,
+      { download: vi.fn().mockResolvedValue(Buffer.from('x')) } as never,
+      {
+        execute: vi.fn(async ({ filename }: { filename: string }) => ({
+          text: filename.startsWith('simulacao') ? simulationText : 'RG',
+          confidence: 1,
+          visionInputs: [],
+        })),
+      } as never,
+      {
+        extractRegistrationData: vi.fn(async () => ({ data: { ...COMPLETE_DATA }, extractionEngine: 'teste' })),
+        extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+      } as never,
+      { notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]), listAdminUserIds: vi.fn() } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      undefined,
+      undefined,
+      reader,
+    );
+
+    await service.reextract({ proposalId: 'p1', adminUserId: 'admin-1' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(reader.read).toHaveBeenCalledOnce();
+    expect(reader.read).toHaveBeenCalledWith(expect.objectContaining({ text: simulationText }));
+    expect((await store.getByProposalId('p1'))!.simulationValues).toEqual({
+      propertyValue: 221000,
+      financedAmountValue: 176000,
+      financingInstallmentValue: 1650.32,
+    });
   });
 
   it('ler de novo com "Faltam dados" e ficar completo: para em "Conferir", não entra na fila do robô', async () => {

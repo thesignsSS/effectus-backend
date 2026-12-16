@@ -52,6 +52,7 @@ import { GenerateCustomerRegistrationReportUseCase } from './app/use-cases/gener
 import { ProcessAdditionalInfoUseCase } from './app/use-cases/process-additional-info.usecase.js';
 import { ExtractDocumentInfoUseCase } from './app/use-cases/extract-document-info.usecase.js';
 import { OpenRouterAgreementLetterClassifier } from './app/infra/llm/openrouter-agreement-letter.classifier.js';
+import { OpenRouterSimulationReader } from './app/infra/llm/openrouter-simulation.reader.js';
 import { ProcessIncomingDocumentUseCase } from './app/use-cases/process-incoming-document.usecase.js';
 import { ProcessFormSubmissionUseCase } from './app/use-cases/process-form-submission.usecase.js';
 import { ProcessEngineeringRequestUseCase } from './app/use-cases/process-engineering-request.usecase.js';
@@ -224,6 +225,10 @@ export function buildApp(): WhatsAppController {
     logger,
     caixaAgreementLetter,
     checkRegistrationCep,
+    new OpenRouterSimulationReader(
+      { apiKey: env.openRouterApiKey, model: env.openRouterModel, baseUrl: env.openRouterBaseUrl },
+      logger,
+    ),
   );
   // Agência respondeu "Desbloquear cadastro" dizendo que desbloqueou: volta para Em análise e tenta de novo.
   proposalEmailReplySyncService.setReplyListener((reply) => caixaRegistrationService.handleAgencyReply(reply));
