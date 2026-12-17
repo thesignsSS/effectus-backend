@@ -238,6 +238,8 @@ export function buildApp(): WhatsAppController {
   );
   // Agência respondeu "Desbloquear cadastro" dizendo que desbloqueou: volta para Em análise e tenta de novo.
   proposalEmailReplySyncService.setReplyListener((reply) => caixaRegistrationService.handleAgencyReply(reply));
+  // Leitura de documentos que o reinício do servidor interrompeu: começa de novo.
+  void caixaRegistrationService.resumeInterruptedExtractions();
   const caixaRegistrationRoutes = new CaixaRegistrationHttpRoutes(
     {
       robotApiKey: env.caixaRobotApiKey,

@@ -805,6 +805,183 @@ describe('CaixaRegistrationService', () => {
     expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
   });
 
+  describe('faltam documentos: consulta o CAIXA Aqui antes da pendência', () => {
+    const issues = ['Documento de identidade com foto (RG ou CNH): não está nos anexos.'];
+
+    function setupConsult() {
+      const store = new MemoryStore();
+      const agreementLetter = {
+        sendForProposal: vi.fn().mockResolvedValue(' Não achei a carta.'),
+        requestDocuments: vi.fn().mockResolvedValue(undefined),
+      };
+      const extractor = {
+        extractRegistrationData: vi.fn(async () => ({ data: { 'CPF do Cliente': '52998224725' }, extractionEngine: 'teste' })),
+        extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+      };
+      const service = new CaixaRegistrationService(
+        { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+        store,
+        {} as never,
+        {} as never,
+        {} as never,
+        extractor as never,
+        {
+          notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+          notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
+          listAdminUserIds: vi.fn().mockResolvedValue(['admin-1']),
+        } as never,
+        { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+        agreementLetter,
+      );
+      return { store, service, agreementLetter };
+    }
+
+    async function consultJob(store: MemoryStore, requestedAt = new Date().toISOString()) {
+      const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+      return store.update(job.id, {
+        status: 'missing_data',
+        documentIssues: issues,
+        caixaConsult: {
+          status: 'running',
+          requestedAt,
+          requestedBy: 'pendencia-documentos',
+          startedAt: requestedAt,
+          finishedAt: null,
+          result: null,
+          message: null,
+          snapshot: null,
+          screenshotPath: null,
+          forPending: true,
+        },
+      });
+    }
+
+    it('robô online e CPF: pede a consulta e espera, sem pendência ainda', async () => {
+      const { store, service, agreementLetter } = setupConsult();
+      await store.saveRobotStatus({ state: 'ready', message: null, robotVersion: null });
+
+      await service.startForProposal({
+        proposalId: 'p1',
+        proposalCode: 'PROP-1',
+        clientName: 'MARIA',
+        brokerName: 'CORRETOR',
+        form: { cpf: '52998224725' } as never,
+        documents: [],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      const job = (await store.getByProposalId('p1'))!;
+      expect(job.caixaConsult).toMatchObject({ status: 'queued', forPending: true });
+      expect(agreementLetter.requestDocuments).not.toHaveBeenCalled();
+    });
+
+    it('robô fora do ar: pede só os documentos na hora', async () => {
+      const { store, service, agreementLetter } = setupConsult();
+
+      await service.startForProposal({
+        proposalId: 'p1',
+        proposalCode: 'PROP-1',
+        clientName: 'MARIA',
+        brokerName: 'CORRETOR',
+        form: { cpf: '52998224725' } as never,
+        documents: [],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect((await store.getByProposalId('p1'))!.caixaConsult ?? null).toBeNull();
+      expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', expect.any(Array));
+    });
+
+    it('consulta achou outro convênio: carta e documentos num pedido só', async () => {
+      const { store, service, agreementLetter } = setupConsult();
+      const job = await consultJob(store);
+
+      await service.reportConsultResult({
+        jobId: job.id,
+        status: 'blocked',
+        message: 'Cliente já está sendo atendido por outro convênio no CAIXA Aqui.',
+      });
+
+      expect(agreementLetter.sendForProposal).toHaveBeenCalledWith('p1', [], issues);
+      expect(agreementLetter.requestDocuments).not.toHaveBeenCalled();
+      expect((await store.getById(job.id))!.caixaConsult?.forPending).toBe(false);
+    });
+
+    it('consulta sem bloqueio: pede só os documentos', async () => {
+      const { store, service, agreementLetter } = setupConsult();
+      const job = await consultJob(store);
+
+      await service.reportConsultResult({ jobId: job.id, status: 'completed', message: 'O CPF já tem cadastro.' });
+
+      expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', issues);
+      expect(agreementLetter.sendForProposal).not.toHaveBeenCalled();
+    });
+
+    it('robô não consultou em 15 min: pede só os documentos ao abrir a proposta', async () => {
+      const { store, service, agreementLetter } = setupConsult();
+      await consultJob(store, new Date(Date.now() - 16 * 60_000).toISOString());
+
+      await service.getForProposal('p1');
+
+      expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', issues);
+      expect((await store.getByProposalId('p1'))!.caixaConsult?.forPending).toBe(false);
+    });
+  });
+
+  it('leitura perdida num reinício: lê de novo uma vez; perdida de novo, falha', async () => {
+    const store = new MemoryStore();
+    const proposalStore = {
+      getById: vi.fn(async () => ({
+        id: 'p1',
+        proposalCode: 'PROP-1',
+        client: { cpf: '52998224725', name: 'MARIA', email: '', phone: '' },
+        brokerName: 'CORRETOR',
+        additionalInfo: '',
+        formData: {},
+        documents: [],
+        incomeValidationDocuments: [],
+      })),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      proposalStore as never,
+      {} as never,
+      {} as never,
+      // Leitura que não termina: o pedido fica em "Lendo documentos".
+      { extractRegistrationData: () => new Promise(() => undefined) } as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue(['admin-1']),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'extracting', updatedAt: '2026-01-01T00:00:00Z' } as never);
+
+    await service.resumeInterruptedExtractions();
+    expect((await store.getById(job.id))!.status).toBe('extracting');
+    expect((await store.getById(job.id))!.resultMessage).toMatch(/reiniciou/);
+
+    // Outro reinício: o pedido já retomado não fica repetindo, falha.
+    const fresh = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      proposalStore as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue(['admin-1']),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    );
+    await store.update(job.id, { updatedAt: '2026-01-01T00:00:00Z' } as never);
+    await fresh.resumeInterruptedExtractions();
+    expect((await store.getById(job.id))!.status).toBe('failed');
+  });
+
   it('bloqueado por outro convênio: a carta é pedida junto com os documentos que faltam', async () => {
     const store = new MemoryStore();
     const agreementLetter = {
@@ -942,7 +1119,12 @@ describe('CaixaRegistrationService', () => {
       brokerName: 'CORRETOR',
       additionalInfo: '',
       formData: {},
-      documents: [{ displayName: 'rg.pdf', originalFilename: 'rg.pdf', storageLocation: 'x' }],
+      // Com todos os documentos anexados (regra: sem documento o robô não cadastra).
+      documents: ['rg.pdf', 'conta de luz.pdf', 'contracheque.pdf', 'certidao de casamento.pdf'].map((name) => ({
+        displayName: name,
+        originalFilename: name,
+        storageLocation: name,
+      })),
       incomeValidationDocuments: [],
     };
     const extractor = {
@@ -964,6 +1146,7 @@ describe('CaixaRegistrationService', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     const after = (await store.getByProposalId('p1'))!;
+    expect(after.documentIssues).toEqual([]);
     expect(after.missingFields).toEqual([]);
     expect(after.status).toBe('needs_review');
     expect(after.resultMessage).toContain('Salvar e enviar ao robô');

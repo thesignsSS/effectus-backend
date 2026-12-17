@@ -57,6 +57,11 @@ export interface CaixaConsult {
   /** O que o robô leu (campos de cada parte e listas de rendas). */
   snapshot: unknown;
   screenshotPath: string | null;
+  /**
+   * Pedida porque faltam documentos: quando terminar, a pendência vai para o
+   * corretor num pedido só (com a carta de cancelamento se estiver bloqueado).
+   */
+  forPending?: boolean;
 }
 
 export type CaixaRegistrationPersonRole = 'conjuge' | 'segundo_proponente';
