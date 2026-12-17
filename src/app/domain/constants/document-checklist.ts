@@ -48,6 +48,7 @@ export function findDocumentIssues(
   if (!attached('identidade')) {
     issues.push(`Documento de identidade com foto (RG ou CNH): ${NOT_ATTACHED}`);
   } else if (
+    !kinds &&
     !isFilled(data['Tipo de Documento de Identificação']) &&
     !isFilled(data['Número da Carteira Nacional de Habilitação'])
   ) {
@@ -79,7 +80,7 @@ export function findDocumentIssues(
 
     if (hasFormal && !attached(...INCOME_PROOF_KINDS)) {
       issues.push(`Comprovante de renda (contracheque, extrato do INSS ou declaração de IR): ${NOT_ATTACHED}`);
-    } else if (hasFormal && !isFilled(data['Documento de Comprovante de Renda'])) {
+    } else if (hasFormal && !kinds && !isFilled(data['Documento de Comprovante de Renda'])) {
       issues.push('Comprovante de renda (contracheque, extrato do INSS ou declaração de IR): não encontrei.');
     } else if (!hasFormal && !hasInformal) {
       issues.push('Comprovante de renda: não encontrei (se o cliente não tem renda, escreva "sem renda" nas informações da proposta).');

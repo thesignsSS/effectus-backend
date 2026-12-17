@@ -30,6 +30,7 @@ function setup(
     comments?: unknown[];
     admins?: string[];
     status?: string;
+    pendingReason?: string;
     /** Texto lido do documento anexado (null = não deu para ler). */
     readText?: string | null;
     /** Resposta da IA ao olhar o documento (undefined = IA indisponível). */
@@ -38,6 +39,7 @@ function setup(
 ) {
   const proposal = {
     status: options.status ?? 'em_analise',
+    pendingReason: options.pendingReason ?? '',
     client: { name: 'Celimara da Silva Farias', cpf: '07648924366', phone: '', email: '' },
     comments: options.comments ?? [],
     documents: options.documents ?? [doc('d1', 'RG.pdf'), doc('d2', 'Carta de cancelamento.pdf')],
@@ -114,6 +116,7 @@ describe('carta de cancelamento (cliente com outro convênio)', () => {
       brokerUserId: 'admin-1',
       status: 'pendente',
       pendingReason: MISSING_LETTER_PENDING_REASON,
+      actorName: 'Robô CAIXA',
     });
     expect(notifications.notifyBrokerAboutStatusChanged).toHaveBeenCalledWith(
       expect.objectContaining({ brokerUserId: 'broker-1', nextStatus: 'pendente' }),
@@ -121,14 +124,14 @@ describe('carta de cancelamento (cliente com outro convênio)', () => {
     expect(info).toContain('a proposta foi para Pendente');
   });
 
-  it('sem carta e já pendente: só acrescenta o pedido nos comentários', async () => {
-    const { service, proposalStore } = setup({ documents: [], status: 'pendente' });
+  it('sem carta e já pendente: troca o motivo da pendência pelo pedido da carta', async () => {
+    const { service, proposalStore } = setup({ documents: [], status: 'pendente', pendingReason: 'Outro motivo' });
     await service.sendForProposal('p1');
 
-    expect(proposalStore.update).not.toHaveBeenCalled();
-    expect(proposalStore.appendAuditComment).toHaveBeenCalledWith(
-      expect.objectContaining({ message: MISSING_LETTER_PENDING_REASON }),
+    expect(proposalStore.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'pendente', pendingReason: MISSING_LETTER_PENDING_REASON, actorName: 'Robô CAIXA' }),
     );
+    expect(proposalStore.appendAuditComment).not.toHaveBeenCalled();
   });
 
   it('não manda de novo se já foi enviada', async () => {
@@ -178,6 +181,7 @@ describe('documentos que faltam: pendência para o corretor', () => {
       brokerUserId: 'admin-1',
       status: 'pendente',
       pendingReason: buildPendingReason(issues, false),
+      actorName: 'Robô CAIXA',
     });
     const reason = buildPendingReason(issues, false);
     expect(reason).toContain(`- ${issues[0]}`);
@@ -189,7 +193,7 @@ describe('documentos que faltam: pendência para o corretor', () => {
     const { service, proposalStore } = setup({ documents: [doc('d1', 'RG.pdf')], status: 'pendente', comments: awaitingLetter });
     await service.requestDocuments('p1', issues);
 
-    const message = proposalStore.appendAuditComment.mock.calls[0][0].message as string;
+    const message = proposalStore.update.mock.calls[0][0].pendingReason as string;
     expect(message).toContain(issues[0]);
     expect(message).toContain('Anexe na proposta a carta de cancelamento');
   });
@@ -198,7 +202,7 @@ describe('documentos que faltam: pendência para o corretor', () => {
     const repeated = setup({
       documents: [doc('d1', 'RG.pdf')],
       status: 'pendente',
-      comments: [{ message: buildPendingReason(issues, false), createdAt: '2026-12-10T10:00:00Z' }],
+      pendingReason: buildPendingReason(issues, false),
     });
     await repeated.service.requestDocuments('p1', issues);
     expect(repeated.proposalStore.update).not.toHaveBeenCalled();

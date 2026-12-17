@@ -174,6 +174,8 @@ export interface UpdateProposalInput {
   pendingReason?: string;
   commentMessage?: string;
   commentScope?: ProposalCommentScope;
+  /** Nome que assina os comentários desta mudança (admin): ex. "Robô CAIXA". */
+  actorName?: string;
 }
 
 export interface ProposalDocumentContext {

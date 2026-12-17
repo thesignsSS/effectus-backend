@@ -245,6 +245,14 @@ export function extractionTimeoutMs(documentCount: number): number {
  * servidor: o servidor reiniciou no meio.
  */
 export const STALE_EXTRACTING_MS = 10 * 60_000;
+/** Leitura perdida num reinício do servidor e começada de novo (só uma vez). */
+const EXTRACTION_RESUMED_MESSAGE = 'O servidor reiniciou durante a leitura: lendo os documentos de novo.';
+
+/** Consulta pedida para a pendência: espera o robô até isto, depois pede só os documentos. */
+export const PENDING_CONSULT_WAIT_MS = 15 * 60_000;
+/** Consulta recente vale para a pendência (não consulta de novo). */
+const RECENT_CONSULT_MS = 6 * 60 * 60_000;
+
 const EXTRACTION_FAILED_MESSAGE =
   'A leitura dos documentos não terminou (documentos grandes demais ou o servidor reiniciou). Use "Ler documentos de novo" ou complete os dados à mão.';
 
@@ -417,14 +425,115 @@ export class CaixaRegistrationService {
   }
 
   async getForProposal(proposalId: string): Promise<CaixaRegistrationJob | null> {
-    const job = await this.store.getByProposalId(proposalId);
+    let job = await this.store.getByProposalId(proposalId);
 
     if (job?.status === 'extracting') {
       await this.failStaleExtractingJobs();
-      return this.store.getByProposalId(proposalId);
+      job = await this.store.getByProposalId(proposalId);
     }
 
-    return job;
+    return job ? this.pendIfConsultOverdue(job) : job;
+  }
+
+  // ---- Pendência de documentos ---------------------------------------------
+
+  /**
+   * Faltam documentos. Com CPF e o robô online: consulta o CAIXA Aqui antes,
+   * para saber se o cliente está bloqueado por outro convênio e pedir a carta
+   * no mesmo comentário. Sem CPF ou com o robô fora: pede só os documentos.
+   */
+  private async pendDocuments(job: CaixaRegistrationJob, issues: string[]): Promise<void> {
+    if (!this.agreementLetter) {
+      return;
+    }
+
+    try {
+      const consult = job.caixaConsult;
+      const finishedAt = consult?.status === 'done' && consult.finishedAt ? Date.parse(consult.finishedAt) : NaN;
+
+      if (Number.isFinite(finishedAt) && Date.now() - finishedAt < RECENT_CONSULT_MS) {
+        await this.pendFromConsult(job.proposalId, consult!.result, consult!.message, issues);
+        return;
+      }
+
+      const cpf = (caixaPersonData(job, 0)['CPF do Cliente'] || job.clientCpf || '').replace(/\D/g, '');
+      const robot = await this.getRobotStatusForSite();
+
+      if (cpf.length !== 11 || !robot.online || robot.state === 'logged_out') {
+        await this.agreementLetter.requestDocuments(job.proposalId, issues);
+        return;
+      }
+
+      // Consulta já pedida pelo admin e ainda não terminou: só marca para a pendência.
+      const caixaConsult =
+        consult && consult.status !== 'done'
+          ? { ...consult, forPending: true }
+          : {
+              status: 'queued' as const,
+              requestedAt: new Date().toISOString(),
+              requestedBy: 'pendencia-documentos',
+              startedAt: null,
+              finishedAt: null,
+              result: null,
+              message: null,
+              snapshot: null,
+              screenshotPath: consult?.screenshotPath ?? null,
+              forPending: true,
+            };
+      await this.store.update(job.id, { caixaConsult });
+      this.logger.info('Cadastro CAIXA: faltam documentos, consultando o CAIXA Aqui antes da pendência', {
+        proposalId: job.proposalId,
+      });
+    } catch (error) {
+      this.logger.warn('Cadastro CAIXA: falha ao preparar a pendência de documentos', {
+        proposalId: job.proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await this.agreementLetter.requestDocuments(job.proposalId, issues).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Bloqueado por outro convênio: pede a carta junto com os documentos (ou,
+   * com a carta anexada, manda para a agência e pede os documentos).
+   * Outros resultados: pede só os documentos.
+   */
+  private async pendFromConsult(
+    proposalId: string,
+    result: string | null,
+    message: string | null,
+    issues: string[],
+  ): Promise<void> {
+    if (!this.agreementLetter) {
+      return;
+    }
+
+    if (result === 'blocked' && isOtherAgreementBlock(message)) {
+      const info = await this.agreementLetter.sendForProposal(proposalId, [], issues);
+      this.logger.info('Cadastro CAIXA: consulta achou outro convênio', { proposalId, result: info.trim() });
+      return;
+    }
+
+    if (issues.length > 0) {
+      await this.agreementLetter.requestDocuments(proposalId, issues);
+    }
+  }
+
+  /** Robô não fez a consulta da pendência a tempo: pede só os documentos. */
+  private async pendIfConsultOverdue(job: CaixaRegistrationJob): Promise<CaixaRegistrationJob> {
+    const consult = job.caixaConsult;
+
+    if (!consult?.forPending || consult.status === 'done' || !this.agreementLetter) {
+      return job;
+    }
+
+    if (Date.now() - Date.parse(consult.requestedAt) < PENDING_CONSULT_WAIT_MS) {
+      return job;
+    }
+
+    const updated = await this.store.update(job.id, { caixaConsult: { ...consult, forPending: false } });
+    await this.agreementLetter.requestDocuments(job.proposalId, job.documentIssues ?? []);
+    return updated;
   }
 
   /**
@@ -951,8 +1060,54 @@ export class CaixaRegistrationService {
 
     for (const job of stale) {
       if (!this.extractingNow.has(job.id) && !this.waitingExtraction.has(job.id)) {
-        await this.failExtraction(job.id);
+        await this.resumeOrFailExtraction(job);
       }
+    }
+  }
+
+  /**
+   * Servidor acabou de subir: leitura que estava em andamento se perdeu no
+   * reinício. Começa de novo na hora, em vez de esperar 10 min e falhar.
+   */
+  async resumeInterruptedExtractions(): Promise<void> {
+    if (!this.config.enabled) {
+      return;
+    }
+
+    try {
+      const lost = await this.store.listStaleExtracting(new Date());
+
+      for (const job of lost) {
+        if (!this.extractingNow.has(job.id) && !this.waitingExtraction.has(job.id)) {
+          await this.resumeOrFailExtraction(job);
+        }
+      }
+    } catch (error) {
+      this.logger.warn('Cadastro CAIXA: não consegui retomar as leituras interrompidas', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** Retoma uma vez; se já foi retomada e perdeu de novo, falha (evita repetir sem fim). */
+  private async resumeOrFailExtraction(job: CaixaRegistrationJob): Promise<void> {
+    const [adminUserId] = await this.notificationService.listAdminUserIds().catch(() => [] as string[]);
+
+    if (job.resultMessage === EXTRACTION_RESUMED_MESSAGE || !adminUserId) {
+      await this.failExtraction(job.id);
+      return;
+    }
+
+    try {
+      await this.reextract({ proposalId: job.proposalId, adminUserId });
+      await this.store.update(job.id, { resultMessage: EXTRACTION_RESUMED_MESSAGE });
+      this.logger.info('Cadastro CAIXA: leitura interrompida, lendo de novo', { proposalId: job.proposalId });
+    } catch (error) {
+      this.logger.warn('Cadastro CAIXA: não consegui retomar a leitura', {
+        proposalId: job.proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      await this.failExtraction(job.id);
     }
   }
 
@@ -1063,12 +1218,16 @@ export class CaixaRegistrationService {
       const missing = hasPendingMissing({ missingFields, people, currentPerson: 0 });
       // Já cadastrado antes: o admin confere e decide se manda atualizar no CAIXA Aqui.
       // Leitura de novo nunca manda sozinha ao robô: o admin confere e decide.
-      const status: CaixaRegistrationStatus = missing
+      // Regra do escritório: o robô só cadastra com os documentos anexados para conferir.
+      const missingDocuments = !input.previousResult && documentIssues.length > 0;
+      const status: CaixaRegistrationStatus = missing || missingDocuments
         ? 'missing_data'
         : input.previousResult || input.reread
           ? 'needs_review'
           : 'queued';
-      const rereadMessage = input.previousResult
+      const rereadMessage = missingDocuments && !missing
+        ? 'Faltam documentos nos anexos (veja "Documentos pendentes"): o pedido foi para o corretor e o robô só cadastra depois que ele anexar.'
+        : input.previousResult
         ? `Documentos lidos de novo depois do cadastro. Confira os dados e, se quiser atualizar no CAIXA Aqui, use "Tentar cadastrar de novo no CAIXA Aqui". Cadastro anterior: ${input.previousResult}`
         : input.reread
           ? 'Documentos lidos de novo. Confira os dados; para cadastrar no CAIXA Aqui use "Salvar e enviar ao robô".'
@@ -1118,9 +1277,10 @@ export class CaixaRegistrationService {
         );
       }
 
-      // Falta documento ou está vencido: pede nos comentários e põe a proposta em Pendente.
-      if (documentIssues.length > 0 && this.agreementLetter) {
-        await this.agreementLetter.requestDocuments(input.proposalId, documentIssues);
+      // Falta documento ou está vencido: consulta o CPF no CAIXA Aqui (bloqueado?)
+      // e pede tudo ao corretor num comentário só, com a proposta em Pendente.
+      if (documentIssues.length > 0) {
+        await this.pendDocuments(updated, documentIssues);
       }
 
       if (status === 'missing_data') {
@@ -1285,10 +1445,16 @@ export class CaixaRegistrationService {
         title: 'Cadastro CAIXA precisa de conferência',
         message: `O robô parou no cadastro de ${who}${ref}: ${job.resultMessage ?? 'tela desconhecida'}.`,
       },
-      missing_data: {
-        title: 'Cadastro CAIXA: faltam dados',
-        message: `Faltam ${missingFields.length} campo(s) para cadastrar ${who}${ref}: ${missingFields.slice(0, 5).join(', ')}${missingFields.length > 5 ? '…' : ''}.`,
-      },
+      missing_data:
+        missingFields.length === 0 && (job.documentIssues?.length ?? 0) > 0
+          ? {
+              title: 'Cadastro CAIXA: faltam documentos',
+              message: `Faltam documentos para cadastrar ${who}${ref}; o pedido foi para o corretor: ${job.documentIssues!.slice(0, 3).join(' ')}`,
+            }
+          : {
+              title: 'Cadastro CAIXA: faltam dados',
+              message: `Faltam ${missingFields.length} campo(s) para cadastrar ${who}${ref}: ${missingFields.slice(0, 5).join(', ')}${missingFields.length > 5 ? '…' : ''}.`,
+            },
     };
     const content = messages[job.status];
 
@@ -1445,7 +1611,9 @@ export class CaixaRegistrationService {
 
     this.logger.info('Cadastro CAIXA: consulta no CAIXA Aqui terminou', { proposalId: job.proposalId, result: input.status });
 
-    return this.store.update(job.id, {
+    const forPending = job.caixaConsult.forPending === true;
+
+    const updated = await this.store.update(job.id, {
       caixaConsult: {
         ...job.caixaConsult,
         status: 'done',
@@ -1454,8 +1622,21 @@ export class CaixaRegistrationService {
         message: input.message.slice(0, 2000),
         snapshot: input.snapshot ?? null,
         screenshotPath,
+        forPending: false,
       },
     });
+
+    // Pedida para a pendência (faltam documentos) ou achou outro convênio: pede ao corretor.
+    if (forPending || (input.status === 'blocked' && isOtherAgreementBlock(input.message))) {
+      await this.pendFromConsult(job.proposalId, input.status, input.message, job.documentIssues ?? []).catch((error) =>
+        this.logger.warn('Cadastro CAIXA: falha ao pedir a pendência depois da consulta', {
+          proposalId: job.proposalId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+
+    return updated;
   }
 
   // ---- Resumo da semana -----------------------------------------------------

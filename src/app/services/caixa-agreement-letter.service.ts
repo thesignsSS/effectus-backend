@@ -330,27 +330,19 @@ export class CaixaAgreementLetterService {
 
   /**
    * Põe a proposta em Pendente com o pedido (vira comentário de pendência para
-   * o corretor) e avisa o corretor no sino. Mesmo pedido já feito: não repete.
+   * o corretor e o "Motivo atual da pendência") e avisa o corretor no sino.
+   * Já pendente: troca o motivo pelo pedido novo. Mesmo pedido: não repete.
    */
   private async markPending(
     proposalId: string,
     adminUserId: string,
-    proposal: { status: string; comments: Array<{ message: string }> },
+    proposal: { status: string; pendingReason?: string; comments: Array<{ message: string }> },
     reason: string,
   ): Promise<void> {
-    if (proposal.status === 'pendente' && proposal.comments.some((comment) => comment.message === reason)) {
-      return;
-    }
-
-    if (proposal.status === 'pendente') {
-      // Já pendente: só acrescenta o pedido nos comentários.
-      await this.proposalStore.appendAuditComment({
-        proposalId,
-        actorUserId: adminUserId,
-        actorRole: 'admin',
-        actorName: 'Robô CAIXA',
-        message: reason,
-      });
+    if (
+      proposal.status === 'pendente' &&
+      (proposal.pendingReason === reason || proposal.comments.at(-1)?.message === reason)
+    ) {
       return;
     }
 
@@ -359,6 +351,7 @@ export class CaixaAgreementLetterService {
       brokerUserId: adminUserId,
       status: 'pendente',
       pendingReason: reason,
+      actorName: ROBOT_NAME,
     });
     const effects = result?.effects;
 
@@ -410,6 +403,9 @@ export function buildPendingReason(documentIssues: string[], needsLetter: boolea
       : []),
   ].join('\n');
 }
+
+/** Quem assina os pedidos automáticos na proposta. */
+const ROBOT_NAME = 'Robô CAIXA';
 
 /** Trecho do pedido de carta (comentário de pendência): a proposta está esperando a carta. */
 const MISSING_LETTER_MARKER = 'Anexe na proposta a carta de cancelamento';

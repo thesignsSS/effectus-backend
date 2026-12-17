@@ -221,6 +221,8 @@ export class SupabaseProposalStore implements ProposalStore {
       throw new Error('Apenas admin pode registrar o motivo da pendência');
     }
 
+    // Mudança feita pelo sistema (admin) pode assinar com outro nome, ex.: "Robô CAIXA".
+    const actorDisplayName = (access.isAdmin && input.actorName?.trim()) || getAccessDisplayName(access);
     const currentStatus = toStatusInfo(currentProposal.status).status;
     this.assertBrokerCanModifyProposal(access, currentStatus, currentProposal, input);
     const nextStatus = input.status;
@@ -248,7 +250,7 @@ export class SupabaseProposalStore implements ProposalStore {
           payload.pending_reason = pendingReason;
           nextComments.push(
             buildProposalComment({
-              authorName: getAccessDisplayName(access),
+              authorName: actorDisplayName,
               authorUserId: input.brokerUserId,
               authorRole: access.role,
               message: pendingReason,
@@ -271,7 +273,7 @@ export class SupabaseProposalStore implements ProposalStore {
           payload.pending_reason = null;
           nextComments.push(
             buildProposalComment({
-              authorName: getAccessDisplayName(access),
+              authorName: actorDisplayName,
               authorUserId: input.brokerUserId,
               authorRole: access.role,
               message: trimmedCommentMessage || 'Proposta reenviada para análise.',
@@ -299,7 +301,7 @@ export class SupabaseProposalStore implements ProposalStore {
       if (nextStatus !== currentStatus) {
         nextComments.push(
           buildProposalComment({
-            authorName: getAccessDisplayName(access),
+            authorName: actorDisplayName,
             authorUserId: input.brokerUserId,
             authorRole: access.role,
             message: `Etapa da proposta alterada: de "${toStatusInfo(currentStatus).statusLabel}" para "${toStatusInfo(nextStatus).statusLabel}".`,
@@ -319,7 +321,7 @@ export class SupabaseProposalStore implements ProposalStore {
       if (shouldAppendStandaloneComment) {
         nextComments.push(
           buildProposalComment({
-            authorName: getAccessDisplayName(access),
+            authorName: actorDisplayName,
             authorUserId: input.brokerUserId,
             authorRole: access.role,
             message: trimmedCommentMessage,
@@ -334,7 +336,7 @@ export class SupabaseProposalStore implements ProposalStore {
     if (updatedFieldChanges.length > 0) {
       nextComments.push(
         buildProposalComment({
-          authorName: getAccessDisplayName(access),
+          authorName: actorDisplayName,
           authorUserId: input.brokerUserId,
           authorRole: access.role,
           message: buildProposalAuditMessage(updatedFieldChanges),
@@ -346,7 +348,7 @@ export class SupabaseProposalStore implements ProposalStore {
     if (incomeValidationReopened) {
       nextComments.push(
         buildProposalComment({
-          authorName: getAccessDisplayName(access),
+          authorName: actorDisplayName,
           authorUserId: input.brokerUserId,
           authorRole: access.role,
           message: 'Nova validação de renda aberta (a anterior, finalizada, ficou guardada).',
@@ -357,7 +359,7 @@ export class SupabaseProposalStore implements ProposalStore {
     } else if (incomeValidationAuditMessage) {
       nextComments.push(
         buildProposalComment({
-          authorName: getAccessDisplayName(access),
+          authorName: actorDisplayName,
           authorUserId: input.brokerUserId,
           authorRole: access.role,
           message: incomeValidationAuditMessage,
@@ -407,7 +409,7 @@ export class SupabaseProposalStore implements ProposalStore {
         adminComment: access.isAdmin ? trimmedCommentMessage : '',
         actorUserId: input.brokerUserId,
         actorRole: access.role,
-        actorName: getAccessDisplayName(access),
+        actorName: actorDisplayName,
         statusChangedTo: nextStatus,
         commentAdded,
         resubmittedForAnalysis,
