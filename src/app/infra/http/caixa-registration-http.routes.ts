@@ -21,6 +21,7 @@ import {
 import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
 import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
 import type { ItbiService } from '../../services/itbi.service.js';
+import type { IncidentsHttpRoutes } from './incidents-http.routes.js';
 import type { LaudoConsultationHttpRoutes } from './laudo-consultation-http.routes.js';
 import type { MarketingHttpRoutes } from './marketing-http.routes.js';
 import type { NormativosHttpRoutes } from './normativos-http.routes.js';
@@ -78,6 +79,13 @@ export class CaixaRegistrationHttpRoutes {
 
   private normativos?: NormativosHttpRoutes;
 
+  private incidents?: IncidentsHttpRoutes;
+
+  /** Falhas do sistema (fase 1 do agente de triagem): mesma chave do site destas rotas. */
+  setIncidents(routes: IncidentsHttpRoutes): void {
+    this.incidents = routes;
+  }
+
   /** Normativos da Caixa (RAG do assistente): mesma chave do site destas rotas. */
   setNormativos(routes: NormativosHttpRoutes): void {
     this.normativos = routes;
@@ -117,6 +125,16 @@ export class CaixaRegistrationHttpRoutes {
   ): Promise<boolean> {
     const { pathname } = requestUrl;
     const method = request.method ?? 'GET';
+
+    if (this.incidents?.isSiteRoute(pathname)) {
+      if (!isSiteAuthorized()) {
+        sendJson(response, 401, { ok: false, error: 'Não autorizado' });
+        return true;
+      }
+
+      await this.incidents.handle(request, requestUrl, response);
+      return true;
+    }
 
     if (this.normativos?.isSiteRoute(pathname)) {
       if (!isSiteAuthorized()) {
