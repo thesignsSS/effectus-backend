@@ -209,6 +209,12 @@ describe('documentos que faltam: pendência para o corretor', () => {
     expect(approved.proposalStore.update).not.toHaveBeenCalled();
   });
 
+  it('documento que não está nos anexos: explica como mandar de novo', () => {
+    const reason = buildPendingReason(['Documento de identidade com foto (RG ou CNH): não está nos anexos.'], false);
+    expect(reason).toContain('mande de novo com o nome do documento no arquivo');
+    expect(buildPendingReason(issues, false)).not.toContain('mande de novo com o nome');
+  });
+
   it('bloqueado sem carta: pede a carta e os documentos num pedido só', async () => {
     const { service, email, proposalStore } = setup({ documents: [doc('d1', 'RG.pdf')] });
     await service.sendForProposal('p1', [], issues);

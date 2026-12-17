@@ -1057,6 +1057,8 @@ export class CaixaRegistrationService {
       const documentIssues = findDocumentIssues(registrationData, {
         hasCivilCertificate: civilCertificate,
         documentsRead: readings.length,
+        // Tudo que vai para o CAIXA Aqui precisa do documento anexado para conferir.
+        attachedKinds: readings.map((reading) => documentKinds[reading.originalName]!),
       });
       const missing = hasPendingMissing({ missingFields, people, currentPerson: 0 });
       // Já cadastrado antes: o admin confere e decide se manda atualizar no CAIXA Aqui.

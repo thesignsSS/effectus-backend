@@ -46,6 +46,35 @@ describe('documentos que faltam ou estão vencidos', () => {
     expect(findDocumentIssues(base, { hasCivilCertificate: true, documentsRead: 2, now: NOW })[0]).toMatch(/sem renda/);
   });
 
+  it('dado preenchido sem o documento anexado: pede o documento (PROP-599)', () => {
+    const issues = findDocumentIssues(OK, {
+      hasCivilCertificate: true,
+      documentsRead: 2,
+      now: NOW,
+      attachedKinds: ['certidao', 'outro'],
+    });
+    expect(issues).toEqual([
+      'Documento de identidade com foto (RG ou CNH): não está nos anexos.',
+      'Comprovante de endereço (conta de luz, água, telefone ou internet): não está nos anexos.',
+      'Comprovante de renda (contracheque, extrato do INSS ou declaração de IR): não está nos anexos.',
+    ]);
+  });
+
+  it('com os documentos anexados: confere só a validade', () => {
+    const kinds = ['identidade', 'comprovante_residencia', 'contracheque', 'certidao'];
+    expect(findDocumentIssues(OK, { hasCivilCertificate: true, documentsRead: 4, now: NOW, attachedKinds: kinds })).toEqual([]);
+    const old = { ...OK, 'Mês do Comprovante de Residência': '9' };
+    expect(findDocumentIssues(old, { hasCivilCertificate: true, documentsRead: 4, now: NOW, attachedKinds: kinds })).toEqual([
+      'Comprovante de endereço de 09/2026: tem mais de 60 dias, mande um mais recente.',
+    ]);
+  });
+
+  it('renda informal (declarada) e sem renda não pedem comprovante de renda anexado', () => {
+    const informal = { ...OK, 'Característica da Renda': '', 'Tipo de Fonte': '', 'Documento de Comprovante de Renda': '', 'Atividade da Renda Informal': 'CONFEITEIRO(A)' };
+    const kinds = ['identidade', 'comprovante_residencia'];
+    expect(findDocumentIssues(informal, { hasCivilCertificate: true, documentsRead: 2, now: NOW, attachedKinds: kinds })).toEqual([]);
+  });
+
   it('nenhum documento lido', () => {
     expect(findDocumentIssues({}, { hasCivilCertificate: false, documentsRead: 0, now: NOW })).toEqual([
       'Nenhum documento pôde ser lido: mande fotos ou PDF legíveis dos documentos do cliente.',

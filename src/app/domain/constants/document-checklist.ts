@@ -6,6 +6,12 @@ import {
   isWithoutIncome,
 } from './caixa-registration-rules.js';
 
+/** Tipos de documento que comprovam renda formal (ver classifyIncomeDocument). */
+const INCOME_PROOF_KINDS = ['contracheque', 'imposto_renda', 'beneficio_inss', 'extrato_bancario', 'pj', 'darf'];
+
+/** Fim das frases de documento que não veio: o pedido ao corretor explica como resolver. */
+export const NOT_ATTACHED = 'não está nos anexos.';
+
 /** A Caixa aceita comprovante de residência de até 60 dias. */
 const RESIDENCE_PROOF_MAX_DAYS = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -17,7 +23,17 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export function findDocumentIssues(
   data: Partial<CustomerRegistrationData>,
-  context: { hasCivilCertificate: boolean; documentsRead: number; now?: Date },
+  context: {
+    hasCivilCertificate: boolean;
+    documentsRead: number;
+    now?: Date;
+    /**
+     * Tipos dos documentos anexados e lidos (classifyIncomeDocument). Com eles,
+     * cada parte do cadastro precisa do documento anexado para conferir, não
+     * basta o dado preenchido (regra do escritório, PROP-599).
+     */
+    attachedKinds?: string[];
+  },
 ): string[] {
   if (context.documentsRead === 0) {
     return ['Nenhum documento pôde ser lido: mande fotos ou PDF legíveis dos documentos do cliente.'];
@@ -26,14 +42,24 @@ export function findDocumentIssues(
   const issues: string[] = [];
   const now = context.now ?? new Date();
 
-  if (!isFilled(data['Tipo de Documento de Identificação']) && !isFilled(data['Número da Carteira Nacional de Habilitação'])) {
+  const kinds = context.attachedKinds;
+  const attached = (...wanted: string[]) => !kinds || kinds.some((kind) => wanted.includes(kind));
+
+  if (!attached('identidade')) {
+    issues.push(`Documento de identidade com foto (RG ou CNH): ${NOT_ATTACHED}`);
+  } else if (
+    !isFilled(data['Tipo de Documento de Identificação']) &&
+    !isFilled(data['Número da Carteira Nacional de Habilitação'])
+  ) {
     issues.push('Documento de identidade com foto (RG ou CNH): não encontrei.');
   }
 
   const month = Number((data['Mês do Comprovante de Residência'] ?? '').replace(/\D/g, ''));
   const year = Number((data['Ano do Comprovante de Residência'] ?? '').replace(/\D/g, ''));
 
-  if (!month || !year) {
+  if (!attached('comprovante_residencia')) {
+    issues.push(`Comprovante de endereço (conta de luz, água, telefone ou internet): ${NOT_ATTACHED}`);
+  } else if (!month || !year) {
     issues.push('Comprovante de endereço: não encontrei.');
   } else {
     // Conta do último dia do mês do comprovante: só avisa quando vencido com certeza.
@@ -51,7 +77,9 @@ export function findDocumentIssues(
     const hasFormal = CAIXA_FORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
     const hasInformal = CAIXA_INFORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
 
-    if (hasFormal && !isFilled(data['Documento de Comprovante de Renda'])) {
+    if (hasFormal && !attached(...INCOME_PROOF_KINDS)) {
+      issues.push(`Comprovante de renda (contracheque, extrato do INSS ou declaração de IR): ${NOT_ATTACHED}`);
+    } else if (hasFormal && !isFilled(data['Documento de Comprovante de Renda'])) {
       issues.push('Comprovante de renda (contracheque, extrato do INSS ou declaração de IR): não encontrei.');
     } else if (!hasFormal && !hasInformal) {
       issues.push('Comprovante de renda: não encontrei (se o cliente não tem renda, escreva "sem renda" nas informações da proposta).');
