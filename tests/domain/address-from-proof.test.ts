@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   fillEmptyAddress,
   isAddressIncomplete,
+  isWithoutNumber,
   parseAddressFromText,
   rankAddressProofs,
 } from '../../src/app/domain/constants/address-from-proof.js';
@@ -22,7 +23,66 @@ const BILL = [
   'Total a pagar R$ 43,77',
 ].join('\n');
 
+// Conta de luz rural fictícia no formato da Enel (PROP-600): número repetido e "CEP:" sozinho.
+const ENEL_RURAL = [
+  'Companhia Energetica Exemplo',
+  'Rua da Empresa, 100',
+  'Fortaleza - CE - CEP: 60000-000',
+  'CLASSIFICACAO DA UNIDADE CONSUMIDORA',
+  'B2 RURAL-CONV. Rural',
+  'FULANA TESTE DE SOUSA',
+  'Setor BOA VISTA 00042 00042',
+  'SITIO BOA VISTA PALHANO CE',
+  'CEP: 62910-000',
+  'CPF/CNPJ: 000.***.***-00',
+  'VENCIMENTO 16/11/2026',
+].join('\n');
+
 describe('endereço pelo comprovante', () => {
+  it('conta da Enel rural: número repetido e CEP numa linha só', () => {
+    const found = parseAddressFromText(ENEL_RURAL, 'Fulana Teste de Sousa');
+    expect(found.CEP).toBe('62910000');
+    expect(found['UF do Endereço']).toBe('CE');
+    expect(found['Endereço']).toBe('SETOR BOA VISTA');
+    expect(found['Número']).toBe('42');
+    expect(found['Mês do Comprovante de Residência']).toBe('11');
+  });
+
+  it('"SN" lido pela IA não vale como número: o texto do comprovante pode trocar', () => {
+    for (const sn of ['SN', 'S/N', 'sem número']) expect(isWithoutNumber(sn)).toBe(true);
+    expect(isWithoutNumber('0')).toBe(false);
+    const data = { ...emptyCustomerRegistrationData(), CEP: '62910000', 'Endereço': 'SAO JOSE', 'Número': 'SN', Bairro: 'ZONA RURAL', 'Mês do Comprovante de Residência': '10', 'Ano do Comprovante de Residência': '2026' };
+    expect(isAddressIncomplete(data)).toBe(true);
+    const result = fillEmptyAddress(data, { 'Número': '167', 'Endereço': 'OUTRA' });
+    expect(result.data['Número']).toBe('167');
+    expect(result.data['Endereço']).toBe('SAO JOSE');
+    expect(result.filled).toEqual(['Número']);
+    expect(fillEmptyAddress(data, { 'Número': 'SN' }).filled).toEqual([]);
+  });
+
+  it('na leitura: IA diz "SN" mas a conta tem número → usa o número da conta', async () => {
+    const extractor = {
+      extract: vi.fn().mockResolvedValue({
+        ...emptyCustomerRegistrationData(),
+        'Nome do Cliente Completo': 'FULANA TESTE DE SOUSA',
+        CEP: '62910000', 'Endereço': 'BOA VISTA', 'Número': 'SN', Bairro: 'ZONA RURAL',
+        'Mês do Comprovante de Residência': '11', 'Ano do Comprovante de Residência': '2026',
+      }),
+      extractAddress: vi.fn().mockResolvedValue({ 'Número': 'SN' }),
+    };
+    const useCase = new GenerateCustomerRegistrationReportUseCase(
+      {} as never, {} as never, { extract: () => ({}) } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      extractor as never,
+    );
+    const { data } = await useCase.extractRegistrationData({
+      chatId: 'proposal:p1', clientName: 'Fulana Teste de Sousa', brokerName: 'CORRETOR', additionalMessages: [],
+      documentReadings: [{ filename: 'comprovante.jpeg', originalName: 'comprovante de endereço.jpeg', extension: 'jpeg', text: ENEL_RURAL, receivedAt: '', visionInputs: [] }],
+    } as never);
+    expect(data['Número']).toBe('42');
+    expect(data['Endereço']).toBe('BOA VISTA');
+  });
+
   it('lê o bloco do destinatário perto do nome do cliente, não o da empresa', () => {
     expect(parseAddressFromText(BILL, 'Fulana Teste de Sousa')).toEqual({
       CEP: '62000000',

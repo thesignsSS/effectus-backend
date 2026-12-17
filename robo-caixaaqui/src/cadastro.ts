@@ -615,8 +615,15 @@ class Filler {
 
     // ---- Endereço ----
     await this.textWithConsult('CEP', { label: '^CEP$' });
+    await this.streetType();
     await this.text('Endereço', { label: '^Endere[çc]o$', after: '^CEP$' }, 1, true, true);
-    await this.text('Número', { label: '^N[úu]mero$', after: '^CEP$' });
+    if (isWithoutNumber(d('Número'))) {
+      // O campo da Caixa só aceita dígitos e pode ficar em branco (PROP-600).
+      this.done.add('Número');
+      this.note('endereço sem número: deixei "Número" em branco');
+    } else {
+      await this.text('Número', { label: '^N[úu]mero$', after: '^CEP$' });
+    }
     await this.text('Complemento', { label: '^Complemento$' }, 0, false);
     await this.text('Bairro', { label: '^Bairro$' }, 0, true, true);
     await this.select('Tipo de Imóvel', { label: '^Tipo de Im[óo]vel$' });
@@ -780,6 +787,43 @@ class Filler {
     }
 
     this.done.add(field);
+  }
+
+  /**
+   * CEP geral da cidade (ex.: 62910000, Palhano-CE, PROP-600): a Caixa não escolhe o
+   * tipo de logradouro e não deixa sair da parte 1 sem ele. Escolhe pelo começo do
+   * endereço ("SITIO SAO JOSE" → SÍTIO); sem tipo no endereço, SÍTIO na zona rural e
+   * RUA no resto.
+   */
+  private async streetType(): Promise<void> {
+    const query: LabelQuery = { label: '^Endere[çc]o$', after: '^CEP$' };
+    const found = await this.read('campo-TIPO-DE-LOGRADOURO', query, 0, (element) =>
+      element instanceof HTMLSelectElement
+        ? { value: element.value, options: Array.from(element.options).map((option) => option.text.trim()).filter(Boolean) }
+        : null,
+    );
+
+    if (!found?.result || found.result.value.trim()) {
+      return; // a Caixa já escolheu pelo CEP (ou o campo não está nesta parte)
+    }
+
+    const street = this.value('Endereço');
+    const { type, name } = splitStreetType(street, this.value('Bairro'), found.result.options);
+
+    if (!type) {
+      return;
+    }
+
+    this.data['Tipo de Logradouro'] = type;
+    if (name && name !== street) {
+      this.data['Endereço'] = name;
+    }
+
+    await this.select('Tipo de Logradouro', query, 0);
+
+    if (this.done.has('Tipo de Logradouro')) {
+      this.note(`o CEP não trouxe a rua: escolhi "${type}" no tipo de logradouro`);
+    }
   }
 
   private async textWithConsult(field: string, query: LabelQuery): Promise<void> {
@@ -1933,4 +1977,45 @@ async function runConsult(page: Page, job: RobotJob, dialogs: string[]): Promise
     .join(' ');
 
   return { status: 'completed', message: summary, snapshot };
+}
+
+/** "SN", "S/N", "S.N.", "SEM NUMERO": endereço sem número. */
+export function isWithoutNumber(value: string): boolean {
+  return /^(S\.?\s*\/?\s*N\.?|SEM\s*N(UMERO|º|O)?)$/i.test(value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim());
+}
+
+const STREET_TYPE_ALIASES: Record<string, string> = {
+  R: 'RUA', AV: 'AVENIDA', AVN: 'AVENIDA', TV: 'TRAVESSA', TRAV: 'TRAVESSA', AL: 'ALAMEDA',
+  ROD: 'RODOVIA', EST: 'ESTRADA', ESTR: 'ESTRADA', PC: 'PRACA', PCA: 'PRACA', PRC: 'PRACA',
+  VL: 'VILA', LOT: 'LOTEAMENTO', CJ: 'CONJUNTO', CONJ: 'CONJUNTO', QD: 'QUADRA', Q: 'QUADRA',
+  SIT: 'SITIO', FAZ: 'FAZENDA', CH: 'CHACARA', BC: 'BECO', LD: 'LADEIRA', CAM: 'CAMINHO',
+};
+const RURAL = /\b(ZONA RURAL|SITIO|FAZENDA|LOCALIDADE|POVOADO|ASSENTAMENTO|COMUNIDADE|DISTRITO|AREA RURAL)\b/;
+
+/**
+ * Tipo de logradouro (uma das opções da Caixa) e o nome sem ele, pelo endereço lido.
+ * "SITIO SAO JOSE" → SÍTIO + "SAO JOSE"; "AV. BRASIL" → AVENIDA + "BRASIL";
+ * sem tipo no endereço: SÍTIO se for zona rural, senão RUA.
+ */
+export function splitStreetType(street: string, district: string, options: string[]): { type?: string; name: string } {
+  const key = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  const words = street.trim().split(/\s+/).filter(Boolean);
+  const plain = key(street);
+  const choices = options.map((text) => ({ text, key: key(text) })).filter((option) => option.key);
+  const option = (wanted: string) => choices.find((choice) => choice.key === wanted)?.text;
+
+  // Opção escrita por extenso no começo (ignora siglas curtas como "A" = ÁREA).
+  const direct = choices
+    .filter((choice) => choice.key.length >= 3 && plain.startsWith(`${choice.key} `))
+    .sort((a, b) => b.key.length - a.key.length)[0];
+  if (direct) {
+    return { type: direct.text, name: words.slice(direct.key.split(' ').length).join(' ') };
+  }
+
+  const alias = STREET_TYPE_ALIASES[key(words[0] ?? '').replace(/[.:]$/, '')];
+  if (alias && words.length > 1 && option(alias)) {
+    return { type: option(alias), name: words.slice(1).join(' ') };
+  }
+
+  return { type: option(RURAL.test(key(`${street} ${district}`)) ? 'SITIO' : 'RUA'), name: street };
 }
