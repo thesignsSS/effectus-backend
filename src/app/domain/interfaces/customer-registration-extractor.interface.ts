@@ -30,4 +30,9 @@ export interface CustomerRegistrationExtractor {
     clientName: string;
     document: CustomerRegistrationExtractionInput['documentTexts'][number];
   }): Promise<Partial<Record<string, string>> | undefined>;
+  /** Segunda leitura só da identidade: filiação (Nome da Mãe vazio na principal). */
+  extractParents?(input: {
+    clientName: string;
+    document: CustomerRegistrationExtractionInput['documentTexts'][number];
+  }): Promise<Partial<Record<string, string>> | undefined>;
 }
