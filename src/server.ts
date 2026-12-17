@@ -25,6 +25,9 @@ import { LaudoConsultationService } from './app/services/laudo-consultation.serv
 import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation-http.routes.js';
 import { MarketingHttpRoutes } from './app/infra/http/marketing-http.routes.js';
 import { NormativosHttpRoutes } from './app/infra/http/normativos-http.routes.js';
+import { IncidentsHttpRoutes } from './app/infra/http/incidents-http.routes.js';
+import { SupabaseIncidentStore } from './app/infra/supabase/supabase-incident.store.js';
+import { IncidentMonitorService } from './app/services/incident-monitor.service.js';
 import { OpenRouterEmbeddingsClient } from './app/infra/llm/openrouter-embeddings.client.js';
 import { OpenRouterNormativoQueryRewriter } from './app/infra/llm/openrouter-normativo-query.rewriter.js';
 import { extractNormativoText } from './app/infra/normativos/normativo-text-extractor.js';
@@ -259,6 +262,19 @@ export function buildApp(): WhatsAppController {
     serviceRoleKey: env.supabaseServiceRoleKey,
   });
   caixaRegistrationRoutes.setOfficeStats(() => officeStatsStore.get());
+  // Falhas do sistema: o monitor registra com as provas (fase 1 do agente de triagem).
+  const incidentStore = new SupabaseIncidentStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey });
+  const incidentMonitor = new IncidentMonitorService(
+    incidentStore,
+    caixaRegistrationStore,
+    notificationService,
+    logger,
+    () => proposalEmailReplySyncService.activity(),
+  );
+  incidentMonitor.start();
+  caixaRegistrationRoutes.setIncidents(
+    new IncidentsHttpRoutes(incidentStore, () => incidentMonitor.scan(), profileStore, logger),
+  );
   const normativoKnowledge = new NormativoKnowledgeService(
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
     new OpenRouterEmbeddingsClient({ apiKey: env.openRouterApiKey, baseUrl: env.openRouterBaseUrl }),

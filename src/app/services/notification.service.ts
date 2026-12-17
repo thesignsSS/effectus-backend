@@ -257,6 +257,27 @@ export class NotificationService {
     );
   }
 
+  /** Falha registrada pelo monitor (fase 1 do agente de triagem): todos os admins. */
+  async notifyAdminsAboutIncident(incident: {
+    title: string;
+    message: string;
+    proposalId: string | null;
+    occurrences: number;
+  }): Promise<NotificationItem[]> {
+    const adminIds = await this.store.listUserIdsByRole('admin');
+    const repeated = incident.occurrences > 1 ? ` (aconteceu ${incident.occurrences} vezes)` : '';
+
+    return this.store.createMany(
+      adminIds.map((userId) => ({
+        userId,
+        ...(incident.proposalId ? { proposalId: incident.proposalId } : {}),
+        type: 'caixa_registration_attention' as const,
+        title: `Falha: ${incident.title}`.slice(0, 160),
+        message: truncateMessage(`${incident.message}${repeated}`),
+      })),
+    );
+  }
+
   async notifyUserAboutChatMessage(input: {
     userId: string;
     conversationId: string;
