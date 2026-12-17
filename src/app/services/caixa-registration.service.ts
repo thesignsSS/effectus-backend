@@ -276,7 +276,7 @@ export class CaixaRegistrationService {
     private readonly registrationExtractor: GenerateCustomerRegistrationReportUseCase,
     private readonly notificationService: NotificationService,
     private readonly logger: Logger,
-    private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'sendForProposal'>,
+    private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'sendForProposal' | 'requestDocuments'>,
     /** Confere nos Correios o CEP lido/editado (PROP-598). */
     private readonly cepChecker?: RegistrationCepChecker,
     /** Lê os valores da simulação anexada, para a validação de renda. */
@@ -719,7 +719,7 @@ export class CaixaRegistrationService {
     // Cliente atendido por outro convênio: manda a carta de cancelamento para a agência.
     const letterInfo =
       input.status === 'blocked' && this.agreementLetter && isOtherAgreementBlock(input.message)
-        ? await this.agreementLetter.sendForProposal(job.proposalId)
+        ? await this.agreementLetter.sendForProposal(job.proposalId, [], job.documentIssues ?? [])
         : '';
 
     const message = `${input.message}${letterInfo}`;
@@ -1114,6 +1114,11 @@ export class CaixaRegistrationService {
             issues: documentIssues,
           }),
         );
+      }
+
+      // Falta documento ou está vencido: pede nos comentários e põe a proposta em Pendente.
+      if (documentIssues.length > 0 && this.agreementLetter) {
+        await this.agreementLetter.requestDocuments(input.proposalId, documentIssues);
       }
 
       if (status === 'missing_data') {

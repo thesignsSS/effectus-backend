@@ -772,6 +772,7 @@ describe('CaixaRegistrationService', () => {
       notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
       listAdminUserIds: vi.fn().mockResolvedValue([]),
     };
+    const agreementLetter = { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined) };
     const service = new CaixaRegistrationService(
       { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
       store,
@@ -781,6 +782,7 @@ describe('CaixaRegistrationService', () => {
       extractor as never,
       notificationService as never,
       { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
     );
 
     await service.startForProposal({
@@ -799,6 +801,42 @@ describe('CaixaRegistrationService', () => {
     expect(notificationService.notifyBrokerAboutDocumentIssues).toHaveBeenCalledWith(
       expect.objectContaining({ brokerUserId: 'corretor-1', proposalCode: 'PROP-1', issues: job.documentIssues }),
     );
+    // Também vira pendência para o corretor nos comentários.
+    expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
+  });
+
+  it('bloqueado por outro convênio: a carta é pedida junto com os documentos que faltam', async () => {
+    const store = new MemoryStore();
+    const agreementLetter = {
+      sendForProposal: vi.fn().mockResolvedValue(' Não achei a carta.'),
+      requestDocuments: vi.fn(),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      { getById: vi.fn(async () => ({ status: 'em_analise' })) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue(['admin-1']),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    const issues = ['Comprovante de endereço: não encontrei.'];
+    await store.update(job.id, { status: 'queued', documentIssues: issues });
+    const claimed = await service.claimNextForRobot();
+
+    await service.reportRobotResult({
+      jobId: claimed!.id,
+      status: 'blocked',
+      message: 'Cliente já está sendo atendido por outro convênio no CAIXA Aqui.',
+    });
+
+    expect(agreementLetter.sendForProposal).toHaveBeenCalledWith('p1', [], issues);
   });
 
   it('ler de novo depois de cadastrado: lê e para em "Conferir", sem voltar sozinho ao robô', async () => {
