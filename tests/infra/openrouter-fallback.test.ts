@@ -50,5 +50,10 @@ describe('nome lido como rótulo de formulário', () => {
     expect(looksLikeFormLabel('TIPO DE CONTAOPTANTEDATA DE ADMISSAO')).toBe(true);
     expect(looksLikeFormLabel('FULANO DE TAL DA SILVA')).toBe(false);
     expect(looksLikeFormLabel('MARIA DA CONCEIÇÃO SOUSA')).toBe(false);
+    // Nascimento é sobrenome (PROP-602); rótulo só em DE NASCIMENTO ou grudado.
+    expect(looksLikeFormLabel('MARIA DO NASCIMENTO SOUSA')).toBe(false);
+    expect(looksLikeFormLabel('NASCIMENTO')).toBe(false);
+    expect(looksLikeFormLabel('LOCAL DE NASCIMENTO')).toBe(true);
+    expect(looksLikeFormLabel('DATANASCIMENTO')).toBe(true);
   });
 });
