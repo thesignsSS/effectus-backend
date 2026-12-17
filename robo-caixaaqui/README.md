@@ -25,17 +25,24 @@ lugar.
    - `CAIXA_ROBOT_API_KEY`: a mesma chave configurada no servidor
      (`CAIXA_ROBOT_API_KEY`). É uma chave só do robô, diferente da do site.
    - Deixe `DRY_RUN=true` até conferir os primeiros cadastros.
-4. Dê dois cliques em `iniciar-robo.bat`. Na primeira vez ele instala o que
-   precisa.
-5. Para o robô abrir sozinho quando o Windows ligar, dê dois cliques em
-   `instalar-inicio-automatico.bat` (uma vez só). Ele põe um atalho na pasta
-   "Inicializar" do Windows. Para desfazer: `remover-inicio-automatico.bat`.
+4. Dê dois cliques em `iniciar-robo-oculto.vbs`. O robô roda **sem janela**:
+   fechar o terminal ou o Prompt de Comando não desliga o robô. Na primeira vez
+   ele instala o que precisa.
+   - Para ver o que ele está fazendo: `ver-log-robo.bat` (fechar essa janela
+     não desliga o robô). O log fica em `logs\robo.log`.
+   - Para desligar: `parar-robo.bat`.
+   - Para depurar com a janela à vista, ainda dá para usar `iniciar-robo.bat`
+     (aí fechar a janela desliga o robô).
+5. Para o robô abrir sozinho, sem janela, quando o Windows ligar, dê dois
+   cliques em `instalar-inicio-automatico.bat` (uma vez só; rode de novo se o
+   atalho for da versão antiga). Ele põe um atalho na pasta "Inicializar" do
+   Windows. Para desfazer: `remover-inicio-automatico.bat`.
 
 ### Computador sempre ligado
 
 - **Reabre sozinho:** se o robô fechar por erro, queda de internet ou porque
-  alguém fechou o Chrome dele, o `iniciar-robo.bat` abre de novo em 30 segundos.
-  Para desligar de vez, feche a janela preta.
+  alguém fechou o Chrome dele, ele abre de novo em 30 segundos.
+  Para desligar de vez, use `parar-robo.bat`.
 - **Login no Windows:** o robô só abre depois que o usuário entra no Windows
   (o Chrome precisa de uma área de trabalho). Para ele voltar sozinho depois de
   queda de energia ou atualização do Windows, configure o Windows desse
@@ -48,7 +55,7 @@ lugar.
 
 ## Uso no dia a dia
 
-1. Abra o `iniciar-robo.bat`. Abre uma janela do Chrome só do robô.
+1. Abra o `iniciar-robo-oculto.vbs`. Abre uma janela do Chrome só do robô.
 2. Entre no CAIXA Aqui com o seu operador. Dá para fazer de dois jeitos:
    - **Pelo site**, de qualquer computador ou celular: em Propostas, clique em
      **"Entrar no CAIXA Aqui"**. Aparece a tela do robô ao vivo: clique nos
@@ -61,7 +68,7 @@ lugar.
    (a primeira aba é do robô). Não feche a janela.
 4. Se a sessão cair, os admins recebem no sino **"Sessão do CAIXA Aqui caiu"**.
    Entre de novo pelo site ou na janela do robô; os cadastros esperam na fila.
-5. Para desligar, feche a janela preta (ou aperte Ctrl+C nela).
+5. Para desligar, use `parar-robo.bat`.
 
 O robô recarrega o menu a cada `KEEPALIVE_MINUTES` minutos parado para a sessão
 não expirar por inatividade. Confirme com o convênio que esse uso é permitido.
