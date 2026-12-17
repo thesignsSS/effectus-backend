@@ -114,6 +114,7 @@ export class SupabaseNormativoStore implements NormativoStore {
       titulo: String(row.titulo ?? ''),
       texto: String(row.texto ?? ''),
       similaridade: Number(row.similaridade ?? 0),
+      exato: row.exato === true,
     }));
   }
 }

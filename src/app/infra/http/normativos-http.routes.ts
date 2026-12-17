@@ -64,9 +64,10 @@ export class NormativosHttpRoutes {
 
     if (method === 'GET' && pathname === SEARCH_ROUTE) {
       await this.requireAdmin(requiredParam(requestUrl, 'userId'));
-      const trechos = await this.service.search(requiredParam(requestUrl, 'q'));
+      const { termos, trechos } = await this.service.searchWithTerms(requiredParam(requestUrl, 'q'));
       sendJson(response, 200, {
         ok: true,
+        termos,
         items: trechos.map((trecho) => ({
           ...trecho,
           referencia: referenciaTrecho(trecho.documento, trecho.item),

@@ -318,7 +318,7 @@ export function formatNormativoContext(trechos: TrechoEncontrado[], isAdmin: boo
     ),
     '',
     'COMO USAR OS TRECHOS:',
-    '- Em dúvida de renda, documento, ocupação ou avaliação, responda com base nesses trechos e termine com a referência entre parênteses, por exemplo "(Fonte: Caderno CCA, item 3.5.4.1)".',
+    '- Em dúvida de renda, documento, ocupação ou avaliação, responda com base nesses trechos e termine com "(Fonte: " + a referência do trecho usado, copiada exatamente como está depois do número entre colchetes, sem o título + ")". Não troque o nome do documento.',
     '- Se os trechos não respondem a pergunta, diga que não achou isso no normativo e sugira confirmar com a agência. Não invente regra.',
     isAdmin
       ? '- O usuário é administrador: pode citar frases do trecho entre aspas quando ajudar.'

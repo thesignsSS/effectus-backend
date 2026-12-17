@@ -18,7 +18,14 @@ export type TrechoEncontrado = {
   titulo: string;
   texto: string;
   similaridade: number;
+  /** Entrou por bater palavra exata (ocupação, código), mesmo longe no sentido. */
+  exato?: boolean;
 };
+
+/** Reescreve a dúvida em termos do normativo (ver OpenRouterNormativoQueryRewriter). */
+export interface NormativoQueryRewriter {
+  rewrite(question: string): Promise<string>;
+}
 
 export interface NormativoStore {
   save(input: {
@@ -50,6 +57,7 @@ export class NormativoKnowledgeService {
     private readonly store: NormativoStore,
     private readonly embedder: TextEmbedder,
     private readonly extractText: (buffer: Buffer, filename: string) => Promise<string>,
+    private readonly rewriter?: NormativoQueryRewriter,
   ) {}
 
   async upload(input: {
@@ -90,12 +98,26 @@ export class NormativoKnowledgeService {
   }
 
   async search(question: string, limite = 6): Promise<TrechoEncontrado[]> {
-    const pergunta = question.trim();
-    if (!pergunta) return [];
+    return (await this.searchWithTerms(question, limite)).trechos;
+  }
 
-    const [embedding] = await this.embedder.embed([pergunta]);
-    const trechos = await this.store.search({ embedding, texto: toTsQuery(pergunta), limite });
-    return trechos.filter((trecho) => trecho.similaridade >= MIN_SIMILARIDADE);
+  /**
+   * Busca com os termos do normativo: a dúvida é reescrita (se der) e vai
+   * junto no embedding; a busca por palavra usa só os termos reescritos, que
+   * são específicos (palavras genéricas da pergunta trazem trecho errado).
+   */
+  async searchWithTerms(question: string, limite = 6): Promise<{ termos: string; trechos: TrechoEncontrado[] }> {
+    const pergunta = question.trim();
+    if (!pergunta) return { termos: '', trechos: [] };
+
+    const termos = this.rewriter ? await this.rewriter.rewrite(pergunta).catch(() => '') : '';
+    const [embedding] = await this.embedder.embed([termos ? `${pergunta}\n${termos}` : pergunta]);
+    const trechos = await this.store.search({ embedding, texto: toTsQuery(termos || pergunta), limite });
+
+    return {
+      termos,
+      trechos: trechos.filter((trecho) => trecho.exato || trecho.similaridade >= MIN_SIMILARIDADE),
+    };
   }
 }
 
@@ -103,8 +125,8 @@ export class NormativoKnowledgeService {
 export function toTsQuery(question: string): string {
   const words = question
     .toLowerCase()
-    .match(/[a-zà-ú0-9]{3,}/g)
+    .match(/[a-zà-ú]{3,}|\d{2,}/g)
     ?.filter((word) => !STOPWORDS.has(word));
 
-  return [...new Set(words ?? [])].slice(0, 12).join(' | ');
+  return [...new Set(words ?? [])].slice(0, 16).join(' | ');
 }
