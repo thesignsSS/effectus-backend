@@ -82,7 +82,9 @@ export class GenerateCustomerRegistrationReportUseCase {
     session: RemittanceSession,
     data: CustomerRegistrationData,
   ): Promise<{ data: CustomerRegistrationData; source?: string }> {
-    if (data['Nome da Mãe']?.trim() || !this.customerRegistrationExtractor?.extractParents) {
+    // Rótulo de formulário no lugar do nome é apagado depois (normalizeData): conta como vazio.
+    const mother = data['Nome da Mãe']?.trim() ?? '';
+    if ((mother && !looksLikeFormLabel(mother)) || !this.customerRegistrationExtractor?.extractParents) {
       return { data };
     }
 
@@ -853,8 +855,10 @@ function onlyDigits(value?: string): string {
   return value?.replace(/\D/g, '') ?? '';
 }
 
+// NASCIMENTO sozinho é sobrenome ("CLEICIANA DO NASCIMENTO SOUSA", PROP-602): só é rótulo em
+// "DE NASCIMENTO" ou grudado em outra palavra ("DATANASCIMENTO").
 const FORM_LABEL_WORDS =
-  /\b(?:TIPO|CONTA|OPTANTE|DATA|ADMISS[AÃ]O|CPF|RG|CNH|NASCIMENTO|FILIA[CÇ][AÃ]O|ASSINATURA|CARTEIRA|DOCUMENTO|REGISTRO|EMISS[AÃ]O|VALIDADE|ENDERE[CÇ]O|N[UÚ]MERO|S[EÉ]RIE|CARGO|SAL[AÁ]RIO|EMPREGADOR)\b|OPTANTE|ADMISS|NASCIMENTO|FILIA[CÇ]/i;
+  /\b(?:TIPO|CONTA|OPTANTE|DATA|ADMISS[AÃ]O|CPF|RG|CNH|FILIA[CÇ][AÃ]O|ASSINATURA|CARTEIRA|DOCUMENTO|REGISTRO|EMISS[AÃ]O|VALIDADE|ENDERE[CÇ]O|N[UÚ]MERO|S[EÉ]RIE|CARGO|SAL[AÁ]RIO|EMPREGADOR)\b|OPTANTE|ADMISS|FILIA[CÇ]|\bDE\s+NASCIMENTO\b|[A-Z]NASCIMENTO|NASCIMENTO[A-Z]/i;
 
 /** Texto que é rótulo de formulário, não nome de pessoa. */
 export function looksLikeFormLabel(value: string): boolean {
