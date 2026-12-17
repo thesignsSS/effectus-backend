@@ -351,9 +351,10 @@ export class CaixaRegistrationHttpRoutes {
         });
         return null;
       });
+      const triage = await (this.incidents?.activity() ?? Promise.resolve(null)).catch(() => null);
       sendJson(response, 200, {
         ok: true,
-        activity: { ...activity, email: this.emailActivity?.() ?? null, office },
+        activity: { ...activity, email: this.emailActivity?.() ?? null, office, triage },
       });
       return;
     }
