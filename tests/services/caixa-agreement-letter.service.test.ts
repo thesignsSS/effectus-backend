@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   AGENCY_EMAIL,
+  buildPendingReason,
   CaixaAgreementLetterService,
   isAgreementLetter,
   isOtherAgreementBlock,
@@ -161,6 +162,74 @@ describe('carta de cancelamento (cliente com outro convênio)', () => {
     const info = await service.sendForProposal('p1');
 
     expect(info).toContain('Não consegui enviar a carta de cancelamento (SMTP fora do ar)');
+  });
+});
+
+describe('documentos que faltam: pendência para o corretor', () => {
+  const issues = ['Comprovante de endereço de 09/2026: tem mais de 60 dias, mande um mais recente.'];
+  const awaitingLetter = [{ message: MISSING_LETTER_PENDING_REASON, createdAt: '2026-12-10T10:00:00Z' }];
+
+  it('leitura achou falta: comenta a lista e põe em Pendente', async () => {
+    const { service, proposalStore, notifications } = setup({ documents: [doc('d1', 'RG.pdf')] });
+    await service.requestDocuments('p1', issues);
+
+    expect(proposalStore.update).toHaveBeenCalledWith({
+      proposalId: 'p1',
+      brokerUserId: 'admin-1',
+      status: 'pendente',
+      pendingReason: buildPendingReason(issues, false),
+    });
+    const reason = buildPendingReason(issues, false);
+    expect(reason).toContain(`- ${issues[0]}`);
+    expect(reason).not.toContain('carta de cancelamento');
+    expect(notifications.notifyBrokerAboutStatusChanged).toHaveBeenCalled();
+  });
+
+  it('já bloqueado esperando a carta: pede a carta junto com os documentos', async () => {
+    const { service, proposalStore } = setup({ documents: [doc('d1', 'RG.pdf')], status: 'pendente', comments: awaitingLetter });
+    await service.requestDocuments('p1', issues);
+
+    const message = proposalStore.appendAuditComment.mock.calls[0][0].message as string;
+    expect(message).toContain(issues[0]);
+    expect(message).toContain('Anexe na proposta a carta de cancelamento');
+  });
+
+  it('mesmo pedido já feito ou etapa adiantada: não mexe', async () => {
+    const repeated = setup({
+      documents: [doc('d1', 'RG.pdf')],
+      status: 'pendente',
+      comments: [{ message: buildPendingReason(issues, false), createdAt: '2026-12-10T10:00:00Z' }],
+    });
+    await repeated.service.requestDocuments('p1', issues);
+    expect(repeated.proposalStore.update).not.toHaveBeenCalled();
+    expect(repeated.proposalStore.appendAuditComment).not.toHaveBeenCalled();
+
+    const approved = setup({ status: 'aprovado' });
+    await approved.service.requestDocuments('p1', issues);
+    expect(approved.proposalStore.update).not.toHaveBeenCalled();
+  });
+
+  it('bloqueado sem carta: pede a carta e os documentos num pedido só', async () => {
+    const { service, email, proposalStore } = setup({ documents: [doc('d1', 'RG.pdf')] });
+    await service.sendForProposal('p1', [], issues);
+
+    expect(email.send).not.toHaveBeenCalled();
+    const reason = proposalStore.update.mock.calls[0][0].pendingReason as string;
+    expect(reason).toBe(buildPendingReason(issues, true));
+    expect(reason).toContain(issues[0]);
+    expect(reason).toContain('Anexe na proposta a carta de cancelamento');
+  });
+
+  it('bloqueado com a carta: manda a carta para a agência e põe em Pendente com os documentos', async () => {
+    const { service, email, proposalStore } = setup();
+    const info = await service.sendForProposal('p1', [], issues);
+
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(proposalStore.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'pendente', pendingReason: buildPendingReason(issues, false) }),
+    );
+    expect(info).toContain('Carta de cancelamento enviada');
+    expect(info).toContain('Pendente');
   });
 });
 

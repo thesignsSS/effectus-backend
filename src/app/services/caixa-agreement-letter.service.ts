@@ -193,7 +193,54 @@ export class CaixaAgreementLetterService {
     return readable ? 'not_letter' : 'unknown';
   }
 
-  async sendForProposal(proposalId: string, extraLetterLocations: string[] = []): Promise<string> {
+  /**
+   * A leitura achou documento faltando ou vencido: pede ao corretor nos
+   * comentários e põe a proposta em Pendente. Se a proposta já espera a carta
+   * de cancelamento (cliente bloqueado por outro convênio), a carta vai junto
+   * no mesmo pedido. Só em Em análise/Pendente: etapa adiantada não volta.
+   */
+  async requestDocuments(proposalId: string, documentIssues: string[]): Promise<void> {
+    try {
+      if (documentIssues.length === 0) {
+        return;
+      }
+
+      const [adminUserId] = await this.notificationService.listAdminUserIds();
+
+      if (!adminUserId) {
+        return;
+      }
+
+      const proposal = await this.proposalStore.getById({ brokerUserId: adminUserId, proposalId });
+
+      if (!proposal || !['em_analise', 'pendente'].includes(proposal.status)) {
+        return;
+      }
+
+      const needsLetter =
+        proposal.comments.some((comment) => comment.message.includes(MISSING_LETTER_MARKER)) &&
+        !findAlreadySent(proposal.comments) &&
+        !proposal.documents.some((document) => isAgreementLetter(document));
+
+      await this.markPending(proposalId, adminUserId, proposal, buildPendingReason(documentIssues, needsLetter));
+    } catch (error) {
+      this.logger.error('Cadastro CAIXA: falha ao pedir os documentos pendentes', {
+        proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * Cliente bloqueado por outro convênio. Sem a carta: pede a carta junto com
+   * os documentos que faltam. Com a carta: manda para a agência e, se faltar
+   * documento, põe em Pendente com o que falta.
+   */
+  async sendForProposal(
+    proposalId: string,
+    extraLetterLocations: string[] = [],
+    documentIssues: string[] = [],
+  ): Promise<string> {
     try {
       const [adminUserId] = await this.notificationService.listAdminUserIds();
 
@@ -209,8 +256,17 @@ export class CaixaAgreementLetterService {
 
       const alreadySent = findAlreadySent(proposal.comments);
 
+      const pendingDocuments = async () => {
+        if (documentIssues.length === 0) {
+          return '';
+        }
+
+        await this.markPending(proposalId, adminUserId, proposal, buildPendingReason(documentIssues, false));
+        return ' A proposta foi para Pendente pedindo ao corretor os documentos que faltam.';
+      };
+
       if (alreadySent) {
-        return ` A carta de cancelamento já foi enviada para a agência em ${formatDate(alreadySent.createdAt)}; aguarde a liberação e use "Tentar de novo".`;
+        return ` A carta de cancelamento já foi enviada para a agência em ${formatDate(alreadySent.createdAt)}; aguarde a liberação e use "Tentar de novo".${await pendingDocuments()}`;
       }
 
       // Só os documentos da proposta: os recebidos por e-mail são respostas da agência.
@@ -219,7 +275,7 @@ export class CaixaAgreementLetterService {
       );
 
       if (letters.length === 0) {
-        await this.askBrokerForLetter(proposalId, adminUserId, proposal.status);
+        await this.markPending(proposalId, adminUserId, proposal, buildPendingReason(documentIssues, true));
         return ' Não achei a carta de cancelamento nos documentos da proposta (arquivo com "carta" ou "cancel" no nome): a proposta foi para Pendente pedindo a carta ao corretor. Quando ela for anexada, use "Tentar de novo" e a carta vai para a agência.';
       }
 
@@ -263,7 +319,7 @@ export class CaixaAgreementLetterService {
         attachments: letters.length,
       });
 
-      return ` Carta de cancelamento enviada para a agência (${AGENCY_EMAIL}); quando liberarem, use "Tentar de novo".`;
+      return ` Carta de cancelamento enviada para a agência (${AGENCY_EMAIL}); quando liberarem, use "Tentar de novo".${await pendingDocuments()}`;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error('Cadastro CAIXA: falha ao enviar a carta de cancelamento', { proposalId, error: message });
@@ -272,18 +328,27 @@ export class CaixaAgreementLetterService {
   }
 
   /**
-   * Sem carta: põe a proposta em Pendente com o pedido da carta (vira comentário
-   * de pendência para o corretor) e avisa o corretor no sino.
+   * Põe a proposta em Pendente com o pedido (vira comentário de pendência para
+   * o corretor) e avisa o corretor no sino. Mesmo pedido já feito: não repete.
    */
-  private async askBrokerForLetter(proposalId: string, adminUserId: string, currentStatus: string): Promise<void> {
-    if (currentStatus === 'pendente') {
-      // Já pendente por outro motivo: só acrescenta o pedido nos comentários.
+  private async markPending(
+    proposalId: string,
+    adminUserId: string,
+    proposal: { status: string; comments: Array<{ message: string }> },
+    reason: string,
+  ): Promise<void> {
+    if (proposal.status === 'pendente' && proposal.comments.some((comment) => comment.message === reason)) {
+      return;
+    }
+
+    if (proposal.status === 'pendente') {
+      // Já pendente: só acrescenta o pedido nos comentários.
       await this.proposalStore.appendAuditComment({
         proposalId,
         actorUserId: adminUserId,
         actorRole: 'admin',
         actorName: 'Robô CAIXA',
-        message: MISSING_LETTER_PENDING_REASON,
+        message: reason,
       });
       return;
     }
@@ -292,7 +357,7 @@ export class CaixaAgreementLetterService {
       proposalId,
       brokerUserId: adminUserId,
       status: 'pendente',
-      pendingReason: MISSING_LETTER_PENDING_REASON,
+      pendingReason: reason,
     });
     const effects = result?.effects;
 
@@ -316,6 +381,31 @@ export class CaixaAgreementLetterService {
 
 export const MISSING_LETTER_PENDING_REASON =
   'Cliente já está sendo atendido por outro convênio no CAIXA Aqui. Anexe na proposta a carta de cancelamento assinada pelo cliente (nome do arquivo com "carta" ou "cancelamento") e reenvie para análise.';
+
+/**
+ * Pedido ao corretor: documentos que faltam e, se o cliente está bloqueado por
+ * outro convênio, a carta de cancelamento, tudo num comentário só.
+ */
+export function buildPendingReason(documentIssues: string[], needsLetter: boolean): string {
+  if (documentIssues.length === 0) {
+    return MISSING_LETTER_PENDING_REASON;
+  }
+
+  const items = [
+    ...documentIssues,
+    ...(needsLetter
+      ? [
+          'Carta de cancelamento: o cliente já está sendo atendido por outro convênio no CAIXA Aqui. Anexe na proposta a carta de cancelamento assinada pelo cliente (nome do arquivo com "carta" ou "cancelamento").',
+        ]
+      : []),
+  ];
+
+  return [
+    'Para seguir com o cadastro na Caixa, falta:',
+    ...items.map((item) => `- ${item}`),
+    'Anexe o que falta na proposta e reenvie para análise.',
+  ].join('\n');
+}
 
 /** Trecho do pedido de carta (comentário de pendência): a proposta está esperando a carta. */
 const MISSING_LETTER_MARKER = 'Anexe na proposta a carta de cancelamento';
