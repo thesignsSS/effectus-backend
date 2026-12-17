@@ -251,7 +251,10 @@ describe('carta sem "carta" no nome: reconhece pelo texto de sempre', () => {
   it('reconhece o modelo, mesmo com erros do OCR', () => {
     expect(looksLikeAgreementLetter(handwritten)).toBe(true);
     expect(looksLikeAgreementLetter('Eu autorizo o cancelamento da minha avaliação ativa para que possa fazer uma nova.')).toBe(true);
+    // OCR ruim de letra de mão (texto fictício no mesmo estilo).
+    expect(looksLikeAgreementLetter('TO MARIA FICTICIA, CPF é 000 -00 PAITORIZO E CAMMELAMENTO pa mona avaliação ANVA PARA QUE possfh FAZER (QUA poUA')).toBe(true);
     expect(looksLikeAgreementLetter('CONTRACHEQUE Total de vencimentos 3.000,00')).toBe(false);
+    expect(looksLikeAgreementLetter('Laudo de avaliação do imóvel: fazer vistoria')).toBe(false);
   });
 
   it('bloqueado: acha a carta numa foto sem nome e manda para a agência com os documentos pendentes', async () => {

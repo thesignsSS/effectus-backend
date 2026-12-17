@@ -486,9 +486,12 @@ export function looksLikeAgreementLetter(text: string): boolean {
     .toUpperCase()
     .replace(/\s+/g, ' ');
   // Modelo de sempre: "autorizo o cancelamento da minha avaliação ativa para que possa fazer uma nova".
-  // Escrito à mão o OCR erra letras: aceita "CANCCLAMENTO", "AUALIACAO"...
+  // Letra de mão: o OCR troca letras ("CAMMELAMENTO", "PAITORIZO", "ANVA"). Basta "avaliação",
+  // "fazer" e um pedaço de "autorizo" ou de "cancelamento".
   const standard =
-    /A[VU]ALIA\w{0,4} ATI[VU]A|FAZER UMA NO[VU]A/.test(plain) && /AUTORIZ|C\w{1,3}C\w{0,2}LAMENTO|CANCEL/.test(plain);
+    /[VU]ALIA/.test(plain) &&
+    /FAZER/.test(plain) &&
+    /TORIZ|CANCEL|[CK]\w{0,4}[LM]AMEN/.test(plain);
   return (
     standard ||
     (/CANCEL/.test(plain) && /CONVENIO|CORRESPONDENTE|CAIXA AQUI|ATENDIMENTO|AVALIACAO DE RISCO|AVALIACAO ATIVA/.test(plain))
