@@ -368,6 +368,7 @@ export function buildApp(): WhatsAppController {
       },
     },
   );
+  caixaRegistrationRoutes.setAssistantActivity(() => effectusAssistantService.activity());
   new FormSubmissionHttpServer(
     {
       port: env.formSubmissionHttpPort,

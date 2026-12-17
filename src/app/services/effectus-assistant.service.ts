@@ -110,8 +110,25 @@ const BLOCKED_TOPIC_PATTERNS = [
   /\bfrontend\b/i,
 ];
 
+/** Para a sala dos agentes: o que o assistente virtual está fazendo (memória; zera no deploy). */
+export interface AssistantActivity {
+  /** Primeiro nome de quem está sendo atendido agora. */
+  answering: string[];
+  answeredToday: number;
+  failedToday: number;
+  lastAnsweredAt: string | null;
+}
+
+const fortalezaDay = (date = new Date()) => date.toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' });
+
 export class EffectusAssistantService {
   private cachedPolicy?: string;
+  private readonly inFlight = new Map<number, string>();
+  private nextCallId = 0;
+  private day = fortalezaDay();
+  private answeredToday = 0;
+  private failedToday = 0;
+  private lastAnsweredAt: string | null = null;
 
   constructor(
     private readonly config: EffectusAssistantServiceConfig,
@@ -120,7 +137,44 @@ export class EffectusAssistantService {
     private readonly normativos?: AssistantNormativos,
   ) {}
 
+  activity(): AssistantActivity {
+    this.rollDay();
+    return {
+      answering: [...this.inFlight.values()],
+      answeredToday: this.answeredToday,
+      failedToday: this.failedToday,
+      lastAnsweredAt: this.lastAnsweredAt,
+    };
+  }
+
   async answer(input: AssistantChatInput): Promise<AssistantChatOutput> {
+    const id = this.nextCallId++;
+    this.inFlight.set(id, (input.userName ?? '').trim().split(/\s+/)[0] || 'alguém');
+    try {
+      const output = await this.answerQuestion(input);
+      this.rollDay();
+      this.answeredToday += 1;
+      this.lastAnsweredAt = new Date().toISOString();
+      return output;
+    } catch (error) {
+      this.rollDay();
+      this.failedToday += 1;
+      throw error;
+    } finally {
+      this.inFlight.delete(id);
+    }
+  }
+
+  private rollDay(): void {
+    const today = fortalezaDay();
+    if (today !== this.day) {
+      this.day = today;
+      this.answeredToday = 0;
+      this.failedToday = 0;
+    }
+  }
+
+  private async answerQuestion(input: AssistantChatInput): Promise<AssistantChatOutput> {
     const question = input.message.trim();
 
     if (!question) {

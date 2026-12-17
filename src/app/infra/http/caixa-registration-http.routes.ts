@@ -1,4 +1,5 @@
 import { CAIXA_FIELD_OPTIONS, CAIXA_OCCUPATION_OPTIONS } from '../../domain/constants/caixa-consistency.js';
+import type { AssistantActivity } from '../../services/effectus-assistant.service.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import {
@@ -112,6 +113,13 @@ export class CaixaRegistrationHttpRoutes {
   }
 
   /** Leitor de e-mails, para aparecer na sala dos agentes. */
+  private assistantActivity?: () => AssistantActivity;
+
+  /** Assistente virtual do site, para a sala dos agentes. */
+  setAssistantActivity(provider: () => AssistantActivity): void {
+    this.assistantActivity = provider;
+  }
+
   setEmailActivity(provider: () => EmailSyncActivity): void {
     this.emailActivity = provider;
   }
@@ -354,7 +362,13 @@ export class CaixaRegistrationHttpRoutes {
       const triage = await (this.incidents?.activity() ?? Promise.resolve(null)).catch(() => null);
       sendJson(response, 200, {
         ok: true,
-        activity: { ...activity, email: this.emailActivity?.() ?? null, office, triage },
+        activity: {
+          ...activity,
+          email: this.emailActivity?.() ?? null,
+          office,
+          triage,
+          assistant: this.assistantActivity?.() ?? null,
+        },
       });
       return;
     }
