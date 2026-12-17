@@ -126,6 +126,12 @@ export class CaixaRegistrationHttpRoutes {
     const { pathname } = requestUrl;
     const method = request.method ?? 'GET';
 
+    // Agente de triagem: chave própria, conferida pelas rotas das falhas.
+    if (this.incidents?.isAgentRoute(pathname)) {
+      await this.incidents.handleAgent(request, requestUrl, response);
+      return true;
+    }
+
     if (this.incidents?.isSiteRoute(pathname)) {
       if (!isSiteAuthorized()) {
         sendJson(response, 401, { ok: false, error: 'Não autorizado' });

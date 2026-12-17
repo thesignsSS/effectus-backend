@@ -108,14 +108,14 @@ function setup(jobs: CaixaRegistrationJob[], robot: CaixaRobotStatus | null = ro
 describe('monitor de falhas (fase 1 do agente de triagem)', () => {
   it('pedido parado na fila há mais de 2 h vira falha e avisa os admins (PROP-598)', async () => {
     const { store, notified, monitor } = setup([job({ status: 'queued', updatedAt: '2026-12-16T09:00:00Z', attempts: 8 })]);
-    expect(await monitor.scan()).toBe(1);
+    expect((await monitor.scan()).fresh).toBe(1);
     const [incident] = await store.list();
     expect(incident.kind).toBe('fila');
     expect(incident.title).toBe('Na fila do robô há 4 h — FULANO DE TAL');
     expect(notified).toHaveLength(1);
 
     // A mesma situação vista de novo não conta outra vez nem avisa de novo.
-    expect(await monitor.scan()).toBe(0);
+    expect((await monitor.scan()).fresh).toBe(0);
     expect((await store.list())[0].occurrences).toBe(1);
     expect(notified).toHaveLength(1);
   });
@@ -179,7 +179,7 @@ describe('monitor de falhas (fase 1 do agente de triagem)', () => {
     const [incident] = await store.list();
     await store.update(incident.id, { status: 'resolvida' });
     source.jobs = [job({ status: 'queued', updatedAt: '2026-12-16T10:00:00Z' })];
-    expect(await monitor.scan()).toBe(1);
+    expect((await monitor.scan()).fresh).toBe(1);
     expect((await store.list())[0].status).toBe('nova');
   });
 });

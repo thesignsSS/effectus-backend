@@ -1,8 +1,11 @@
+import { timingSafeEqual } from 'node:crypto';
 import { IncomingMessage, ServerResponse } from 'node:http';
+import type { CaixaRegistrationJob } from '../../domain/interfaces/caixa-registration-store.interface.js';
 import {
   INCIDENT_STATUSES,
   IncidentStatus,
   IncidentStore,
+  IncidentSuggestion,
   SystemIncident,
 } from '../../domain/interfaces/incident-store.interface.js';
 import { Logger } from '../../domain/interfaces/logger.interface.js';
@@ -22,6 +25,23 @@ class HttpError extends Error {
 const LIST_ROUTE = '/api/incidents';
 const SCAN_ROUTE = '/api/incidents/scan';
 const STATUS_ROUTE = /^\/api\/incidents\/([^/]+)\/status$/;
+const APPLY_ROUTE = /^\/api\/incidents\/([^/]+)\/apply$/;
+const AGENT_LIST_ROUTE = '/api/incident-agent/incidents';
+const AGENT_ITEM_ROUTE = /^\/api\/incident-agent\/incidents\/([^/]+)\/(context|screenshot|diagnosis)$/;
+/** O agente só marca como investigada ou com correção proposta; fechar é com o admin. */
+const AGENT_STATUSES: IncidentStatus[] = ['investigada', 'correcao_proposta'];
+
+/** O que o agente pode usar do cadastro CAIXA (só ler; aplicar sugestão é do admin). */
+export interface IncidentCaixaAccess {
+  getForProposal(proposalId: string): Promise<CaixaRegistrationJob | null>;
+  getScreenshot(proposalId: string, consult?: boolean): Promise<Buffer | null>;
+  updateData(input: {
+    proposalId: string;
+    data: Record<string, unknown>;
+    sendToRobot: boolean;
+    person?: number;
+  }): Promise<CaixaRegistrationJob>;
+}
 const MAX_BODY_BYTES = 64 * 1024;
 
 /**
@@ -29,22 +49,48 @@ const MAX_BODY_BYTES = 64 * 1024;
  * - `GET /api/incidents?userId=&status=nova,investigada` — lista (mais recentes primeiro)
  * - `POST /api/incidents/:id/status` — { userId, status, diagnosis?, prUrl? }
  * - `POST /api/incidents/scan` — { userId }: o monitor olha agora
+ * - `POST /api/incidents/:id/apply` — { userId }: aplica a sugestão do agente (só salva os dados)
+ *
+ * Agente de triagem (chave própria INCIDENT_AGENT_API_KEY, cabeçalho x-agent-key):
+ * - `GET /api/incident-agent/incidents?status=nova`
+ * - `GET /api/incident-agent/incidents/:id/context` — falha + pedido do robô
+ * - `GET /api/incident-agent/incidents/:id/screenshot` — print do robô (PNG)
+ * - `POST /api/incident-agent/incidents/:id/diagnosis` — { status, diagnosis, prUrl?, suggestion? }
  */
 export class IncidentsHttpRoutes {
   constructor(
     private readonly store: IncidentStore,
-    private readonly scan: () => Promise<number>,
+    private readonly scan: () => Promise<{ fresh: number; errors: number; lastError?: string }>,
     private readonly profileStore: ProfileStore,
     private readonly logger: Logger,
+    private readonly agent: { agentApiKey?: string; caixa?: IncidentCaixaAccess } = {},
   ) {}
 
   isSiteRoute(pathname: string): boolean {
-    return pathname === LIST_ROUTE || pathname === SCAN_ROUTE || STATUS_ROUTE.test(pathname);
+    return pathname === LIST_ROUTE || pathname === SCAN_ROUTE || STATUS_ROUTE.test(pathname) || APPLY_ROUTE.test(pathname);
+  }
+
+  isAgentRoute(pathname: string): boolean {
+    return pathname === AGENT_LIST_ROUTE || AGENT_ITEM_ROUTE.test(pathname);
+  }
+
+  /** Rotas do agente: autenticadas aqui pela chave própria (não é a chave do site). */
+  async handleAgent(request: IncomingMessage, requestUrl: URL, response: ServerResponse): Promise<void> {
+    await this.safely(requestUrl, response, async () => {
+      if (!this.isAgentAuthorized(request)) {
+        throw new HttpError(401, 'Não autorizado');
+      }
+      await this.agentRoute(request, requestUrl, response);
+    });
   }
 
   async handle(request: IncomingMessage, requestUrl: URL, response: ServerResponse): Promise<void> {
+    await this.safely(requestUrl, response, () => this.route(request, requestUrl, response));
+  }
+
+  private async safely(requestUrl: URL, response: ServerResponse, run: () => Promise<void>): Promise<void> {
     try {
-      await this.route(request, requestUrl, response);
+      await run();
     } catch (error) {
       const statusCode = error instanceof HttpError ? error.statusCode : /não encontrad/.test(String(error)) ? 404 : 500;
       const message = error instanceof Error ? error.message : String(error);
@@ -76,7 +122,34 @@ export class IncidentsHttpRoutes {
     if (method === 'POST' && pathname === SCAN_ROUTE) {
       const body = await readJsonBody(request);
       await this.requireAdmin(stringField(body, 'userId'));
-      sendJson(response, 200, { ok: true, fresh: await this.scan() });
+      const result = await this.scan();
+      sendJson(response, 200, { ok: true, ...result });
+      return;
+    }
+
+    const apply = pathname.match(APPLY_ROUTE);
+    if (method === 'POST' && apply) {
+      const body = await readJsonBody(request);
+      const admin = await this.requireAdmin(stringField(body, 'userId'));
+      const incident = await this.requireIncident(decodeURIComponent(apply[1]));
+
+      if (!incident.suggestion || !incident.proposalId || !this.agent.caixa) {
+        throw new HttpError(400, 'Esta falha não tem sugestão para aplicar');
+      }
+
+      // Só salva: quem manda ao robô é o admin, pela proposta.
+      await this.agent.caixa.updateData({
+        proposalId: incident.proposalId,
+        data: incident.suggestion.fields,
+        sendToRobot: false,
+        person: incident.suggestion.person,
+      });
+      const updated = await this.store.update(incident.id, {
+        status: 'resolvida',
+        resolvedBy: admin,
+        diagnosis: [incident.diagnosis, 'Sugestão aplicada pelo escritório.'].filter(Boolean).join('\n'),
+      });
+      sendJson(response, 200, { ok: true, item: serialize(updated) });
       return;
     }
 
@@ -101,6 +174,83 @@ export class IncidentsHttpRoutes {
     }
 
     throw new HttpError(405, 'Método não suportado');
+  }
+
+  private async agentRoute(request: IncomingMessage, requestUrl: URL, response: ServerResponse): Promise<void> {
+    const method = request.method ?? 'GET';
+    const { pathname } = requestUrl;
+
+    if (method === 'GET' && pathname === AGENT_LIST_ROUTE) {
+      const statuses = (requestUrl.searchParams.get('status') ?? 'nova')
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item): item is IncidentStatus => (INCIDENT_STATUSES as readonly string[]).includes(item));
+      const items = await this.store.list({ statuses, limit: 100 });
+      sendJson(response, 200, { ok: true, items: items.map(serialize) });
+      return;
+    }
+
+    const [, rawId, action] = pathname.match(AGENT_ITEM_ROUTE) ?? [];
+    const incident = await this.requireIncident(decodeURIComponent(rawId ?? ''));
+
+    if (method === 'GET' && action === 'context') {
+      const job = incident.proposalId && this.agent.caixa ? await this.agent.caixa.getForProposal(incident.proposalId) : null;
+      sendJson(response, 200, { ok: true, incident: serialize(incident), job: job ? agentJobView(job) : null });
+      return;
+    }
+
+    if (method === 'GET' && action === 'screenshot') {
+      const image = incident.proposalId && this.agent.caixa ? await this.agent.caixa.getScreenshot(incident.proposalId) : null;
+      if (!image) {
+        throw new HttpError(404, 'Print não encontrado');
+      }
+      response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': image.length });
+      response.end(image);
+      return;
+    }
+
+    if (method === 'POST' && action === 'diagnosis') {
+      const body = await readJsonBody(request);
+      const status = stringField(body, 'status') as IncidentStatus;
+
+      if (!AGENT_STATUSES.includes(status)) {
+        throw new HttpError(400, 'Campo inválido: status (investigada ou correcao_proposta)');
+      }
+
+      const updated = await this.store.update(incident.id, {
+        status,
+        diagnosis: stringField(body, 'diagnosis').slice(0, 8000),
+        ...(typeof body.prUrl === 'string' && /^https:\/\/github\.com\//.test(body.prUrl.trim())
+          ? { prUrl: body.prUrl.trim().slice(0, 500) }
+          : {}),
+        ...(body.suggestion !== undefined ? { suggestion: parseSuggestion(body.suggestion) } : {}),
+      });
+      sendJson(response, 200, { ok: true, item: serialize(updated) });
+      return;
+    }
+
+    throw new HttpError(405, 'Método não suportado');
+  }
+
+  private async requireIncident(id: string): Promise<SystemIncident> {
+    const incident = id ? await this.store.getById(id) : null;
+    if (!incident) {
+      throw new HttpError(404, 'Falha não encontrada');
+    }
+    return incident;
+  }
+
+  private isAgentAuthorized(request: IncomingMessage): boolean {
+    const key = this.agent.agentApiKey;
+    if (!key) {
+      this.logger.error('INCIDENT_AGENT_API_KEY não configurada; rotas do agente recusadas');
+      return false;
+    }
+    const header = request.headers['x-agent-key'];
+    const token = (Array.isArray(header) ? header[0] : header) ?? '';
+    const a = Buffer.from(token);
+    const b = Buffer.from(key);
+    return a.length === b.length && timingSafeEqual(a, b);
   }
 
   private async requireAdmin(userId: string): Promise<string> {
@@ -132,8 +282,58 @@ export function serialize(incident: SystemIncident) {
     lastSeenAt: incident.lastSeenAt,
     diagnosis: incident.diagnosis,
     prUrl: incident.prUrl,
+    suggestion: incident.suggestion,
     resolvedAt: incident.resolvedAt,
   };
+}
+
+/** O que o agente precisa do pedido do robô para investigar. */
+function agentJobView(job: CaixaRegistrationJob) {
+  return {
+    status: job.status,
+    resultMessage: job.resultMessage,
+    principalResultMessage: job.principalResultMessage,
+    extractionEngine: job.extractionEngine,
+    attempts: job.attempts,
+    missingFields: job.missingFields,
+    documentIssues: job.documentIssues ?? [],
+    documentKinds: job.documentKinds ?? {},
+    registrationData: job.registrationData,
+    people: job.people.map((person) => ({
+      role: person.role,
+      registrationData: person.registrationData,
+      missingFields: person.missingFields,
+      resultMessage: person.resultMessage,
+      completed: person.completed,
+    })),
+    currentPerson: job.currentPerson,
+    caixaConsult: job.caixaConsult
+      ? { status: job.caixaConsult.status, result: job.caixaConsult.result, message: job.caixaConsult.message, snapshot: job.caixaConsult.snapshot }
+      : null,
+    hasScreenshot: Boolean(job.screenshotPath),
+    updatedAt: job.updatedAt,
+  };
+}
+
+function parseSuggestion(value: unknown): IncidentSuggestion | null {
+  if (value === null) return null;
+  const raw = value as { person?: unknown; fields?: unknown; reason?: unknown };
+  const fields =
+    raw && typeof raw.fields === 'object' && raw.fields && !Array.isArray(raw.fields)
+      ? Object.fromEntries(
+          Object.entries(raw.fields as Record<string, unknown>)
+            .filter(([, item]) => typeof item === 'string')
+            .slice(0, 40)
+            .map(([key, item]) => [key.slice(0, 80), String(item).slice(0, 500)]),
+        )
+      : {};
+
+  if (Object.keys(fields).length === 0 || typeof raw.reason !== 'string' || !raw.reason.trim()) {
+    throw new HttpError(400, 'Campo inválido: suggestion ({ person, fields, reason })');
+  }
+
+  const person = Number.isInteger(raw.person) && (raw.person as number) >= 0 ? (raw.person as number) : 0;
+  return { person, fields, reason: raw.reason.trim().slice(0, 2000) };
 }
 
 function sendJson(response: ServerResponse, statusCode: number, payload: unknown): void {

@@ -273,7 +273,10 @@ export function buildApp(): WhatsAppController {
   );
   incidentMonitor.start();
   caixaRegistrationRoutes.setIncidents(
-    new IncidentsHttpRoutes(incidentStore, () => incidentMonitor.scan(), profileStore, logger),
+    new IncidentsHttpRoutes(incidentStore, () => incidentMonitor.scan(), profileStore, logger, {
+      agentApiKey: env.incidentAgentApiKey,
+      caixa: caixaRegistrationService,
+    }),
   );
   const normativoKnowledge = new NormativoKnowledgeService(
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
