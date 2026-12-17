@@ -25,7 +25,7 @@ import { LaudoConsultationService } from './app/services/laudo-consultation.serv
 import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation-http.routes.js';
 import { MarketingHttpRoutes } from './app/infra/http/marketing-http.routes.js';
 import { NormativosHttpRoutes } from './app/infra/http/normativos-http.routes.js';
-import { IncidentsHttpRoutes } from './app/infra/http/incidents-http.routes.js';
+import { IncidentsHttpRoutes, deriveIncidentAgentKey } from './app/infra/http/incidents-http.routes.js';
 import { SupabaseIncidentStore } from './app/infra/supabase/supabase-incident.store.js';
 import { IncidentMonitorService } from './app/services/incident-monitor.service.js';
 import { OpenRouterEmbeddingsClient } from './app/infra/llm/openrouter-embeddings.client.js';
@@ -274,7 +274,7 @@ export function buildApp(): WhatsAppController {
   incidentMonitor.start();
   caixaRegistrationRoutes.setIncidents(
     new IncidentsHttpRoutes(incidentStore, () => incidentMonitor.scan(), profileStore, logger, {
-      agentApiKey: env.incidentAgentApiKey,
+      agentApiKey: env.incidentAgentApiKey || deriveIncidentAgentKey(env.caixaRobotApiKey),
       caixa: caixaRegistrationService,
       notifyProposal: (incident) =>
         notificationService.notifyAdminsAboutIncident({

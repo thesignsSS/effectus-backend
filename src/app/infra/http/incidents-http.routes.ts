@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import type { CaixaRegistrationJob } from '../../domain/interfaces/caixa-registration-store.interface.js';
 import {
@@ -30,6 +30,16 @@ const AGENT_LIST_ROUTE = '/api/incident-agent/incidents';
 const AGENT_ITEM_ROUTE = /^\/api\/incident-agent\/incidents\/([^/]+)\/(context|screenshot|diagnosis)$/;
 /** O agente só marca como investigada ou com correção proposta; fechar é com o admin. */
 const AGENT_STATUSES: IncidentStatus[] = ['investigada', 'correcao_proposta'];
+
+/**
+ * Chave do agente quando INCIDENT_AGENT_API_KEY não está configurada: derivada
+ * da chave do robô, que o servidor e o PC do robô já têm. Não dá para voltar à
+ * chave do robô a partir dela, e ela só lê falhas e grava diagnóstico.
+ * O agente local (rafael-bot/agente-triagem/falhas.mjs) faz a mesma conta.
+ */
+export function deriveIncidentAgentKey(robotKey: string | undefined): string | undefined {
+  return robotKey ? createHmac('sha256', robotKey).update('effectus-incident-agent').digest('base64url') : undefined;
+}
 
 /** O que o agente pode usar do cadastro CAIXA (só ler; aplicar sugestão é do admin). */
 export interface IncidentCaixaAccess {
