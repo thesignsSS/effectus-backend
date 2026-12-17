@@ -11,6 +11,13 @@ import type { CustomerRegistrationData } from './customer-registration-fields.co
 /** Campo onde a Effectus escreve o que o operador precisa conferir. Enquanto tiver texto, não vai ao robô. */
 export const REGISTRATION_ALERT_FIELD = 'Alertas do Cadastro';
 
+/**
+ * Trecho do alerta de CEP sem nenhum CEP válido para a rua do comprovante
+ * (PROP-602: CEP geral da cidade, loteamento sem a rua). Com ele, o comprovante
+ * de endereço vira pendência para o corretor.
+ */
+export const CEP_WITHOUT_VALID_STREET = 'não achei outro para esse endereço';
+
 /** Opções das listas do CAIXA Aqui, para o site sugerir em vez de texto livre. */
 export const CAIXA_FIELD_OPTIONS: Partial<Record<keyof CustomerRegistrationData, readonly string[]>> = {
   'Tipo de Ocupação': ['FORMAL', 'INFORMAL'],
