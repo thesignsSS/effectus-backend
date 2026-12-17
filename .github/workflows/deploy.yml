@@ -30,13 +30,39 @@ jobs:
             -o -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           cp -a "$GITHUB_WORKSPACE/." "${{ env.DEPLOY_DIR }}/"
 
+      - name: Agent key into .env
+        # Chave do agente de triagem de falhas: vem do segredo do GitHub e é
+        # gravada no .env do servidor (o .env não é versionado). Só mexe se
+        # o segredo existir e for diferente do que já está lá.
+        working-directory: ${{ env.DEPLOY_DIR }}
+        env:
+          INCIDENT_AGENT_API_KEY: ${{ secrets.INCIDENT_AGENT_API_KEY }}
+        run: |
+          if [ -z "$INCIDENT_AGENT_API_KEY" ]; then
+            echo "Segredo INCIDENT_AGENT_API_KEY não configurado; nada a fazer."
+            exit 0
+          fi
+          touch .env
+          if grep -qxF "INCIDENT_AGENT_API_KEY=$INCIDENT_AGENT_API_KEY" .env; then
+            echo "Chave do agente já está no .env."
+            exit 0
+          fi
+          grep -v '^INCIDENT_AGENT_API_KEY=' .env > .env.tmp || true
+          if [ -s .env.tmp ] && [ -n "$(tail -c1 .env.tmp)" ]; then echo >> .env.tmp; fi
+          printf 'INCIDENT_AGENT_API_KEY=%s\n' "$INCIDENT_AGENT_API_KEY" >> .env.tmp
+          cat .env.tmp > .env
+          rm -f .env.tmp
+          echo "Chave do agente gravada no .env."
+          echo "FORCE_RECREATE=1" >> "$GITHUB_ENV"
+
       - name: Build image
         working-directory: ${{ env.DEPLOY_DIR }}
         run: docker compose build
 
       - name: Restart container
         working-directory: ${{ env.DEPLOY_DIR }}
-        run: docker compose up -d
+        # Recria o container quando o .env mudou, para ele ler a variável nova.
+        run: docker compose up -d ${FORCE_RECREATE:+--force-recreate}
 
       - name: Health check
         run: |
