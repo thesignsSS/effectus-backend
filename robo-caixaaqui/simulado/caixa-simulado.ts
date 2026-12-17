@@ -28,7 +28,9 @@ export type Cenario =
   /** Como a tela real da PROP-598: a renda ativa (informal) não aparece na parte da Renda Formal. */
   | 'ja_cadastrado_renda_ativa'
   /** Cadastro antigo sem "tipo de logradouro": a Caixa não deixa avançar da parte 1 sem ele. */
-  | 'ja_cadastrado_sem_tipo_logradouro';
+  | 'ja_cadastrado_sem_tipo_logradouro'
+  /** CEP geral da cidade (PROP-600): a Caixa não traz a rua nem o tipo de logradouro e exige o tipo. */
+  | 'cep_geral_cidade';
 
 const hoje = new Date();
 const MES_ATUAL = String(hoje.getMonth() + 1).padStart(2, '0');
@@ -141,8 +143,8 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
   <table>
     <tr><th class="titulo" colspan="4">Endereço</th></tr>
     <tr><td>CEP</td><td colspan="3"><input name="cep" value="${v('60000000')}"> <input type="button" value="Consultar" onclick="consultaCep()"> <input type="button" value="Localizar CEP - Correios"></td></tr>
-    <tr><td>Endereço</td><td><select name="tipoLog"><option></option><option>RUA</option></select></td><td colspan="2"><input name="logradouro" id="logradouro"></td></tr>
-    <tr><td>Número</td><td><input name="numero" value="${v('10')}"></td><td>Complemento</td><td><input name="complemento"></td></tr>
+    <tr><td>Endereço</td><td><select name="tipoLog"><option></option><option value="AV ">AVENIDA</option><option value="R  ">RUA</option><option value="SIT">SÍTIO</option><option value="TV ">TRAVESSA</option></select></td><td colspan="2"><input name="logradouro" id="logradouro"></td></tr>
+    <tr><td>Número</td><td><input name="numero" value="${v('10')}" onkeypress="return event.charCode >= 48 && event.charCode <= 57;"></td><td>Complemento</td><td><input name="complemento"></td></tr>
     <tr><td>Bairro</td><td colspan="3"><input name="bairro" id="bairro"></td></tr>
     <tr><td>UF</td><td><input id="ufEnd" disabled></td><td>Município</td><td><input id="munEnd" disabled></td></tr>
     <tr><td>Tipo de<br>Imóvel</td><td colspan="3"><select name="tipoImovel">${opcoes(['CASA', 'APARTAMENTO'])}</select></td></tr>
@@ -170,6 +172,13 @@ function parte1(preenchido: boolean, postback: 'nao' | 'envia' | 'voltou' = 'nao
         cep.value = '';
         return;
       }
+      // CEP geral da cidade: a Caixa só traz UF e município (PROP-600).
+      if (cep.value === '62910000') {
+        document.getElementById('ufEnd').value = 'CE';
+        document.getElementById('munEnd').value = 'PALHANO';
+        return;
+      }
+      document.forms[0].tipoLog.value = 'R  ';
       document.getElementById('logradouro').value = 'RUA DOS CORREIOS';
       document.getElementById('bairro').value = 'CENTRO';
       document.getElementById('ufEnd').value = 'CE';
@@ -345,6 +354,9 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte1(true, 'nao', ['01', '2025']));
         }
 
+        if (cenario === 'cep_geral_cidade') {
+          return html(parte1(false, 'nao').replace('<form', '<script>window.exigeTipoLog = true;</script><form'));
+        }
         if (cenario === 'ja_cadastrado_sem_tipo_logradouro') {
           return html(parte1(true, 'nao', ['11', '2026']).replace('<form', '<script>window.exigeTipoLog = true;</script><form'));
         }

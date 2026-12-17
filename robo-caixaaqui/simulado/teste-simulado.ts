@@ -13,7 +13,9 @@ import {
   isRecentProof,
   consultClient,
   registerClient,
+  isWithoutNumber,
   setCepFinderForTests,
+  splitStreetType,
   toCaixaName,
   toMoney,
 } from '../src/cadastro.js';
@@ -96,15 +98,17 @@ const job = (data = dados): RobotJob => ({
   data,
 });
 
+// CHROMIUM_PATH: navegador já instalado (opcional); sem ele usa o do Playwright.
+const navegador = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+
 async function rodar(cenario: Cenario, dryRun: boolean, data = dados) {
-  // CHROMIUM_PATH: navegador já instalado (opcional); sem ele usa o do Playwright.
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  const context = await browser.newContext();
+  // Um navegador para todos os cenários; cada cenário tem o seu contexto (cookies e rotas próprios).
+  const context = await navegador.newContext();
   const registro = await instalarCaixaSimulado(context, cenario);
   const page = await context.newPage();
   await page.goto('https://caixaaqui.caixa.gov.br/caixaaqui/CaixaAquiController');
   const resultado = await registerClient(page, job(data), dryRun);
-  await browser.close();
+  await context.close();
   console.log(`${cenario}${dryRun ? ' (teste)' : ''}:`, resultado.status, '-', resultado.message);
   return { resultado, registro };
 }
@@ -234,6 +238,33 @@ assert.equal(rendaAtiva.registro.concluido, true);
 assert.match(rendaAtiva.resultado.message, /não marquei "Sem Renda" na Renda Formal porque o CPF já tem renda ativa/);
 
 assert.equal((await rodar('sessao_cai_no_formulario', false)).resultado.status, 'session_lost');
+
+// PROP-600: CEP geral da cidade, endereço rural sem número. A Caixa não escolhe o
+// tipo de logradouro e o campo Número só aceita dígitos (fica em branco).
+const TIPOS = ['ACESSO', 'ÁREA', 'AVENIDA', 'RUA', 'SÍTIO', 'TRAVESSA', 'FAZENDA', 'QUADRA'];
+assert.deepEqual(splitStreetType('SITIO SAO JOSE', 'ZONA RURAL', TIPOS), { type: 'SÍTIO', name: 'SAO JOSE' });
+assert.deepEqual(splitStreetType('SÃO JOSÉ', 'ZONA RURAL', TIPOS), { type: 'SÍTIO', name: 'SÃO JOSÉ' });
+assert.deepEqual(splitStreetType('AV. BRASIL', 'CENTRO', TIPOS), { type: 'AVENIDA', name: 'BRASIL' });
+assert.deepEqual(splitStreetType('R SANTOS DUMONT', 'ALDEOTA', TIPOS), { type: 'RUA', name: 'SANTOS DUMONT' });
+assert.deepEqual(splitStreetType('A ESPERANCA', 'CENTRO', TIPOS), { type: 'RUA', name: 'A ESPERANCA' });
+assert.deepEqual(splitStreetType('JOSE DE ALENCAR', 'CENTRO', TIPOS), { type: 'RUA', name: 'JOSE DE ALENCAR' });
+for (const sn of ['SN', 'S/N', 's/n', 'S.N.', 'SEM NUMERO', 'Sem número']) assert.equal(isWithoutNumber(sn), true, sn);
+for (const n of ['10', '0', '12A', '']) assert.equal(isWithoutNumber(n), false, n);
+
+const rural = await rodar('cep_geral_cidade', false, { ...dados, CEP: '62910000', Endereço: 'SÃO JOSÉ', Número: 'SN', Bairro: 'ZONA RURAL' });
+assert.equal(rural.resultado.status, 'completed', rural.resultado.message);
+assert.equal(rural.registro.campos.tipoLog, 'SIT');
+assert.equal(rural.registro.campos.logradouro, 'SÃO JOSÉ');
+assert.equal(rural.registro.campos.numero, '');
+assert.equal(rural.registro.campos.bairro, 'ZONA RURAL');
+assert.match(rural.resultado.message, /escolhi "SÍTIO" no tipo de logradouro/);
+assert.match(rural.resultado.message, /sem número: deixei "Número" em branco/);
+
+const ruralComTipo = await rodar('cep_geral_cidade', false, { ...dados, CEP: '62910000', Endereço: 'TRAVESSA DAS FLORES', Número: '25', Bairro: 'CENTRO' });
+assert.equal(ruralComTipo.resultado.status, 'completed', ruralComTipo.resultado.message);
+assert.equal(ruralComTipo.registro.campos.tipoLog, 'TV ');
+assert.equal(ruralComTipo.registro.campos.logradouro, 'DAS FLORES');
+assert.equal(ruralComTipo.registro.campos.numero, '25');
 
 const ambiguo = await rodar('novo', false, { ...dados, 'Estado Civil': 'CASADO (A)' });
 assert.equal(ambiguo.resultado.status, 'needs_review');
@@ -533,13 +564,13 @@ assert.equal(toMoney("0,00"), "0,00");
 
 // Consulta no CAIXA Aqui (só leitura): lê o que a Caixa tem, avança pela seta, não altera nada.
 async function consultar(cenario: Cenario) {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  const context = await browser.newContext();
+  // Um navegador para todos os cenários; cada cenário tem o seu contexto (cookies e rotas próprios).
+  const context = await navegador.newContext();
   const registro = await instalarCaixaSimulado(context, cenario);
   const page = await context.newPage();
   await page.goto('https://caixaaqui.caixa.gov.br/caixaaqui/CaixaAquiController');
   const resultado = await consultClient(page, job());
-  await browser.close();
+  await context.close();
   console.log(`consulta ${cenario}:`, resultado.status, '-', resultado.message);
   return { resultado, registro };
 }
@@ -563,9 +594,9 @@ assert.equal(consultaJa.registro.rendaSalva, false);
 const consultaTrava = await consultar('ja_cadastrado_sem_tipo_logradouro');
 assert.equal(consultaTrava.resultado.status, 'completed', consultaTrava.resultado.message);
 assert.equal(consultaTrava.resultado.snapshot?.stoppedReason, null, consultaTrava.resultado.message);
-assert.deepEqual(consultaTrava.resultado.snapshot?.chosenOnScreen, [{ label: 'Endereço', value: 'RUA' }]);
+assert.deepEqual(consultaTrava.resultado.snapshot?.chosenOnScreen, [{ label: 'Endereço', value: 'AVENIDA' }]);
 assert.match(consultaTrava.resultado.snapshot?.informalIncomes ?? '', /CONFEITEIRO/);
-assert.match(consultaTrava.resultado.message, /escolhi só na tela \(não salvei\): Endereço = RUA/);
+assert.match(consultaTrava.resultado.message, /escolhi só na tela \(não salvei\): Endereço = AVENIDA/);
 assert.match(consultaTrava.resultado.message, /Comprovante de residência na Caixa: 11\/2026\./);
 assert.equal(consultaTrava.registro.concluido, false);
 assert.equal(consultaTrava.registro.rendaSalva, false);
@@ -574,5 +605,7 @@ assert.equal(consultaTrava.registro.campos.rendaRemovida, undefined);
 const consultaNovo = await consultar('novo');
 assert.equal(consultaNovo.resultado.status, 'not_registered', consultaNovo.resultado.message);
 assert.equal(consultaNovo.registro.concluido, false);
+
+await navegador.close();
 
 console.log('\nTodos os cenários simulados passaram.');
