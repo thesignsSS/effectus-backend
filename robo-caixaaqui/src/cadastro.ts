@@ -808,7 +808,11 @@ class Filler {
     }
 
     const street = this.value('Endereço');
-    const { type, name } = splitStreetType(street, this.value('Bairro'), found.result.options);
+    // A leitura às vezes separa o tipo ("TR") do nome ("DAS FLORES"): junta de novo (PROP-603).
+    const typed = this.value('Tipo de Logradouro');
+    const startsWithType = (text: string) => text.toUpperCase().startsWith(`${typed.toUpperCase()} `);
+    const full = typed && !startsWithType(street) ? `${typed} ${street}` : street;
+    const { type, name } = splitStreetType(full, this.value('Bairro'), found.result.options);
 
     if (!type) {
       return;
@@ -1985,7 +1989,7 @@ export function isWithoutNumber(value: string): boolean {
 }
 
 const STREET_TYPE_ALIASES: Record<string, string> = {
-  R: 'RUA', AV: 'AVENIDA', AVN: 'AVENIDA', TV: 'TRAVESSA', TRAV: 'TRAVESSA', AL: 'ALAMEDA',
+  R: 'RUA', AV: 'AVENIDA', AVN: 'AVENIDA', TV: 'TRAVESSA', TR: 'TRAVESSA', TRAV: 'TRAVESSA', AL: 'ALAMEDA',
   ROD: 'RODOVIA', EST: 'ESTRADA', ESTR: 'ESTRADA', PC: 'PRACA', PCA: 'PRACA', PRC: 'PRACA',
   VL: 'VILA', LOT: 'LOTEAMENTO', CJ: 'CONJUNTO', CONJ: 'CONJUNTO', QD: 'QUADRA', Q: 'QUADRA',
   SIT: 'SITIO', FAZ: 'FAZENDA', CH: 'CHACARA', BC: 'BECO', LD: 'LADEIRA', CAM: 'CAMINHO',

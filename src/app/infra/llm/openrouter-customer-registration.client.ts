@@ -286,7 +286,7 @@ export class OpenRouterCustomerRegistrationClient
       `Documento: ${input.document.originalName || input.document.filename}. Cliente: ${input.clientName}.`,
       'É um comprovante de residência (conta de luz, água, telefone, internet, gás, boleto ou similar).',
       'Leia o endereço do destinatário/titular (normalmente no cabeçalho, perto do nome do cliente; não o da empresa emissora) e a data do documento.',
-      'Responda só JSON com as chaves: "CEP" (8 dígitos), "Endereço" (tipo e nome do logradouro, sem número), "Número" (só o número, sem zeros à esquerda; "SN" só se estiver escrito S/N ou SN — conta da Enel rural: "Setor SAO JOSE 00167 00167" é logradouro "SETOR SAO JOSE" e número "167"), "Complemento", "Bairro", "Município", "UF do Endereço" (sigla), "Mês do Comprovante de Residência" (MM, do vencimento ou da emissão), "Ano do Comprovante de Residência" (AAAA).',
+      'Responda só JSON com as chaves: "CEP" (8 dígitos), "Endereço" (tipo e nome do logradouro, sem número, com o tipo como está escrito: "TR DAS FLORES" fica "TR DAS FLORES"; TR e TV são travessa), "Número" (só o número, sem zeros à esquerda; "SN" só se estiver escrito S/N ou SN — conta da Enel rural: "Setor SAO JOSE 00167 00167" é logradouro "SETOR SAO JOSE" e número "167"), "Complemento", "Bairro", "Município", "UF do Endereço" (sigla), "Mês do Comprovante de Residência" (MM, do vencimento ou da emissão), "Ano do Comprovante de Residência" (AAAA).',
       'Campo que não aparece: string vazia. Não invente.',
       '',
       'Texto do documento:',

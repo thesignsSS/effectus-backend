@@ -102,6 +102,11 @@ describe('endereço pelo comprovante', () => {
     expect(result).toMatchObject({ 'Endereço': 'RUA EXEMPLO', 'Número': '123', Bairro: 'JARDIM', CEP: '60000000' });
   });
 
+  it('TR é travessa e fica no endereço (PROP-603)', () => {
+    const result = parseAddressFromText('MARIA TESTE SILVA\nTR DAS FLORES, 70\nCENTRO\n62000-000 CIDADE EXEMPLO CE', 'Maria Teste Silva');
+    expect(result).toMatchObject({ 'Endereço': 'TR DAS FLORES', 'Número': '70' });
+  });
+
   it('acha o comprovante pelo nome do arquivo e deixa documento de identidade de fora', () => {
     const ranked = rankAddressProofs([
       { filename: 'rg cliente.jpeg', text: '' },
