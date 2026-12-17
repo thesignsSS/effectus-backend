@@ -1,3 +1,4 @@
+import { NOT_ATTACHED } from '../domain/constants/document-checklist.js';
 import { Document } from '../domain/entities/document.entity.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import type { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
@@ -404,6 +405,9 @@ export function buildPendingReason(documentIssues: string[], needsLetter: boolea
     'Para seguir com o cadastro na Caixa, falta:',
     ...items.map((item) => `- ${item}`),
     'Anexe o que falta na proposta e reenvie para análise.',
+    ...(documentIssues.some((issue) => issue.endsWith(NOT_ATTACHED))
+      ? ['Se já anexou, mande de novo com o nome do documento no arquivo (ex.: "RG", "conta de luz", "contracheque").']
+      : []),
   ].join('\n');
 }
 

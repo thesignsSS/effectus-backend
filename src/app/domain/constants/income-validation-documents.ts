@@ -30,7 +30,7 @@ export type IncomeDocumentKind =
  * Versão das regras abaixo. Mudou a regra: os tipos guardados com versão
  * antiga são refeitos uma vez (ex.: a matrícula que virou "identidade").
  */
-export const DOCUMENT_KINDS_VERSION = '2';
+export const DOCUMENT_KINDS_VERSION = '3';
 export const DOCUMENT_KINDS_VERSION_KEY = '__versao';
 
 export type IncomeValidationType = 'Renda formal' | 'Renda informal' | 'Renda mista';
@@ -77,7 +77,8 @@ const RULES: Array<{ kind: IncomeDocumentKind; pattern: RegExp }> = [
   { kind: 'certidao', pattern: /certidao de (nascimento|casamento)/ },
   {
     kind: 'comprovante_residencia',
-    pattern: /comprovante de (residencia|endereco)|conta de (energia|luz|agua)|\benel\b|\bcagece\b|\bcoelce\b|fatura de energia/,
+    pattern:
+      /comprovante de (residencia|endereco)|conta de (energia|luz|agua|telefone|internet|gas)|\benel\b|\bcagece\b|\bcoelce\b|fatura de energia|\bkwh\b|unidade consumidora|codigo de instalacao|consumo faturado/,
   },
   // Documentos do imóvel: a matrícula fala em "Registro Geral (de Imóveis)", que parecia RG.
   {
@@ -92,7 +93,8 @@ const RULES: Array<{ kind: IncomeDocumentKind; pattern: RegExp }> = [
   },
   {
     kind: 'identidade',
-    pattern: /carteira nacional de habilitacao|\bcnh\b|carteira de identidade|registro geral|\brg\b|documento de identidade|identidade civil/,
+    pattern:
+      /carteira nacional de habilitacao|\bcnh\b|habilitacao|carteira de identidade|registro geral|\brg\b|documento de identidade|identidade civil|\bcin\b|instituto de identificacao|secretaria (da )?seguranca publica|permissao para dirigir/,
   },
   { kind: 'extrato_bancario', pattern: /extrato|saldo anterior|saldo do dia|saldo disponivel|lancamentos/ },
 ];
