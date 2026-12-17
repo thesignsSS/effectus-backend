@@ -60,12 +60,72 @@ export class GenerateCustomerRegistrationReportUseCase {
       ADDRESS_FIELDS.filter((field) => !openRouterData?.[field]?.trim() && localData[field]?.trim()),
     );
     const withAddress = await this.completeAddress(session, merged, weak);
-    const data = this.normalizeData(withAddress.data);
+    const withParents = await this.completeParents(session, withAddress.data);
+    const data = this.normalizeData(withParents.data);
 
     return {
       data,
-      extractionEngine: withAddress.source ? `${extractionEngine} + endereço pelo ${withAddress.source}` : extractionEngine,
+      extractionEngine: [
+        extractionEngine,
+        withAddress.source ? `endereço pelo ${withAddress.source}` : '',
+        withParents.source ?? '',
+      ].filter(Boolean).join(' + '),
     };
+  }
+
+  /**
+   * Nome da Mãe vazio depois da leitura principal: lê só a filiação nas fotos de
+   * documento de identidade (até 3). Só preenche campo vazio (PROP-602: RG do
+   * Ceará com a filiação sem rótulo; a leitura principal pegou só o pai).
+   */
+  private async completeParents(
+    session: RemittanceSession,
+    data: CustomerRegistrationData,
+  ): Promise<{ data: CustomerRegistrationData; source?: string }> {
+    if (data['Nome da Mãe']?.trim() || !this.customerRegistrationExtractor?.extractParents) {
+      return { data };
+    }
+
+    const plainName = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    const identity = /\b(RG|CNH|CIN|IDENTIDADE|HABILITA|FILIA|REGISTRO GERAL|DOCUMENTO)\b/;
+    const notIdentity = /\b(CONTA|FATURA|COMPROVANTE|EXTRATO|CONTRACHEQUE|HOLERITE|MENSAL|ESPELHO|SIMULA|DADOS_FORMULARIO)\b/;
+    const candidates = session.documentReadings
+      .filter((reading) => reading.visionInputs.length > 0 || identity.test(plainName(reading.text.slice(0, 3_000))))
+      .map((reading) => {
+        const name = plainName(`${reading.originalName ?? ''} ${reading.filename}`);
+        const text = plainName(reading.text.slice(0, 3_000));
+        let score = 0;
+        if (identity.test(name)) score += 4;
+        if (/FILIA/.test(text)) score += 3;
+        if (identity.test(text)) score += 1;
+        if (notIdentity.test(name)) score -= 5;
+        return { reading, score };
+      })
+      .filter(({ score }) => score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+
+    let current = data;
+    for (const { reading } of candidates) {
+      try {
+        const found = await this.customerRegistrationExtractor.extractParents({
+          clientName: session.clientName,
+          document: { filename: reading.filename, originalName: reading.originalName, text: reading.text, visionInputs: reading.visionInputs },
+        });
+        const mother = found?.['Nome da Mãe']?.trim() ?? '';
+        const father = found?.['Nome do Pai']?.trim() ?? '';
+        const client = plainName(current['Nome do Cliente Completo'] ?? '');
+
+        if (mother && plainName(mother) !== plainName(current['Nome do Pai'] ?? '') && plainName(mother) !== client) {
+          current = { ...current, 'Nome da Mãe': mother, 'Nome do Pai': current['Nome do Pai']?.trim() || father };
+          return { data: current, source: 'filiação pela identidade' };
+        }
+      } catch (error) {
+        this.logger.warn('Filiação pela identidade falhou', { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+
+    return { data: current };
   }
 
   /**

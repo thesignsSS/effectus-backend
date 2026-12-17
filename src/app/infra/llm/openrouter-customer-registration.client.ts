@@ -195,6 +195,82 @@ export class OpenRouterCustomerRegistrationClient
   }
 
   /**
+   * Só a identidade, só a filiação. Usado quando a leitura principal deixou o
+   * Nome da Mãe vazio (ex.: RG do Ceará, com os dois nomes da filiação sem rótulo
+   * e a foto deitada: PROP-602).
+   */
+  async extractParents(input: {
+    clientName: string;
+    document: ExtractionDocument;
+  }): Promise<Partial<Record<string, string>> | undefined> {
+    if (!this.config.apiKey) {
+      return undefined;
+    }
+
+    const prompt = [
+      `Documento: ${input.document.originalName || input.document.filename}. Cliente: ${input.clientName}.`,
+      'Pode ser RG, CIN, CNH ou certidão. A foto pode estar deitada ou de cabeça para baixo: leia do mesmo jeito.',
+      'Leia a FILIAÇÃO da pessoa cliente. No RG a filiação são dois nomes em linhas seguidas, sem escrever "pai" e "mãe": o primeiro é o pai e o segundo é a mãe. Com um nome só, é a mãe. Na CNH a filiação fica abaixo do nome, também pai e depois mãe.',
+      'Responda só JSON com as chaves "Nome do Pai" e "Nome da Mãe", em maiúsculas, como estão no documento.',
+      'Documento sem filiação ou nome que não dá para ler: string vazia. Não invente.',
+      '',
+      'Texto do documento:',
+      input.document.text.slice(0, 6_000) || '(sem texto; veja a imagem)',
+    ].join('\n');
+    return this.askAboutDocument(prompt, input.document, 'Leitura da filiação pela identidade falhou');
+  }
+
+  /** Uma pergunta só sobre um documento (texto + até 2 imagens), com o modelo reserva. */
+  private async askAboutDocument(
+    prompt: string,
+    document: ExtractionDocument,
+    failureMessage: string,
+  ): Promise<Partial<Record<string, string>> | undefined> {
+    const content: OpenRouterContentPart[] = [{ type: 'text', text: prompt }];
+
+    for (const image of document.visionInputs.slice(0, 2)) {
+      content.push({ type: 'image_url', image_url: { url: image.dataUrl } });
+    }
+
+    const models = [this.config.model, this.config.fallbackModel].filter(
+      (model, index, all): model is string => Boolean(model) && all.indexOf(model) === index,
+    );
+
+    for (const model of models) {
+      try {
+        const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          method: 'POST',
+          headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            temperature: 0,
+            response_format: { type: 'json_object' },
+            messages: [{ role: 'user', content }],
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`IA recusou (${describeOpenRouterError(response.status, await response.text())})`);
+        }
+
+        const payload = (await response.json()) as OpenRouterChatResponse;
+        const parsed = this.parseJson(payload.choices?.[0]?.message?.content ?? '') as Record<string, unknown>;
+        return Object.fromEntries(
+          Object.entries(parsed).map(([key, value]) => [key, typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '']),
+        );
+      } catch (error) {
+        this.logger.warn(failureMessage, {
+          model,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    return undefined;
+  }
+
+  /**
    * Só o comprovante de residência, só os campos de endereço. Usado quando a
    * leitura principal (muitos documentos juntos) deixou o endereço vazio.
    */
@@ -320,6 +396,7 @@ export class OpenRouterCustomerRegistrationClient
       'Use comprovante de residência para CEP, logradouro, endereço, número, complemento, bairro, município, UF e mês/ano do comprovante.',
       'Conta de luz, água, gás, telefone, celular, internet ou TV (Claro, Vivo, TIM, Oi, Enel, Cagece etc.) é comprovante de residência: o endereço do cliente fica no bloco do destinatário, perto do nome dele (não use o endereço da empresa emissora); número SN = sem número (só quando está escrito S/N ou SN; na Enel rural "Setor SAO JOSE 00167 00167" o número é 167, e a linha seguinte é "BAIRRO CIDADE UF"); mês/ano do comprovante = o do vencimento.',
       'Se o documento for RG, o número principal de identidade geralmente aparece no topo, e órgão/UF podem aparecer como SSP/SP ou IIRGD/SSP.SP.',
+      'Filiação no RG: são dois nomes em linhas seguidas abaixo de FILIAÇÃO, sem escrever "pai" e "mãe" — o primeiro é o Nome do Pai e o segundo é o Nome da Mãe (com um nome só, é a mãe). Preencha os dois. A foto do documento pode estar deitada: leia do mesmo jeito.',
       'Datas da CNH: Data de Emissão é o campo DATA EMISSÃO impresso na CNH; Data Fim Validade é o campo VALIDADE; Data da 1ª Habilitação é o campo 1ª HABILITAÇÃO. Nunca use a data em que a CNH digital foi exportada, impressa ou fotografada, nem datas de QR code, assinatura digital ou do nome do arquivo. Na CNH a validade é sempre posterior à emissão; se não conseguir ler uma data com segurança, deixe vazia.',
       'O número do RG (ou da CNH) vai no campo Número da Carteira Nacional de Habilitação. No RG novo (Carteira de Identidade Nacional, CIN) o número do documento é o próprio CPF: use o CPF nesse campo.',
       'Preencha CPF do Cônjuge somente com o CPF do cônjuge (certidão de casamento ou documento do cônjuge); nunca repita o CPF da pessoa cliente.',
