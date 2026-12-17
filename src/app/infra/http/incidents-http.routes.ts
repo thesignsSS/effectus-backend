@@ -90,11 +90,39 @@ export class IncidentsHttpRoutes {
   }
 
   /** Rotas do agente: autenticadas aqui pela chave própria (não é a chave do site). */
+  /** Última vez que o agente de triagem falou com o servidor (memória; zera no deploy). */
+  private lastAgentAt: string | null = null;
+  private lastAgentAction: string | null = null;
+
+  /** Para a sala dos agentes: o que o agente de triagem está fazendo. */
+  async activity(): Promise<{
+    open: number;
+    fresh: number;
+    proposed: number;
+    lastAgentAt: string | null;
+    lastAgentAction: string | null;
+  }> {
+    const items = await this.store.list({ statuses: ['nova', 'investigada', 'correcao_proposta'], limit: 200 });
+    return {
+      open: items.length,
+      fresh: items.filter((item) => item.status === 'nova').length,
+      proposed: items.filter((item) => item.status === 'correcao_proposta').length,
+      lastAgentAt: this.lastAgentAt,
+      lastAgentAction: this.lastAgentAction,
+    };
+  }
+
   async handleAgent(request: IncomingMessage, requestUrl: URL, response: ServerResponse): Promise<void> {
     await this.safely(requestUrl, response, async () => {
       if (!this.isAgentAuthorized(request)) {
         throw new HttpError(401, 'Não autorizado');
       }
+      this.lastAgentAt = new Date().toISOString();
+      this.lastAgentAction = requestUrl.pathname.endsWith('/diagnosis')
+        ? 'escrevendo diagnóstico'
+        : requestUrl.pathname === AGENT_LIST_ROUTE
+          ? 'olhando as falhas novas'
+          : 'investigando uma falha';
       await this.agentRoute(request, requestUrl, response);
     });
   }

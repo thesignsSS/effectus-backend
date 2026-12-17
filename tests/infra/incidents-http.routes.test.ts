@@ -147,4 +147,14 @@ describe('rotas das falhas do sistema', () => {
     expect(derived).not.toContain('chave-do-robo-teste');
     expect(deriveIncidentAgentKey(undefined)).toBeUndefined();
   });
+
+  it('sala dos agentes: conta as falhas abertas e lembra quando o agente passou', async () => {
+    const { routes } = build();
+    expect((await routes.activity()).lastAgentAt).toBeNull();
+    await call(routes, 'GET', '/api/incident-agent/incidents', undefined, 'chave-do-agente');
+    const activity = await routes.activity();
+    expect(activity.lastAgentAt).not.toBeNull();
+    expect(activity.lastAgentAction).toBe('olhando as falhas novas');
+    expect(activity.open).toBeGreaterThanOrEqual(0);
+  });
 });

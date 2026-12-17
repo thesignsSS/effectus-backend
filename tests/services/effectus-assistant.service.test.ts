@@ -110,4 +110,30 @@ describe('assistente com os normativos (RAG)', () => {
 
     await expect(service.answer({ message: 'pergunta qualquer sobre renda', history: [] })).resolves.toMatchObject({ answer: 'ok' });
   });
+
+  it('sala dos agentes: mostra quem está sendo atendido e conta as respostas do dia', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const fetchMock = vi.fn().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve({ ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) });
+          }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const service = new EffectusAssistantService(
+      { apiKey: 'test', model: 'm', baseUrl: 'https://ia.test', policyFilePath: '/nao/existe.md' },
+      logger as never,
+    );
+
+    const pending = service.answer({ message: 'como anexo documento?', history: [], userName: 'Maria Teste' });
+    expect(service.activity().answering).toEqual(['Maria']);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    release(undefined);
+    await pending;
+
+    const activity = service.activity();
+    expect(activity.answering).toEqual([]);
+    expect(activity.answeredToday).toBe(1);
+    expect(activity.lastAnsweredAt).not.toBeNull();
+  });
 });
