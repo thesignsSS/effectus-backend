@@ -18,6 +18,12 @@ export const REGISTRATION_ALERT_FIELD = 'Alertas do Cadastro';
  */
 export const CEP_WITHOUT_VALID_STREET = 'não achei outro para esse endereço';
 
+/**
+ * Fim do aviso de CEP trocado com segurança (um só CEP dos Correios para a rua
+ * no mesmo bairro e cidade, PROP-599): fica registrado, mas não trava o robô.
+ */
+export const CEP_SAFE_SWAP = 'único CEP dessa rua no bairro, não trava o robô';
+
 /** Opções das listas do CAIXA Aqui, para o site sugerir em vez de texto livre. */
 export const CAIXA_FIELD_OPTIONS: Partial<Record<keyof CustomerRegistrationData, readonly string[]>> = {
   'Tipo de Ocupação': ['FORMAL', 'INFORMAL'],
@@ -64,7 +70,12 @@ export function fixOccupationByType(data: Partial<CustomerRegistrationData>): Pa
 /** O que impede mandar ao robô e o operador precisa conferir (entra em "Faltam dados"). */
 export function findConsistencyIssues(data: Partial<CustomerRegistrationData>): string[] {
   const issues: string[] = [];
-  const alert = data[REGISTRATION_ALERT_FIELD]?.trim();
+  // Aviso de troca segura de CEP só informa: o resto dos alertas trava o envio.
+  const alert = (data[REGISTRATION_ALERT_FIELD] ?? '')
+    .split(/\s*;\s*/)
+    .map((item) => item.trim())
+    .filter((item) => item && !item.includes(CEP_SAFE_SWAP))
+    .join('; ');
 
   if (alert) {
     issues.push(`Conferir: ${alert}`);
