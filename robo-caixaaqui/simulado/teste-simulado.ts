@@ -245,6 +245,8 @@ const TIPOS = ['ACESSO', 'ÁREA', 'AVENIDA', 'RUA', 'SÍTIO', 'TRAVESSA', 'FAZEN
 assert.deepEqual(splitStreetType('SITIO SAO JOSE', 'ZONA RURAL', TIPOS), { type: 'SÍTIO', name: 'SAO JOSE' });
 assert.deepEqual(splitStreetType('SÃO JOSÉ', 'ZONA RURAL', TIPOS), { type: 'SÍTIO', name: 'SÃO JOSÉ' });
 assert.deepEqual(splitStreetType('AV. BRASIL', 'CENTRO', TIPOS), { type: 'AVENIDA', name: 'BRASIL' });
+// Conta de água: "TR" é travessa (PROP-603).
+assert.deepEqual(splitStreetType('TR FULANO DE TAL', 'CENTRO', TIPOS), { type: 'TRAVESSA', name: 'FULANO DE TAL' });
 assert.deepEqual(splitStreetType('R SANTOS DUMONT', 'ALDEOTA', TIPOS), { type: 'RUA', name: 'SANTOS DUMONT' });
 assert.deepEqual(splitStreetType('A ESPERANCA', 'CENTRO', TIPOS), { type: 'RUA', name: 'A ESPERANCA' });
 assert.deepEqual(splitStreetType('JOSE DE ALENCAR', 'CENTRO', TIPOS), { type: 'RUA', name: 'JOSE DE ALENCAR' });
