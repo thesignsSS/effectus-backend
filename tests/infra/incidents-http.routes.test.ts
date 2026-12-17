@@ -30,6 +30,7 @@ function build() {
     getById: vi.fn(async (id: string) => (id === 'inc-1' ? INCIDENT : null)),
   };
   const scan = vi.fn(async () => ({ fresh: 2, errors: 0 }));
+  const notifyProposal = vi.fn(async () => undefined);
   const caixa = {
     getForProposal: vi.fn(async () => null),
     getScreenshot: vi.fn(async () => null),
@@ -44,9 +45,9 @@ function build() {
     scan,
     { getById: vi.fn(async (id: string) => profiles[id] ?? null) } as never,
     { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
-    { agentApiKey: 'chave-do-agente', caixa: caixa as never },
+    { agentApiKey: 'chave-do-agente', caixa: caixa as never, notifyProposal },
   );
-  return { routes, store, scan, caixa };
+  return { routes, store, scan, caixa, notifyProposal };
 }
 
 async function call(routes: IncidentsHttpRoutes, method: string, path: string, body?: unknown, agentKey?: string) {
@@ -118,7 +119,7 @@ describe('rotas das falhas do sistema', () => {
     });
 
     it('escreve diagnóstico e sugestão, mas não fecha a falha', async () => {
-      const { routes, store } = build();
+      const { routes, store, notifyProposal } = build();
       const ok = await call(
         routes,
         'POST',
@@ -133,6 +134,7 @@ describe('rotas das falhas do sistema', () => {
         prUrl: 'https://github.com/org/repo/pull/1',
         suggestion: { person: 0, fields: { 'Nome da Mãe': 'MARIA TESTE' }, reason: 'RG' },
       });
+      expect(notifyProposal).toHaveBeenCalledTimes(1);
       const closing = await call(routes, 'POST', '/api/incident-agent/incidents/inc-1/diagnosis', { status: 'resolvida', diagnosis: 'x' }, 'chave-do-agente');
       expect(closing.status).toBe(400);
     });

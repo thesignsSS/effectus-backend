@@ -63,7 +63,12 @@ export class IncidentsHttpRoutes {
     private readonly scan: () => Promise<{ fresh: number; errors: number; lastError?: string }>,
     private readonly profileStore: ProfileStore,
     private readonly logger: Logger,
-    private readonly agent: { agentApiKey?: string; caixa?: IncidentCaixaAccess } = {},
+    private readonly agent: {
+      agentApiKey?: string;
+      caixa?: IncidentCaixaAccess;
+      /** Sino para os admins quando o agente propõe correção (PR ou sugestão). */
+      notifyProposal?: (incident: SystemIncident) => Promise<unknown>;
+    } = {},
   ) {}
 
   isSiteRoute(pathname: string): boolean {
@@ -225,6 +230,11 @@ export class IncidentsHttpRoutes {
           : {}),
         ...(body.suggestion !== undefined ? { suggestion: parseSuggestion(body.suggestion) } : {}),
       });
+      if (status === 'correcao_proposta' && incident.status !== 'correcao_proposta' && this.agent.notifyProposal) {
+        await this.agent.notifyProposal(updated).catch((error: unknown) =>
+          this.logger.warn('Falhas: aviso da correção proposta não foi enviado', { error: String(error) }),
+        );
+      }
       sendJson(response, 200, { ok: true, item: serialize(updated) });
       return;
     }
