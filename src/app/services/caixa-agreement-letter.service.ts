@@ -1,4 +1,5 @@
 import { NOT_ATTACHED } from '../domain/constants/document-checklist.js';
+import { classifyIncomeDocument } from '../domain/constants/income-validation-documents.js';
 import { Document } from '../domain/entities/document.entity.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import type { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
@@ -151,6 +152,35 @@ export class CaixaAgreementLetterService {
     }
   }
 
+  /** Documentos sem tipo pelo nome que, lidos, são a carta de cancelamento. */
+  private async findLettersByContent<T extends ProposalDocument>(documents: T[]): Promise<T[]> {
+    const found: T[] = [];
+
+    for (const document of documents) {
+      const name = document.displayName || document.originalFilename;
+
+      // RG, contracheque, conta...: o nome já diz o que é, não é a carta.
+      if (classifyIncomeDocument(name) !== 'outro') {
+        continue;
+      }
+
+      try {
+        const buffer = await this.storageService.download(document.storageLocation);
+
+        if ((await this.classify({ originalFilename: document.originalFilename, buffer })) === 'letter') {
+          found.push(document);
+        }
+      } catch (error) {
+        this.logger.warn('Carta de cancelamento: não consegui ler o documento', {
+          filename: name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    return found;
+  }
+
   /**
    * É a carta? 1) nome com "carta"/"cancel"; 2) texto lido (PDF/OCR) da carta;
    * 3) a IA olha o documento (foto de carta escrita à mão, letra ruim).
@@ -271,9 +301,15 @@ export class CaixaAgreementLetterService {
       }
 
       // Só os documentos da proposta: os recebidos por e-mail são respostas da agência.
-      const letters = proposal.documents.filter(
+      let letters = proposal.documents.filter(
         (document) => isAgreementLetter(document) || extraLetterLocations.includes(document.storageLocation),
       );
+
+      // Nome sem "carta": lê os documentos sem tipo pelo nome (ex.: "WhatsApp Image…")
+      // e reconhece a carta pelo texto, que é quase sempre o mesmo.
+      if (letters.length === 0) {
+        letters = await this.findLettersByContent(proposal.documents);
+      }
 
       if (letters.length === 0) {
         await this.markPending(proposalId, adminUserId, proposal, buildPendingReason(documentIssues, true));
@@ -447,8 +483,16 @@ export function looksLikeAgreementLetter(text: string): boolean {
   const plain = text
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .toUpperCase();
-  return /CANCEL/.test(plain) && /CONVENIO|CORRESPONDENTE|CAIXA AQUI|ATENDIMENTO|AVALIACAO DE RISCO/.test(plain);
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+  // Modelo de sempre: "autorizo o cancelamento da minha avaliação ativa para que possa fazer uma nova".
+  // Escrito à mão o OCR erra letras: aceita "CANCCLAMENTO", "AUALIACAO"...
+  const standard =
+    /A[VU]ALIA\w{0,4} ATI[VU]A|FAZER UMA NO[VU]A/.test(plain) && /AUTORIZ|C\w{1,3}C\w{0,2}LAMENTO|CANCEL/.test(plain);
+  return (
+    standard ||
+    (/CANCEL/.test(plain) && /CONVENIO|CORRESPONDENTE|CAIXA AQUI|ATENDIMENTO|AVALIACAO DE RISCO|AVALIACAO ATIVA/.test(plain))
+  );
 }
 
 function formatDate(value: string): string {
