@@ -1,3 +1,4 @@
+import { CEP_WITHOUT_VALID_STREET, REGISTRATION_ALERT_FIELD } from './caixa-consistency.js';
 import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
 import {
   CAIXA_FORMAL_INCOME_FIELDS,
@@ -72,6 +73,17 @@ export function findDocumentIssues(
         `Comprovante de endereço de ${String(month).padStart(2, '0')}/${year}: tem mais de ${RESIDENCE_PROOF_MAX_DAYS} dias, mande um mais recente.`,
       );
     }
+  }
+
+  // Regra do escritório: procurou CEP válido para a rua do comprovante e não achou
+  // → pede um comprovante de endereço com CEP válido.
+  const alerts = (data as Record<string, string | undefined>)[REGISTRATION_ALERT_FIELD] ?? '';
+  if (attached('comprovante_residencia') && alerts.includes(CEP_WITHOUT_VALID_STREET)) {
+    const cep = (data.CEP ?? '').replace(/\D/g, '');
+    const shown = cep.length === 8 ? ` ${cep.slice(0, 5)}-${cep.slice(5)}` : '';
+    issues.push(
+      `Comprovante de endereço: o CEP${shown} não existe nos Correios e não achei CEP válido para a rua do comprovante. Mande um comprovante de endereço com o CEP válido da rua.`,
+    );
   }
 
   if (!isWithoutIncome(data)) {

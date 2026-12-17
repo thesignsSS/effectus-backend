@@ -1,3 +1,4 @@
+import { CEP_WITHOUT_VALID_STREET } from '../../domain/constants/caixa-consistency.js';
 // Cópia do robô (robo-caixaaqui/src/cep-correios.ts) + conferência da Effectus no fim do arquivo.
 /**
  * CEP que o CAIXA Aqui não conhece ("CEP não localizado"): procura na base dos
@@ -284,6 +285,6 @@ export async function checkRegistrationCep(address: CepAddress, fetcher: Fetcher
   }
 
   return {
-    alert: `o CEP ${shown} não existe nos Correios e não achei outro para esse endereço. Confira o comprovante, corrija o CEP e apague este alerta`,
+    alert: `o CEP ${shown} não existe nos Correios e ${CEP_WITHOUT_VALID_STREET}. Confira o comprovante, corrija o CEP e apague este alerta`,
   };
 }

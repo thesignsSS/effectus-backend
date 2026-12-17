@@ -69,6 +69,17 @@ describe('documentos que faltam ou estão vencidos', () => {
     ]);
   });
 
+  it('CEP sem nenhum CEP válido para a rua: pede comprovante com CEP válido', () => {
+    const kinds = ['identidade', 'comprovante_residencia', 'contracheque', 'certidao'];
+    const semCep = { ...OK, CEP: '61880000', 'Alertas do Cadastro': 'o CEP 61880-000 não existe nos Correios e não achei outro para esse endereço. Confira o comprovante, corrija o CEP e apague este alerta' };
+    expect(findDocumentIssues(semCep, { hasCivilCertificate: true, documentsRead: 4, now: NOW, attachedKinds: kinds })).toEqual([
+      'Comprovante de endereço: o CEP 61880-000 não existe nos Correios e não achei CEP válido para a rua do comprovante. Mande um comprovante de endereço com o CEP válido da rua.',
+    ]);
+    // CEP trocado por um da rua (alerta diferente) ou alerta apagado: sem pendência.
+    const trocado = { ...OK, 'Alertas do Cadastro': 'o CEP 60533-671 do comprovante não existe nos Correios: troquei pelo 60533-674. Confira e apague este alerta' };
+    expect(findDocumentIssues(trocado, { hasCivilCertificate: true, documentsRead: 4, now: NOW, attachedKinds: kinds })).toEqual([]);
+  });
+
   it('renda informal (declarada) e sem renda não pedem comprovante de renda anexado', () => {
     const informal = { ...OK, 'Característica da Renda': '', 'Tipo de Fonte': '', 'Documento de Comprovante de Renda': '', 'Atividade da Renda Informal': 'CONFEITEIRO(A)' };
     const kinds = ['identidade', 'comprovante_residencia'];
