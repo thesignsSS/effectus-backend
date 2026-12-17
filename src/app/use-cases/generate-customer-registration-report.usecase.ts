@@ -86,7 +86,8 @@ export class GenerateCustomerRegistrationReportUseCase {
       return { data };
     }
 
-    const plainName = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    // Sublinhado e pontuação viram espaço: "Conta_Agua" e "737_MENSAL" também são reconhecidos.
+    const plainName = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[_\W]+/g, ' ').toUpperCase();
     const identity = /\b(RG|CNH|CIN|IDENTIDADE|HABILITA|FILIA|REGISTRO GERAL|DOCUMENTO)\b/;
     const notIdentity = /\b(CONTA|FATURA|COMPROVANTE|EXTRATO|CONTRACHEQUE|HOLERITE|MENSAL|ESPELHO|SIMULA|DADOS_FORMULARIO)\b/;
     const candidates = session.documentReadings
@@ -99,6 +100,8 @@ export class GenerateCustomerRegistrationReportUseCase {
         if (/FILIA/.test(text)) score += 3;
         if (identity.test(text)) score += 1;
         if (notIdentity.test(name)) score -= 5;
+        // Foto (RG/CNH fotografado) antes de PDF.
+        if (/^(JPE?G|PNG|WEBP|HEIC)$/i.test(reading.extension ?? '')) score += 1;
         return { reading, score };
       })
       .filter(({ score }) => score >= 0)

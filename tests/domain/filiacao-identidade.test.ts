@@ -20,7 +20,11 @@ const session = {
   brokerName: 'CORRETOR',
   additionalMessages: [],
   documentReadings: [
-    { filename: 'conta.pdf', originalName: 'Conta_Agua.pdf', extension: 'pdf', text: 'CONTA DE AGUA VENCIMENTO 07/12/2026', receivedAt: '', visionInputs: [] },
+    // Como na PROP-602: PDFs com páginas em imagem e nome com sublinhado vêm antes da foto do RG.
+    { filename: 'conta.pdf', originalName: 'Conta_Agua_11-2026.pdf', extension: 'pdf', text: 'CONTA DE AGUA VENCIMENTO 07/12/2026', receivedAt: '', visionInputs: [image] },
+    { filename: 'cc1.pdf', originalName: '737_MENSAL_102026.pdf', extension: 'pdf', text: 'DEMONSTRATIVO', receivedAt: '', visionInputs: [image] },
+    { filename: 'cc2.pdf', originalName: '737_MENSAL_112026.pdf', extension: 'pdf', text: 'DEMONSTRATIVO', receivedAt: '', visionInputs: [image] },
+    { filename: 'form.txt', originalName: 'dados_formulario_fulano.txt', extension: 'txt', text: 'Dados do formulário', receivedAt: '', visionInputs: [] },
     { filename: 'foto1.jpeg', originalName: 'WhatsApp Image 1.jpeg', extension: 'jpeg', text: '', receivedAt: '', visionInputs: [image] },
   ],
 };
