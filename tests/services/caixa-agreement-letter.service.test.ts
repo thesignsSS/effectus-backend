@@ -243,6 +243,49 @@ describe('documentos que faltam: pendência para o corretor', () => {
   });
 });
 
+describe('carta sem "carta" no nome: reconhece pelo texto de sempre', () => {
+  // Texto fictício no modelo que os clientes escrevem à mão.
+  const handwritten =
+    'EU, MARIA FICTICIA DA SILVA, CPF: 000.000.000-00 AUTORIZO O CANCCLAMENTO DA MINHA AUALIACAO ATIUA PARA QUE POSSA FAZER UMA NOUA. DATA: 01.01.2026 ASS.: Maria';
+
+  it('reconhece o modelo, mesmo com erros do OCR', () => {
+    expect(looksLikeAgreementLetter(handwritten)).toBe(true);
+    expect(looksLikeAgreementLetter('Eu autorizo o cancelamento da minha avaliação ativa para que possa fazer uma nova.')).toBe(true);
+    expect(looksLikeAgreementLetter('CONTRACHEQUE Total de vencimentos 3.000,00')).toBe(false);
+  });
+
+  it('bloqueado: acha a carta numa foto sem nome e manda para a agência com os documentos pendentes', async () => {
+    const { service, email, proposalStore, reader } = setup({
+      documents: [doc('d1', 'RG.pdf'), doc('d2', 'WhatsApp Image 2026-01-01.jpeg')],
+      readText: handwritten,
+    });
+    const info = await service.sendForProposal('p1', [], ['Comprovante de endereço: não está nos anexos.']);
+
+    // Só a foto sem tipo pelo nome é lida; o RG não.
+    expect(reader.execute).toHaveBeenCalledTimes(1);
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(email.send.mock.calls[0][0].attachments.map((a: { filename: string }) => a.filename)).toEqual([
+      'WhatsApp Image 2026-01-01.jpeg',
+    ]);
+    expect(proposalStore.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'pendente', pendingReason: expect.not.stringContaining('Carta de cancelamento:') }),
+    );
+    expect(info).toContain('Carta de cancelamento enviada');
+  });
+
+  it('a foto não é a carta: pede a carta junto com os documentos', async () => {
+    const { service, email, proposalStore } = setup({
+      documents: [doc('d2', 'WhatsApp Image 2026-01-01.jpeg')],
+      readText: 'CONTA DE ENERGIA consumo 150 kWh unidade consumidora',
+      aiSays: false,
+    });
+    await service.sendForProposal('p1', [], ['Comprovante de endereço: não está nos anexos.']);
+
+    expect(email.send).not.toHaveBeenCalled();
+    expect(proposalStore.update.mock.calls[0][0].pendingReason).toContain('Anexe na proposta a carta de cancelamento');
+  });
+});
+
 describe('carta anexada pelo corretor', () => {
   const waiting = { scope: null, createdAt: '2026-12-09T10:00:00Z', message: MISSING_LETTER_PENDING_REASON };
   const added = (name: string) => [{ storageLocation: `pasta/${name}`, originalFilename: name, buffer: Buffer.from('x') }];
