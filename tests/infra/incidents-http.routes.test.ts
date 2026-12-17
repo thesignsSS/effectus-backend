@@ -139,4 +139,12 @@ describe('rotas das falhas do sistema', () => {
       expect(closing.status).toBe(400);
     });
   });
+
+  it('chave derivada da chave do robô é estável e diferente dela', async () => {
+    const { deriveIncidentAgentKey } = await import('../../src/app/infra/http/incidents-http.routes.js');
+    const derived = deriveIncidentAgentKey('chave-do-robo-teste');
+    expect(derived).toBe(deriveIncidentAgentKey('chave-do-robo-teste'));
+    expect(derived).not.toContain('chave-do-robo-teste');
+    expect(deriveIncidentAgentKey(undefined)).toBeUndefined();
+  });
 });
