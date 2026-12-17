@@ -39,6 +39,8 @@ export interface Env {
   openRouterBaseUrl: string;
   caixaRobotEnabled: boolean;
   caixaRobotApiKey?: string;
+  /** Chave do agente de triagem de falhas (só lê falhas e escreve diagnóstico). */
+  incidentAgentApiKey?: string;
   caixaDefaultAgencyUf?: string;
   caixaDefaultAgencyCity?: string;
   caixaDefaultAgencyCode?: string;
@@ -92,6 +94,7 @@ export const env: Env = {
   caixaRobotEnabled:
     (process.env.CAIXA_ROBOT_ENABLED ?? 'false').toLowerCase() === 'true',
   caixaRobotApiKey: process.env.CAIXA_ROBOT_API_KEY,
+  incidentAgentApiKey: process.env.INCIDENT_AGENT_API_KEY,
   caixaDefaultAgencyUf: process.env.CAIXA_DEFAULT_AGENCY_UF,
   caixaDefaultAgencyCity: process.env.CAIXA_DEFAULT_AGENCY_CITY,
   caixaDefaultAgencyCode: process.env.CAIXA_DEFAULT_AGENCY_CODE,

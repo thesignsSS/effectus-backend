@@ -273,7 +273,20 @@ export function buildApp(): WhatsAppController {
   );
   incidentMonitor.start();
   caixaRegistrationRoutes.setIncidents(
-    new IncidentsHttpRoutes(incidentStore, () => incidentMonitor.scan(), profileStore, logger),
+    new IncidentsHttpRoutes(incidentStore, () => incidentMonitor.scan(), profileStore, logger, {
+      agentApiKey: env.incidentAgentApiKey,
+      caixa: caixaRegistrationService,
+      notifyProposal: (incident) =>
+        notificationService.notifyAdminsAboutIncident({
+          ...incident,
+          title: `correção proposta — ${incident.title}`,
+          message: incident.suggestion
+            ? `Sugestão para aplicar: ${incident.suggestion.reason}`
+            : incident.prUrl
+              ? 'PR aberto com a correção, esperando merge.'
+              : incident.diagnosis ?? '',
+        }),
+    }),
   );
   const normativoKnowledge = new NormativoKnowledgeService(
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),

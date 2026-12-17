@@ -17,6 +17,7 @@ const INCIDENT = {
   lastSeenAt: '2026-12-16T10:00:00Z',
   diagnosis: null,
   prUrl: null,
+  suggestion: { person: 0, fields: { 'Nome da Mãe': 'MARIA TESTE' }, reason: 'Está na identidade' },
   resolvedAt: null,
   resolvedBy: null,
 };
@@ -26,8 +27,15 @@ function build() {
     list: vi.fn(async () => [INCIDENT]),
     update: vi.fn(async (_id: string, patch: Record<string, unknown>) => ({ ...INCIDENT, ...patch })),
     record: vi.fn(),
+    getById: vi.fn(async (id: string) => (id === 'inc-1' ? INCIDENT : null)),
   };
-  const scan = vi.fn(async () => 2);
+  const scan = vi.fn(async () => ({ fresh: 2, errors: 0 }));
+  const notifyProposal = vi.fn(async () => undefined);
+  const caixa = {
+    getForProposal: vi.fn(async () => null),
+    getScreenshot: vi.fn(async () => null),
+    updateData: vi.fn(async () => ({})),
+  };
   const profiles: Record<string, { isActive: boolean; isAdmin: boolean }> = {
     admin: { isActive: true, isAdmin: true },
     corretor: { isActive: true, isAdmin: false },
@@ -37,14 +45,18 @@ function build() {
     scan,
     { getById: vi.fn(async (id: string) => profiles[id] ?? null) } as never,
     { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    { agentApiKey: 'chave-do-agente', caixa: caixa as never, notifyProposal },
   );
-  return { routes, store, scan };
+  return { routes, store, scan, caixa, notifyProposal };
 }
 
-async function call(routes: IncidentsHttpRoutes, method: string, path: string, body?: unknown) {
+async function call(routes: IncidentsHttpRoutes, method: string, path: string, body?: unknown, agentKey?: string) {
   let status = 0;
   let text = '';
-  const request = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), { method }) as unknown as IncomingMessage;
+  const request = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
+    method,
+    headers: agentKey ? { 'x-agent-key': agentKey } : {},
+  }) as unknown as IncomingMessage;
   const response = {
     writeHead: (code: number) => {
       status = code;
@@ -54,7 +66,8 @@ async function call(routes: IncidentsHttpRoutes, method: string, path: string, b
       text = chunk ?? '';
     },
   } as unknown as ServerResponse;
-  await routes.handle(request, new URL(`http://x${path}`), response);
+  const url = new URL(`http://x${path}`);
+  await (routes.isAgentRoute(url.pathname) ? routes.handleAgent(request, url, response) : routes.handle(request, url, response));
   return { status, json: JSON.parse(text) };
 }
 
@@ -83,7 +96,47 @@ describe('rotas das falhas do sistema', () => {
 
   it('roda o monitor na hora', async () => {
     const { routes, scan } = build();
-    expect((await call(routes, 'POST', '/api/incidents/scan', { userId: 'admin' })).json).toEqual({ ok: true, fresh: 2 });
+    expect((await call(routes, 'POST', '/api/incidents/scan', { userId: 'admin' })).json).toEqual({ ok: true, fresh: 2, errors: 0 });
     expect(scan).toHaveBeenCalled();
+  });
+
+  it('aplicar sugestão só salva os dados (não manda ao robô) e fecha a falha', async () => {
+    const { routes, caixa, store } = build();
+    const result = await call(routes, 'POST', '/api/incidents/inc-1/apply', { userId: 'admin' });
+    expect(result.status).toBe(200);
+    expect(caixa.updateData).toHaveBeenCalledWith({ proposalId: 'p1', data: { 'Nome da Mãe': 'MARIA TESTE' }, sendToRobot: false, person: 0 });
+    expect(store.update).toHaveBeenCalledWith('inc-1', expect.objectContaining({ status: 'resolvida', resolvedBy: 'admin' }));
+    expect((await call(routes, 'POST', '/api/incidents/inc-1/apply', { userId: 'corretor' })).status).toBe(403);
+  });
+
+  describe('agente de triagem', () => {
+    it('precisa da chave própria', async () => {
+      const { routes } = build();
+      expect((await call(routes, 'GET', '/api/incident-agent/incidents')).status).toBe(401);
+      expect((await call(routes, 'GET', '/api/incident-agent/incidents', undefined, 'errada')).status).toBe(401);
+      const ok = await call(routes, 'GET', '/api/incident-agent/incidents', undefined, 'chave-do-agente');
+      expect(ok.status).toBe(200);
+    });
+
+    it('escreve diagnóstico e sugestão, mas não fecha a falha', async () => {
+      const { routes, store, notifyProposal } = build();
+      const ok = await call(
+        routes,
+        'POST',
+        '/api/incident-agent/incidents/inc-1/diagnosis',
+        { status: 'correcao_proposta', diagnosis: 'Mãe na identidade', prUrl: 'https://github.com/org/repo/pull/1', suggestion: { fields: { 'Nome da Mãe': 'MARIA TESTE' }, reason: 'RG' } },
+        'chave-do-agente',
+      );
+      expect(ok.status).toBe(200);
+      expect(store.update).toHaveBeenCalledWith('inc-1', {
+        status: 'correcao_proposta',
+        diagnosis: 'Mãe na identidade',
+        prUrl: 'https://github.com/org/repo/pull/1',
+        suggestion: { person: 0, fields: { 'Nome da Mãe': 'MARIA TESTE' }, reason: 'RG' },
+      });
+      expect(notifyProposal).toHaveBeenCalledTimes(1);
+      const closing = await call(routes, 'POST', '/api/incident-agent/incidents/inc-1/diagnosis', { status: 'resolvida', diagnosis: 'x' }, 'chave-do-agente');
+      expect(closing.status).toBe(400);
+    });
   });
 });

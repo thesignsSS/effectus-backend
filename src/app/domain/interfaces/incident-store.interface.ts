@@ -5,6 +5,14 @@ export type IncidentKind = (typeof INCIDENT_KINDS)[number];
 export const INCIDENT_STATUSES = ['nova', 'investigada', 'correcao_proposta', 'resolvida', 'ignorada'] as const;
 export type IncidentStatus = (typeof INCIDENT_STATUSES)[number];
 
+/** Correção de dado sugerida pelo agente: o admin aplica com um clique (só salva, não manda ao robô). */
+export interface IncidentSuggestion {
+  /** 0 = proponente principal; 1, 2... = cônjuge / 2º proponente. */
+  person: number;
+  fields: Record<string, string>;
+  reason: string;
+}
+
 export interface SystemIncident {
   id: string;
   fingerprint: string;
@@ -19,6 +27,7 @@ export interface SystemIncident {
   lastSeenAt: string;
   diagnosis: string | null;
   prUrl: string | null;
+  suggestion: IncidentSuggestion | null;
   resolvedAt: string | null;
   resolvedBy: string | null;
 }
@@ -42,11 +51,13 @@ export interface IncidentPatch {
   status?: IncidentStatus;
   diagnosis?: string | null;
   prUrl?: string | null;
+  suggestion?: IncidentSuggestion | null;
   resolvedBy?: string | null;
 }
 
 export interface IncidentStore {
   record(occurrence: IncidentOccurrence): Promise<{ incident: SystemIncident; outcome: IncidentRecordOutcome }>;
   list(filter: { statuses?: IncidentStatus[]; limit: number }): Promise<SystemIncident[]>;
+  getById(id: string): Promise<SystemIncident | null>;
   update(id: string, patch: IncidentPatch): Promise<SystemIncident>;
 }

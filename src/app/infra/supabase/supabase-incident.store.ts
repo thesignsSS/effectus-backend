@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   IncidentOccurrence,
+  IncidentSuggestion,
   IncidentPatch,
   IncidentRecordOutcome,
   IncidentStatus,
@@ -25,6 +26,7 @@ type Row = {
   last_seen_at: string;
   diagnosis: string | null;
   pr_url: string | null;
+  suggestion?: IncidentSuggestion | null;
   resolved_at: string | null;
   resolved_by: string | null;
 };
@@ -43,6 +45,7 @@ const map = (row: Row): SystemIncident => ({
   lastSeenAt: row.last_seen_at,
   diagnosis: row.diagnosis,
   prUrl: row.pr_url,
+  suggestion: row.suggestion ?? null,
   resolvedAt: row.resolved_at,
   resolvedBy: row.resolved_by,
 });
@@ -146,6 +149,7 @@ export class SupabaseIncidentStore implements IncidentStore {
     }
     if (patch.diagnosis !== undefined) row.diagnosis = patch.diagnosis;
     if (patch.prUrl !== undefined) row.pr_url = patch.prUrl;
+    if (patch.suggestion !== undefined) row.suggestion = patch.suggestion;
 
     const { data, error } = await this.client.from(TABLE).update(row).eq('id', id).select('*').maybeSingle();
 
@@ -157,6 +161,16 @@ export class SupabaseIncidentStore implements IncidentStore {
     }
 
     return map(data as Row);
+  }
+
+  async getById(id: string): Promise<SystemIncident | null> {
+    const { data, error } = await this.client.from(TABLE).select('*').eq('id', id).maybeSingle();
+
+    if (error) {
+      throw new Error(`Supabase system_incidents select failed: ${error.message}`);
+    }
+
+    return data ? map(data as Row) : null;
   }
 
   private async getByFingerprint(fingerprint: string): Promise<Row | null> {

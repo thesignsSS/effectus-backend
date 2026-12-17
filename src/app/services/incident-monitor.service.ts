@@ -94,10 +94,12 @@ export class IncidentMonitorService {
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Uma passada. Devolve quantas falhas novas (ou reabertas) achou. */
-  async scan(): Promise<number> {
-    if (this.scanning) return 0;
+  /** Uma passada: falhas novas (ou reabertas) e quantas não consegui registrar. */
+  async scan(): Promise<{ fresh: number; errors: number; lastError?: string }> {
+    if (this.scanning) return { fresh: 0, errors: 0 };
     this.scanning = true;
+    let errors = 0;
+    let lastError: string | undefined;
 
     try {
       const occurrences = await this.collect();
@@ -113,19 +115,17 @@ export class IncidentMonitorService {
             );
           }
         } catch (error) {
-          this.logger.error('Falhas: não consegui registrar', {
-            fingerprint: occurrence.fingerprint,
-            error: error instanceof Error ? error.message : String(error),
-          });
+          errors += 1;
+          lastError = error instanceof Error ? error.message : String(error);
+          this.logger.error('Falhas: não consegui registrar', { fingerprint: occurrence.fingerprint, error: lastError });
         }
       }
 
-      return fresh;
+      return { fresh, errors, lastError };
     } catch (error) {
-      this.logger.error('Falhas: monitor não conseguiu olhar o sistema', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return 0;
+      lastError = error instanceof Error ? error.message : String(error);
+      this.logger.error('Falhas: monitor não conseguiu olhar o sistema', { error: lastError });
+      return { fresh: 0, errors: errors + 1, lastError };
     } finally {
       this.scanning = false;
     }
