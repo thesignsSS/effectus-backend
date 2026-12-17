@@ -1,16 +1,17 @@
 @echo off
-rem Faz o robo abrir sozinho quando este usuario entra no Windows.
-rem Cria um atalho para o iniciar-robo.bat na pasta "Inicializar" do Windows.
+rem Faz o robo abrir sozinho, sem janela, quando este usuario entra no Windows.
+rem Cria um atalho para o iniciar-robo-oculto.vbs na pasta "Inicializar" do Windows.
 cd /d "%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$atalho = Join-Path ([Environment]::GetFolderPath('Startup')) 'Robo CAIXA Aqui.lnk';" ^
   "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($atalho);" ^
-  "$s.TargetPath = Join-Path (Get-Location) 'iniciar-robo.bat';" ^
+  "$s.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe';" ^
+  "$s.Arguments = '\"' + (Join-Path (Get-Location) 'iniciar-robo-oculto.vbs') + '\"';" ^
   "$s.WorkingDirectory = (Get-Location).Path;" ^
-  "$s.WindowStyle = 7;" ^
   "$s.Save();" ^
   "Write-Host ('Pronto. Atalho criado em: ' + $atalho)"
 echo.
-echo Na proxima vez que entrar no Windows o robo abre sozinho.
-echo Para desfazer, use remover-inicio-automatico.bat
+echo Na proxima vez que entrar no Windows o robo abre sozinho, sem janela.
+echo Para ver o que ele esta fazendo: ver-log-robo.bat. Para desligar: parar-robo.bat.
+echo Para desfazer o inicio automatico, use remover-inicio-automatico.bat
 pause
