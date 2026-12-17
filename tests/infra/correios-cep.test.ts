@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { findConsistencyIssues } from '../../src/app/domain/constants/caixa-consistency.js';
 import { checkRegistrationCep } from '../../src/app/infra/http/correios-cep.js';
 
 // Respostas reais do ViaCEP (15/12/2026), resumidas.
@@ -16,6 +17,21 @@ describe('conferência do CEP nos Correios', () => {
     );
     expect(result.cep).toBe('60873565');
     expect(result.alert).toMatch(/o CEP 60873-640 do comprovante não existe nos Correios: troquei pelo 60873-565/);
+  });
+
+  it('troca segura (único CEP da rua no bairro) não trava o robô; em outro bairro, trava (PROP-599)', async () => {
+    const rua = [{ cep: '60351-840', logradouro: 'Rua Fulana de Tal', complemento: '', bairro: 'Bairro Novo', localidade: 'Fortaleza', uf: 'CE' }];
+    const endereco = { cep: '60351040', street: 'FULANA DE TAL', number: '3836', district: 'BAIRRO NOVO', city: 'FORTALEZA', uf: 'CE' };
+    const fetcher = async (url: string) => (/\/60351040\//.test(url) ? { erro: 'true' } : /FULANA/.test(url) ? rua : []);
+    const segura = await checkRegistrationCep(endereco, fetcher);
+    expect(segura.cep).toBe('60351840');
+    expect(segura.alert).toContain('não trava o robô');
+    expect(findConsistencyIssues({ 'Alertas do Cadastro': segura.alert })).toEqual([]);
+
+    const outroBairro = await checkRegistrationCep({ ...endereco, district: 'OUTRO LUGAR' }, fetcher);
+    expect(outroBairro.cep).toBe('60351840');
+    expect(outroBairro.alert).toContain('Confira e apague este alerta');
+    expect(findConsistencyIssues({ 'Alertas do Cadastro': `${segura.alert}; ${outroBairro.alert}` })).toEqual([`Conferir: ${outroBairro.alert}`]);
   });
 
   it('CEP que existe: nada a conferir', async () => {

@@ -1,4 +1,4 @@
-import { CEP_WITHOUT_VALID_STREET } from '../../domain/constants/caixa-consistency.js';
+import { CEP_SAFE_SWAP, CEP_WITHOUT_VALID_STREET } from '../../domain/constants/caixa-consistency.js';
 // Cópia do robô (robo-caixaaqui/src/cep-correios.ts) + conferência da Effectus no fim do arquivo.
 /**
  * CEP que o CAIXA Aqui não conhece ("CEP não localizado"): procura na base dos
@@ -32,7 +32,7 @@ export type ViaCepEntry = {
   uf: string;
 };
 
-export type CepCandidate = { cep: string; street: string; district: string; range: string; score: number; sameEstate?: boolean };
+export type CepCandidate = { cep: string; street: string; district: string; range: string; score: number; sameEstate?: boolean; sameDistrict?: boolean };
 
 type Fetcher = (url: string) => Promise<unknown>;
 
@@ -171,7 +171,7 @@ export function rankCandidates(address: CepAddress, entries: ViaCepEntry[]): Cep
     if (original) score -= Math.min(9, Math.abs(Number(cep) - Number(original)) / 1000);
 
     seen.add(cep);
-    ranked.push({ cep, street: entry.logradouro, district: entry.bairro, range, score, sameEstate });
+    ranked.push({ cep, street: entry.logradouro, district: entry.bairro, range, score, sameEstate, sameDistrict });
   }
 
   // Achou a rua no conjunto certo: as de outros lugares não entram nem como reserva.
@@ -272,9 +272,13 @@ export async function checkRegistrationCep(address: CepAddress, fetcher: Fetcher
     `${formatCep(item.cep)} (${item.street}${item.range ? ` ${item.range.replace(/^\(|\)$/g, '')}` : ''}, ${item.district})`;
 
   if (best && (best.sameEstate || best.score >= 50 || candidates.length === 1)) {
+    // Seguro: é o único CEP dos Correios para essa rua no mesmo bairro (a cidade já é a mesma).
+    const safe = best.sameDistrict === true && candidates.filter((item) => item.sameDistrict).length === 1;
     return {
       cep: best.cep,
-      alert: `o CEP ${shown} do comprovante não existe nos Correios: troquei pelo ${describe(best)}. Confira e apague este alerta`,
+      alert: safe
+        ? `o CEP ${shown} do comprovante não existe nos Correios: troquei pelo ${describe(best)}, ${CEP_SAFE_SWAP}`
+        : `o CEP ${shown} do comprovante não existe nos Correios: troquei pelo ${describe(best)}. Confira e apague este alerta`,
     };
   }
 
