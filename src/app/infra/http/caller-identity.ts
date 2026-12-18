@@ -30,6 +30,19 @@ export class IdentityMismatchError extends Error {
   }
 }
 
+/** Endereço de quem chamou (atrás do Traefik vem em x-forwarded-for). */
+export function clientIp(request: IncomingMessage): string {
+  const forwarded = request.headers['x-forwarded-for'];
+  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
+  return first || request.socket?.remoteAddress || 'desconhecido';
+}
+
+/** Quem quer saber das recusas (vigia de segurança). */
+export type CallerListener = {
+  onImpersonation(input: { tokenUserId: string; claimedUserId?: string; route: string; field: string }): Promise<void>;
+  onInvalidToken(input: { ip: string; route: string }): Promise<void>;
+};
+
 export type TokenVerifier = (token: string) => Promise<string | null>;
 
 export type CallerCheck =
@@ -39,6 +52,12 @@ export type CallerCheck =
   | { status: 'mismatch'; userId: string; field: string };
 
 const verifiedCallers = new WeakMap<IncomingMessage, string>();
+let bodyMismatchListener: ((input: { tokenUserId: string; claimedUserId: string; route: string; field: string }) => void) | null = null;
+
+/** Recusa no corpo do pedido também vai para o vigia de segurança. */
+export function onBodyMismatch(listener: typeof bodyMismatchListener) {
+  bodyMismatchListener = listener;
+}
 
 /** Usuário conferido pelo token deste pedido (null se o pedido não trouxe token). */
 export function verifiedCaller(request: IncomingMessage): string | null {
@@ -53,6 +72,12 @@ export function assertBodyIdentity(request: IncomingMessage, body: unknown): voi
   for (const field of IDENTITY_FIELDS) {
     const value = record[field];
     if (typeof value === 'string' && value.trim() && value.trim() !== userId) {
+      bodyMismatchListener?.({
+        tokenUserId: userId,
+        claimedUserId: value.trim(),
+        route: routeKey(request.method, new URL(request.url ?? '/', 'http://localhost').pathname),
+        field,
+      });
       throw new IdentityMismatchError();
     }
   }
@@ -81,12 +106,24 @@ export class CallerIdentityService {
   private readonly withoutToken = new Map<string, number>();
   private readonly counts = { ok: 0, invalid: 0, mismatch: 0, none: 0 };
   private readonly since = new Date().toISOString();
+  private listener: CallerListener | null = null;
 
   constructor(
     private readonly verify: TokenVerifier | null,
     private readonly logger: Logger,
     private readonly now: () => number = Date.now,
   ) {}
+
+  setListener(listener: CallerListener) {
+    this.listener = listener;
+  }
+
+  private tell(run: (listener: CallerListener) => Promise<void>) {
+    if (!this.listener) return;
+    run(this.listener).catch((error: unknown) =>
+      this.logger.warn('Segurança: vigia não recebeu o aviso', { error: String(error) }),
+    );
+  }
 
   /** Confere o token do pedido e a identidade dita na URL. */
   async check(request: IncomingMessage, requestUrl: URL): Promise<CallerCheck> {
@@ -101,8 +138,10 @@ export class CallerIdentityService {
     }
 
     const userId = await this.resolveToken(token);
+    const route = routeKey(request.method, requestUrl.pathname);
     if (!userId) {
       this.counts.invalid += 1;
+      this.tell((listener) => listener.onInvalidToken({ ip: clientIp(request), route }));
       return { status: 'invalid' };
     }
 
@@ -110,7 +149,8 @@ export class CallerIdentityService {
       for (const value of requestUrl.searchParams.getAll(field)) {
         if (value.trim() && value.trim() !== userId) {
           this.counts.mismatch += 1;
-          this.logger.warn('Pedido com usuário diferente do token recusado', { rota: routeKey(request.method, requestUrl.pathname), campo: field });
+          this.logger.warn('Pedido com usuário diferente do token recusado', { rota: route, campo: field });
+          this.tell((listener) => listener.onImpersonation({ tokenUserId: userId, claimedUserId: value.trim(), route, field }));
           return { status: 'mismatch', userId, field };
         }
       }
@@ -135,11 +175,13 @@ export class CallerIdentityService {
     const userId = await this.resolveToken(token.trim());
     if (!userId) {
       this.counts.invalid += 1;
+      this.tell((listener) => listener.onInvalidToken({ ip: 'chat', route }));
       return { status: 'invalid' };
     }
     if (claimedUserId && claimedUserId !== userId) {
       this.counts.mismatch += 1;
       this.logger.warn('Pedido com usuário diferente do token recusado', { rota: route, campo: 'userId' });
+      this.tell((listener) => listener.onImpersonation({ tokenUserId: userId, claimedUserId, route, field: 'userId' }));
       return { status: 'mismatch', userId, field: 'userId' };
     }
     this.counts.ok += 1;

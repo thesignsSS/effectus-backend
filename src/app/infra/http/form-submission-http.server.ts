@@ -52,7 +52,15 @@ import {
   getFileExtension,
   isValidExtension,
 } from '../../utils/file-validator.js';
-import { assertBodyIdentity, type CallerIdentityService, IdentityMismatchError } from './caller-identity.js';
+import { assertBodyIdentity, type CallerIdentityService, clientIp, IdentityMismatchError, routeKey, verifiedCaller } from './caller-identity.js';
+import type { SecurityWatchService } from '../../services/security-watch.service.js';
+
+/** Rotas que abrem/baixam documento (para o vigia de download em massa). */
+const DOCUMENT_ACCESS_ROUTES = [
+  /^\/api\/proposals\/[^/]+\/documents\/[^/]+\/(download|view)$/,
+  /^\/api\/engineering-requests\/[^/]+\/documents\/[^/]+\/(download|view)$/,
+];
+const PROPOSAL_ZIP_ROUTE = /^\/api\/proposals\/[^/]+\/download$/;
 
 export interface FormSubmissionHttpServerConfig {
   port: number;
@@ -103,6 +111,25 @@ export class FormSubmissionHttpServer {
     /** Confere o token do Supabase que o site manda (x-user-token). */
     private readonly callerIdentity?: CallerIdentityService,
   ) {}
+
+  private securityWatch: Pick<SecurityWatchService, 'onBadKey' | 'onDocumentAccess'> | null = null;
+
+  /** Vigia de segurança (alertas em Falhas do sistema). */
+  setSecurityWatch(watch: Pick<SecurityWatchService, 'onBadKey' | 'onDocumentAccess'>) {
+    this.securityWatch = watch;
+  }
+
+  private watchDocumentAccess(request: IncomingMessage, requestUrl: URL) {
+    if (!this.securityWatch || request.method !== 'GET') return;
+    const zip = PROPOSAL_ZIP_ROUTE.test(requestUrl.pathname);
+    if (!zip && !DOCUMENT_ACCESS_ROUTES.some((route) => route.test(requestUrl.pathname))) return;
+    const userId =
+      verifiedCaller(request) ??
+      requestUrl.searchParams.get('brokerUserId')?.trim() ??
+      requestUrl.searchParams.get('userId')?.trim() ??
+      null;
+    void this.securityWatch.onDocumentAccess({ userId, route: routeKey(request.method, requestUrl.pathname), zip });
+  }
 
   start(): void {
     if (this.server) {
@@ -168,9 +195,12 @@ export class FormSubmissionHttpServer {
     }
 
     if (!this.isAuthorized(request)) {
+      void this.securityWatch?.onBadKey({ ip: clientIp(request), route: routeKey(request.method, requestUrl.pathname) });
       this.sendJson(response, 401, { ok: false, error: 'Não autorizado' });
       return;
     }
+
+    this.watchDocumentAccess(request, requestUrl);
 
     if (request.method === 'GET' && requestUrl.pathname === '/api/me') {
       await this.handleGetCurrentProfile(requestUrl, response);

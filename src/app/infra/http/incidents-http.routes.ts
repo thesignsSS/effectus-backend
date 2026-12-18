@@ -136,13 +136,35 @@ export class IncidentsHttpRoutes {
     lastAgentAt: string | null;
     lastAgentAction: string | null;
   }> {
-    const items = await this.store.list({ statuses: ['nova', 'investigada', 'correcao_proposta'], limit: 200 });
+    const all = await this.store.list({ statuses: ['nova', 'investigada', 'correcao_proposta'], limit: 200 });
+    const items = all.filter((item) => item.kind !== 'seguranca');
     return {
       open: items.length,
       fresh: items.filter((item) => item.status === 'nova').length,
       proposed: items.filter((item) => item.status === 'correcao_proposta').length,
       lastAgentAt: this.lastAgentAt,
       lastAgentAction: this.lastAgentAction,
+    };
+  }
+
+  private securityWatchActivity: (() => { raised: number; lastRaisedAt: string | null; watching: boolean }) | null = null;
+
+  setSecurityActivity(provider: () => { raised: number; lastRaisedAt: string | null; watching: boolean }): void {
+    this.securityWatchActivity = provider;
+  }
+
+  /** Para a sala dos agentes: o agente de segurança (vigia do servidor + alertas abertos). */
+  async securityActivity() {
+    const open = (await this.store.list({ statuses: ['nova', 'investigada', 'correcao_proposta'], limit: 200 })).filter(
+      (item) => item.kind === 'seguranca',
+    );
+    const report = this.securityReport?.() as { counts?: Record<string, number> } | null | undefined;
+    return {
+      open: open.length,
+      fresh: open.filter((item) => item.status === 'nova').length,
+      lastAlertAt: open.map((item) => item.lastSeenAt).sort().at(-1) ?? null,
+      watching: this.securityWatchActivity?.().watching ?? false,
+      tokens: report?.counts ?? null,
     };
   }
 
@@ -299,7 +321,11 @@ export class IncidentsHttpRoutes {
         .split(',')
         .map((item) => item.trim())
         .filter((item): item is IncidentStatus => (INCIDENT_STATUSES as readonly string[]).includes(item));
-      const items = await this.store.list({ statuses, limit: 100 });
+      // Alertas de segurança são do agente de segurança (?kind=seguranca); o de triagem não os vê.
+      const onlySecurity = requestUrl.searchParams.get('kind') === 'seguranca';
+      const items = (await this.store.list({ statuses, limit: 100 })).filter(
+        (item) => (item.kind === 'seguranca') === onlySecurity,
+      );
       sendJson(response, 200, { ok: true, items: items.map(serialize) });
       return;
     }

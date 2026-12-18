@@ -95,6 +95,8 @@ export class IncidentReflexService {
   /** O escritório ignorou uma falha: com 3 iguais ignoradas, vira reflexo. */
   async learnFrom(incident: SystemIncident): Promise<IncidentReflex | null> {
     if (incident.status !== 'ignorada') return null;
+    // Alerta de segurança nunca vira reflexo: cada um precisa ser olhado.
+    if (incident.kind === 'seguranca') return null;
     const signature = incidentSignature(incident.kind, incident.message);
     const existing = (await this.store.list()).find((reflex) => reflex.signature === signature);
     if (existing) return null;
