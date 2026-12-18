@@ -70,6 +70,7 @@ import { ProcessFormSubmissionUseCase } from './app/use-cases/process-form-submi
 import { ProcessEngineeringRequestUseCase } from './app/use-cases/process-engineering-request.usecase.js';
 import { RegisterDocumentUseCase } from './app/use-cases/register-document.usecase.js';
 import { env } from './config/env.js';
+import { CallerIdentityService, supabaseTokenVerifier } from './app/infra/http/caller-identity.js';
 
 export function buildApp(): WhatsAppController {
   const logger = new ConsoleLogger();
@@ -288,7 +289,12 @@ export function buildApp(): WhatsAppController {
   );
   incidentMonitor.setHooks({ reflexes: incidentReflexes, weeklyReport: incidentWeeklyReport });
   incidentMonitor.start();
-  caixaRegistrationRoutes.setIncidents(
+  // Segurança (fase A): confere o token do Supabase que o site manda; sem token ainda passa.
+  const callerIdentity = new CallerIdentityService(
+    supabaseTokenVerifier({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+    logger,
+  );
+  const incidentRoutes =
     new IncidentsHttpRoutes(incidentStore, () => incidentMonitor.scan(), profileStore, logger, {
       agentApiKey: env.incidentAgentApiKey || deriveIncidentAgentKey(env.caixaRobotApiKey),
       caixa: caixaRegistrationService,
@@ -302,8 +308,9 @@ export function buildApp(): WhatsAppController {
               ? 'PR aberto com a correção, esperando merge.'
               : incident.diagnosis ?? '',
         }),
-    }, { reflexes: incidentReflexes, report: incidentWeeklyReport }),
-  );
+    }, { reflexes: incidentReflexes, report: incidentWeeklyReport });
+  incidentRoutes.setSecurityReport(() => callerIdentity.report());
+  caixaRegistrationRoutes.setIncidents(incidentRoutes);
   const normativoKnowledge = new NormativoKnowledgeService(
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
     new OpenRouterEmbeddingsClient({ apiKey: env.openRouterApiKey, baseUrl: env.openRouterBaseUrl }),
@@ -410,6 +417,7 @@ export function buildApp(): WhatsAppController {
     caixaRegistrationRoutes,
     caixaAgreementLetter,
     caixaRegistrationService,
+    callerIdentity,
   ).start();
   const remittanceSessionService = new RemittanceSessionService();
   const processIncomingDocument = new ProcessIncomingDocumentUseCase(

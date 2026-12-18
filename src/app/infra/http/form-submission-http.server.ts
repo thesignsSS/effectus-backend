@@ -52,6 +52,7 @@ import {
   getFileExtension,
   isValidExtension,
 } from '../../utils/file-validator.js';
+import { assertBodyIdentity, type CallerIdentityService, IdentityMismatchError } from './caller-identity.js';
 
 export interface FormSubmissionHttpServerConfig {
   port: number;
@@ -99,6 +100,8 @@ export class FormSubmissionHttpServer {
     private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'onDocumentsAdded' | 'onDocumentRenamed'>,
     /** Documento novo: o cadastro CAIXA relê se havia documento pendente. */
     private readonly caixaRegistration?: Pick<CaixaRegistrationService, 'onDocumentsAdded' | 'startIncomeValidationPrefill'>,
+    /** Confere o token do Supabase que o site manda (x-user-token). */
+    private readonly callerIdentity?: CallerIdentityService,
   ) {}
 
   start(): void {
@@ -132,6 +135,21 @@ export class FormSubmissionHttpServer {
     }
 
     const requestUrl = new URL(request.url ?? '/', 'http://localhost');
+
+    // Quem está logado no site: o token do Supabase vale mais que o userId do pedido.
+    if (this.callerIdentity) {
+      const caller = await this.callerIdentity.check(request, requestUrl);
+
+      if (caller.status === 'invalid') {
+        this.sendJson(response, 401, { ok: false, error: 'Sessão expirada. Entre de novo no site.' });
+        return;
+      }
+
+      if (caller.status === 'mismatch') {
+        this.sendJson(response, 403, { ok: false, error: 'Sem permissão: o pedido não é do usuário logado' });
+        return;
+      }
+    }
 
     if (request.method === 'GET' && requestUrl.pathname === '/api/elias') {
       this.sendJson(response, 200, { message: 'Elias Lindo' });
@@ -1704,9 +1722,10 @@ export class FormSubmissionHttpServer {
             return;
           }
 
+          assertBodyIdentity(request, parsed);
           resolve(parsed);
-        } catch {
-          reject(new Error('JSON inválido'));
+        } catch (error) {
+          reject(error instanceof IdentityMismatchError ? error : new Error('JSON inválido'));
         }
       });
 
@@ -1743,7 +1762,7 @@ export class FormSubmissionHttpServer {
     response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     response.setHeader(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-api-key',
+      'Content-Type, Authorization, x-api-key, x-user-token',
     );
   }
 

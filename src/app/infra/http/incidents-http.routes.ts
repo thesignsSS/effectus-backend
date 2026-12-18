@@ -12,6 +12,7 @@ import { Logger } from '../../domain/interfaces/logger.interface.js';
 import type { IncidentReflex } from '../../domain/interfaces/incident-reflex-store.interface.js';
 import type { IncidentWeeklyReport } from '../../services/incident-weekly-report.service.js';
 import { ProfileStore } from '../../domain/interfaces/profile-store.interface.js';
+import { assertBodyIdentity, IdentityMismatchError } from './caller-identity.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -42,6 +43,8 @@ export interface IncidentLearning {
 const STATUS_ROUTE = /^\/api\/incidents\/([^/]+)\/status$/;
 const APPLY_ROUTE = /^\/api\/incidents\/([^/]+)\/apply$/;
 const AGENT_LIST_ROUTE = '/api/incident-agent/incidents';
+/** Para acompanhar a segurança (fase A): pedidos do site com/sem token do usuário. */
+const AGENT_SECURITY_ROUTE = '/api/incident-agent/security';
 const AGENT_ITEM_ROUTE = /^\/api\/incident-agent\/incidents\/([^/]+)\/(context|screenshot|diagnosis)$/;
 /** O agente só marca como investigada ou com correção proposta; fechar é com o admin. */
 const AGENT_STATUSES: IncidentStatus[] = ['investigada', 'correcao_proposta'];
@@ -110,12 +113,19 @@ export class IncidentsHttpRoutes {
   }
 
   isAgentRoute(pathname: string): boolean {
-    return pathname === AGENT_LIST_ROUTE || AGENT_ITEM_ROUTE.test(pathname);
+    return pathname === AGENT_LIST_ROUTE || pathname === AGENT_SECURITY_ROUTE || AGENT_ITEM_ROUTE.test(pathname);
   }
 
   /** Rotas do agente: autenticadas aqui pela chave própria (não é a chave do site). */
   /** Última vez que o agente de triagem falou com o servidor (memória; zera no deploy). */
   private lastAgentAt: string | null = null;
+  private securityReport: (() => unknown) | null = null;
+
+  /** Relatório de quem chamou o servidor com/sem token (CallerIdentityService.report). */
+  setSecurityReport(provider: () => unknown): void {
+    this.securityReport = provider;
+  }
+
   private lastAgentAction: string | null = null;
 
   /** Para a sala dos agentes: o que o agente de triagem está fazendo. */
@@ -278,6 +288,11 @@ export class IncidentsHttpRoutes {
   private async agentRoute(request: IncomingMessage, requestUrl: URL, response: ServerResponse): Promise<void> {
     const method = request.method ?? 'GET';
     const { pathname } = requestUrl;
+
+    if (method === 'GET' && pathname === AGENT_SECURITY_ROUTE) {
+      sendJson(response, 200, { ok: true, report: this.securityReport?.() ?? null });
+      return;
+    }
 
     if (method === 'GET' && pathname === AGENT_LIST_ROUTE) {
       const statuses = (requestUrl.searchParams.get('status') ?? 'nova')
@@ -475,8 +490,10 @@ async function readJsonBody(request: IncomingMessage): Promise<JsonObject> {
   try {
     const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+    assertBodyIdentity(request, parsed);
     return parsed as JsonObject;
-  } catch {
+  } catch (error) {
+    if (error instanceof IdentityMismatchError) throw new HttpError(403, error.message);
     throw new HttpError(400, 'JSON inválido');
   }
 }

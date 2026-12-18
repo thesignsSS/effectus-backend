@@ -7,6 +7,7 @@ import {
 import { Logger } from '../../domain/interfaces/logger.interface.js';
 import { ProfileStore } from '../../domain/interfaces/profile-store.interface.js';
 import { MarketingPropertyService } from '../../services/marketing-property.service.js';
+import { assertBodyIdentity, IdentityMismatchError } from './caller-identity.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -190,8 +191,11 @@ export class MarketingHttpRoutes {
         throw new Error('not an object');
       }
 
+      assertBodyIdentity(request, parsed);
+
       return parsed as JsonObject;
-    } catch {
+    } catch (error) {
+      if (error instanceof IdentityMismatchError) throw new HttpError(403, error.message);
       throw new HttpError(400, 'JSON inválido');
     }
   }
