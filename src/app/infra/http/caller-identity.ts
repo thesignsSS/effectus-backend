@@ -121,6 +121,31 @@ export class CallerIdentityService {
     return { status: 'ok', userId };
   }
 
+  /**
+   * Conexão do chat em tempo real (WebSocket): o token vem na URL (`token`),
+   * junto com o `userId` que a conexão diz ser. Mesmas regras do HTTP.
+   */
+  async checkSocket(token: string | null | undefined, claimedUserId: string): Promise<CallerCheck> {
+    const route = 'WS /ws/chat';
+    if (!token?.trim()) {
+      this.counts.none += 1;
+      this.withoutToken.set(route, (this.withoutToken.get(route) ?? 0) + 1);
+      return { status: 'none' };
+    }
+    const userId = await this.resolveToken(token.trim());
+    if (!userId) {
+      this.counts.invalid += 1;
+      return { status: 'invalid' };
+    }
+    if (claimedUserId && claimedUserId !== userId) {
+      this.counts.mismatch += 1;
+      this.logger.warn('Pedido com usuário diferente do token recusado', { rota: route, campo: 'userId' });
+      return { status: 'mismatch', userId, field: 'userId' };
+    }
+    this.counts.ok += 1;
+    return { status: 'ok', userId };
+  }
+
   /** Para acompanhar a fase A: quantos pedidos vieram com/sem token e de quais rotas. */
   report() {
     return {

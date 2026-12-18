@@ -310,6 +310,7 @@ export function buildApp(): WhatsAppController {
         }),
     }, { reflexes: incidentReflexes, report: incidentWeeklyReport });
   incidentRoutes.setSecurityReport(() => callerIdentity.report());
+  chatRealtimeGateway.setCallerIdentity(callerIdentity);
   caixaRegistrationRoutes.setIncidents(incidentRoutes);
   const normativoKnowledge = new NormativoKnowledgeService(
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),

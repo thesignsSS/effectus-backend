@@ -122,6 +122,17 @@ describe('assertBodyIdentity', () => {
   });
 });
 
+describe('checkSocket (chat em tempo real)', () => {
+  it('sem token passa e conta; token de outra pessoa ou inválido é recusado', async () => {
+    const { identity } = service();
+    expect(await identity.checkSocket(null, ADMIN)).toEqual({ status: 'none' });
+    expect(await identity.checkSocket('token-admin', ADMIN)).toEqual({ status: 'ok', userId: ADMIN });
+    expect(await identity.checkSocket('token-corretor', ADMIN)).toMatchObject({ status: 'mismatch' });
+    expect(await identity.checkSocket('token-falso', ADMIN)).toEqual({ status: 'invalid' });
+    expect(identity.report().withoutToken).toEqual([{ route: 'WS /ws/chat', count: 1 }]);
+  });
+});
+
 describe('routeKey', () => {
   it('troca ids por :id', () => {
     expect(routeKey('PATCH', `/api/proposals/${ADMIN}/status`)).toBe('PATCH /api/proposals/:id/status');
