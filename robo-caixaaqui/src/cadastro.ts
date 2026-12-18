@@ -270,6 +270,7 @@ async function runCadastro(
 
     if (!(await markNextArrow(page))) {
       filler.problem('Não encontrei a seta ">" para a próxima parte do formulário nem o botão "Concluir Cadastro".');
+      filler.formIncomplete = true;
       break;
     }
 
@@ -289,6 +290,7 @@ async function runCadastro(
       filler.problem(
         `cliquei na seta ">", mas o CAIXA Aqui não avançou${reason ? `: ${reason}` : ''}`,
       );
+      filler.formIncomplete = true;
       break;
     }
   }
@@ -498,6 +500,11 @@ class Filler {
   cepNotFound = false;
   /** Parou de propósito por uma regra da Caixa (ex.: comprovante de renda vencido). */
   stopped = false;
+  /**
+   * A Caixa não deixou passar de uma parte do formulário: as partes seguintes
+   * (ex.: a agência, na última) nem apareceram na tela.
+   */
+  formIncomplete = false;
 
   constructor(
     private readonly page: Page,
@@ -663,26 +670,12 @@ class Filler {
 
   /** Campos obrigatórios que nenhuma parte do formulário recebeu. */
   checkRequiredWereFilled(): void {
-    // Parou no CEP que a Caixa não achou: o resto do formulário nem foi aberto.
-    if (this.cepNotFound || this.stopped) {
-      return;
-    }
+    const missing = requiredMissingOnScreen((field) => this.value(field), this.done, {
+      stoppedEarly: this.cepNotFound || this.stopped || this.formIncomplete,
+    });
 
-    const required = [
-      'Nome do Cliente Completo',
-      'Data de Nascimento',
-      'Nome da Mãe',
-      'CEP',
-      'Número',
-      'Telefone Celular Número',
-      'E-mail',
-      'Código e Nome da Agência',
-    ];
-
-    for (const field of required) {
-      if (this.value(field) && !this.done.has(field)) {
-        this.problem(`não encontrei na tela o campo "${field}"`);
-      }
+    for (const field of missing) {
+      this.problem(`não encontrei na tela o campo "${field}"`);
     }
   }
 
@@ -1981,6 +1974,35 @@ async function runConsult(page: Page, job: RobotJob, dialogs: string[]): Promise
     .join(' ');
 
   return { status: 'completed', message: summary, snapshot };
+}
+
+const REQUIRED_ON_SCREEN = [
+  'Nome do Cliente Completo',
+  'Data de Nascimento',
+  'Nome da Mãe',
+  'CEP',
+  'Número',
+  'Telefone Celular Número',
+  'E-mail',
+  'Código e Nome da Agência',
+];
+
+/**
+ * Campos obrigatórios com valor que o robô não achou na tela. Se ele parou no
+ * meio (CEP que a Caixa não achou, regra da Caixa ou a seta ">" não avançou),
+ * o resto do formulário nem apareceu: o motivo real já foi dito, e acusar os
+ * campos das partes seguintes (ex.: "Código e Nome da Agência") só confunde.
+ */
+export function requiredMissingOnScreen(
+  value: (field: string) => string,
+  done: ReadonlySet<string>,
+  options: { stoppedEarly: boolean },
+): string[] {
+  if (options.stoppedEarly) {
+    return [];
+  }
+
+  return REQUIRED_ON_SCREEN.filter((field) => value(field) && !done.has(field));
 }
 
 /** "SN", "S/N", "S.N.", "SEM NUMERO": endereço sem número. */

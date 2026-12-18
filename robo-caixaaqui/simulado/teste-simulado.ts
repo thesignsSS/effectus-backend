@@ -14,6 +14,7 @@ import {
   consultClient,
   registerClient,
   isWithoutNumber,
+  requiredMissingOnScreen,
   setCepFinderForTests,
   splitStreetType,
   toCaixaName,
@@ -245,6 +246,12 @@ const TIPOS = ['ACESSO', 'ÁREA', 'AVENIDA', 'RUA', 'SÍTIO', 'TRAVESSA', 'FAZEN
 assert.deepEqual(splitStreetType('SITIO SAO JOSE', 'ZONA RURAL', TIPOS), { type: 'SÍTIO', name: 'SAO JOSE' });
 assert.deepEqual(splitStreetType('SÃO JOSÉ', 'ZONA RURAL', TIPOS), { type: 'SÍTIO', name: 'SÃO JOSÉ' });
 assert.deepEqual(splitStreetType('AV. BRASIL', 'CENTRO', TIPOS), { type: 'AVENIDA', name: 'BRASIL' });
+// A seta ">" não avançou: a agência (última parte) nem apareceu; não acusar.
+{
+  const filled = (field: string) => ({ 'Código e Nome da Agência': '0001', CEP: '60000000' } as Record<string, string>)[field] ?? '';
+  assert.deepEqual(requiredMissingOnScreen(filled, new Set(['CEP']), { stoppedEarly: true }), []);
+  assert.deepEqual(requiredMissingOnScreen(filled, new Set(['CEP']), { stoppedEarly: false }), ['Código e Nome da Agência']);
+}
 // Conta de água: "TR" é travessa (PROP-603).
 assert.deepEqual(splitStreetType('TR FULANO DE TAL', 'CENTRO', TIPOS), { type: 'TRAVESSA', name: 'FULANO DE TAL' });
 assert.deepEqual(splitStreetType('R SANTOS DUMONT', 'ALDEOTA', TIPOS), { type: 'RUA', name: 'SANTOS DUMONT' });
