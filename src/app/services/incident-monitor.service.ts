@@ -11,6 +11,16 @@ import type {
 import type { Logger } from '../domain/interfaces/logger.interface.js';
 import { isOtherAgreementBlock } from './caixa-agreement-letter.service.js';
 import type { EmailSyncActivity } from './proposal-email-reply-sync.service.js';
+import { messageKey } from './incident-reflex.service.js';
+
+/** Fase 4: reflexos (o que não registrar) e o relatório semanal. */
+export interface IncidentMonitorHooks {
+  reflexes?: {
+    refresh(): Promise<void>;
+    shouldSkip(occurrence: Pick<IncidentOccurrence, 'kind' | 'message'>): boolean;
+  };
+  weeklyReport?: { maybeSend(): Promise<boolean> };
+}
 
 export interface IncidentNotifier {
   notifyAdminsAboutIncident(incident: SystemIncident): Promise<unknown>;
@@ -43,17 +53,6 @@ const STATUS_LABEL: Partial<Record<CaixaRegistrationJob['status'], string>> = {
 /** Tipos que já avisam no sino por outro caminho (resultado do robô): só avisa quando repete. */
 const ALREADY_NOTIFIED = new Set<IncidentOccurrence['kind']>(['robo']);
 
-/** Mensagem sem números, para a mesma falha com datas/CPFs diferentes cair no mesmo grupo. */
-const messageKey = (message: string | null | undefined) =>
-  (message ?? '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/\d+/g, '#')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 80);
-
 const isReadingFailure = (message: string | null) =>
   /^(Falha ao ler os documentos|A leitura dos documentos não terminou)/.test(message ?? '');
 
@@ -73,6 +72,7 @@ export function isBusinessHours(now: Date): boolean {
 export class IncidentMonitorService {
   private timer?: NodeJS.Timeout;
   private scanning = false;
+  private hooks: IncidentMonitorHooks = {};
 
   constructor(
     private readonly incidents: IncidentStore,
@@ -83,6 +83,10 @@ export class IncidentMonitorService {
     private readonly options: IncidentMonitorOptions = DEFAULT_INCIDENT_MONITOR_OPTIONS,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  setHooks(hooks: IncidentMonitorHooks): void {
+    this.hooks = hooks;
+  }
 
   start(): void {
     this.timer = setInterval(() => void this.scan(), this.options.intervalMs);
@@ -102,7 +106,9 @@ export class IncidentMonitorService {
     let lastError: string | undefined;
 
     try {
-      const occurrences = await this.collect();
+      await this.hooks.reflexes?.refresh();
+      const reflexes = this.hooks.reflexes;
+      const occurrences = (await this.collect()).filter((occurrence) => !reflexes?.shouldSkip(occurrence));
       let fresh = 0;
 
       for (const occurrence of occurrences) {
@@ -121,6 +127,7 @@ export class IncidentMonitorService {
         }
       }
 
+      await this.hooks.weeklyReport?.maybeSend();
       return { fresh, errors, lastError };
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);

@@ -7,6 +7,7 @@ import type {
   SystemIncident,
 } from '../../src/app/domain/interfaces/incident-store.interface.js';
 import { IncidentMonitorService, isBusinessHours } from '../../src/app/services/incident-monitor.service.js';
+import { IncidentReflexService } from '../../src/app/services/incident-reflex.service.js';
 import type { EmailSyncActivity } from '../../src/app/services/proposal-email-reply-sync.service.js';
 
 // Quarta-feira, 10h em Fortaleza (13h UTC).
@@ -181,5 +182,34 @@ describe('monitor de falhas (fase 1 do agente de triagem)', () => {
     source.jobs = [job({ status: 'queued', updatedAt: '2026-12-16T10:00:00Z' })];
     expect((await monitor.scan()).fresh).toBe(1);
     expect((await store.list())[0].status).toBe('nova');
+  });
+
+  it('fase 4: avisos que não são falha e reflexos ligados não viram falha', async () => {
+    const { store, monitor } = setup([
+      job({ id: 'j1', proposalId: 'p1', status: 'needs_review', resultMessage: 'Tirado da fila a pedido do escritório: o robô não mexe neste cadastro.' }),
+      job({ id: 'j2', proposalId: 'p2', status: 'needs_review', resultMessage: 'Documentos lidos de novo. Confira os dados.' }),
+      job({ id: 'j3', proposalId: 'p3', status: 'needs_review', resultMessage: 'Mensagem que o escritório sempre ignora 123' }),
+      job({ id: 'j4', proposalId: 'p4', status: 'failed', resultMessage: 'Falha de verdade' }),
+    ]);
+    const reflexes = new IncidentReflexService(
+      {
+        list: async () => [
+          { id: 'r1', signature: 'robo:mensagem que o escritorio sempre ignora #', kind: 'robo', sampleTitle: 't', sampleMessage: 'm', action: 'ignorar', active: true, createdBy: 'automatico', createdAt: NOW.toISOString(), disabledAt: null },
+        ],
+        create: async () => { throw new Error('não deveria criar'); },
+        setActive: async () => { throw new Error('x'); },
+        getLastRun: async () => null,
+        setLastRun: async () => undefined,
+      },
+      store,
+      { notifyAdminsAboutFailures: async () => undefined },
+      logger,
+    );
+    let weekly = 0;
+    monitor.setHooks({ reflexes, weeklyReport: { maybeSend: async () => { weekly += 1; return false; } } });
+
+    expect((await monitor.scan()).fresh).toBe(1);
+    expect([...store.items.values()].map((item) => item.message)).toEqual(['Falha de verdade']);
+    expect(weekly).toBe(1);
   });
 });

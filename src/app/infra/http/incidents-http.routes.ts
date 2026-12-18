@@ -9,6 +9,8 @@ import {
   SystemIncident,
 } from '../../domain/interfaces/incident-store.interface.js';
 import { Logger } from '../../domain/interfaces/logger.interface.js';
+import type { IncidentReflex } from '../../domain/interfaces/incident-reflex-store.interface.js';
+import type { IncidentWeeklyReport } from '../../services/incident-weekly-report.service.js';
 import { ProfileStore } from '../../domain/interfaces/profile-store.interface.js';
 
 type JsonObject = Record<string, unknown>;
@@ -24,6 +26,19 @@ class HttpError extends Error {
 
 const LIST_ROUTE = '/api/incidents';
 const SCAN_ROUTE = '/api/incidents/scan';
+const REPORT_ROUTE = '/api/incidents/report';
+const REFLEXES_ROUTE = '/api/incidents/reflexes';
+const REFLEX_ITEM_ROUTE = /^\/api\/incidents\/reflexes\/([^/]+)$/;
+
+/** Fase 4: reflexos aprendidos e relatório da semana. */
+export interface IncidentLearning {
+  reflexes: {
+    list(): Promise<IncidentReflex[]>;
+    setActive(id: string, active: boolean): Promise<IncidentReflex>;
+    learnFrom(incident: SystemIncident): Promise<IncidentReflex | null>;
+  };
+  report: { build(days?: number): Promise<IncidentWeeklyReport> };
+}
 const STATUS_ROUTE = /^\/api\/incidents\/([^/]+)\/status$/;
 const APPLY_ROUTE = /^\/api\/incidents\/([^/]+)\/apply$/;
 const AGENT_LIST_ROUTE = '/api/incident-agent/incidents';
@@ -79,10 +94,19 @@ export class IncidentsHttpRoutes {
       /** Sino para os admins quando o agente propõe correção (PR ou sugestão). */
       notifyProposal?: (incident: SystemIncident) => Promise<unknown>;
     } = {},
+    private readonly learning?: IncidentLearning,
   ) {}
 
   isSiteRoute(pathname: string): boolean {
-    return pathname === LIST_ROUTE || pathname === SCAN_ROUTE || STATUS_ROUTE.test(pathname) || APPLY_ROUTE.test(pathname);
+    return (
+      pathname === LIST_ROUTE ||
+      pathname === SCAN_ROUTE ||
+      pathname === REPORT_ROUTE ||
+      pathname === REFLEXES_ROUTE ||
+      REFLEX_ITEM_ROUTE.test(pathname) ||
+      STATUS_ROUTE.test(pathname) ||
+      APPLY_ROUTE.test(pathname)
+    );
   }
 
   isAgentRoute(pathname: string): boolean {
@@ -170,6 +194,31 @@ export class IncidentsHttpRoutes {
       return;
     }
 
+    if (method === 'GET' && pathname === REPORT_ROUTE) {
+      await this.requireAdmin(requestUrl.searchParams.get('userId') ?? '');
+      if (!this.learning) throw new HttpError(404, 'Relatório indisponível');
+      const days = Math.min(90, Math.max(1, Number(requestUrl.searchParams.get('days')) || 7));
+      sendJson(response, 200, { ok: true, report: await this.learning.report.build(days) });
+      return;
+    }
+
+    if (method === 'GET' && pathname === REFLEXES_ROUTE) {
+      await this.requireAdmin(requestUrl.searchParams.get('userId') ?? '');
+      sendJson(response, 200, { ok: true, items: this.learning ? await this.learning.reflexes.list() : [] });
+      return;
+    }
+
+    const reflexItem = pathname.match(REFLEX_ITEM_ROUTE);
+    if (method === 'POST' && reflexItem) {
+      const body = await readJsonBody(request);
+      await this.requireAdmin(stringField(body, 'userId'));
+      if (!this.learning) throw new HttpError(404, 'Reflexos indisponíveis');
+      if (typeof body.active !== 'boolean') throw new HttpError(400, 'Campo inválido: active');
+      const item = await this.learning.reflexes.setActive(decodeURIComponent(reflexItem[1]), body.active);
+      sendJson(response, 200, { ok: true, item });
+      return;
+    }
+
     const apply = pathname.match(APPLY_ROUTE);
     if (method === 'POST' && apply) {
       const body = await readJsonBody(request);
@@ -212,7 +261,14 @@ export class IncidentsHttpRoutes {
         ...(typeof body.diagnosis === 'string' ? { diagnosis: body.diagnosis.trim().slice(0, 8000) || null } : {}),
         ...(typeof body.prUrl === 'string' ? { prUrl: body.prUrl.trim().slice(0, 500) || null } : {}),
       });
-      sendJson(response, 200, { ok: true, item: serialize(updated) });
+      // Ignorada: 3 iguais ignoradas viram reflexo (falha aqui não atrapalha o escritório).
+      const reflex = this.learning
+        ? await this.learning.reflexes.learnFrom(updated).catch((error: unknown) => {
+            this.logger.warn('Falhas: não consegui aprender o reflexo', { error: String(error) });
+            return null;
+          })
+        : null;
+      sendJson(response, 200, { ok: true, item: serialize(updated), reflex });
       return;
     }
 

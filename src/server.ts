@@ -28,6 +28,9 @@ import { NormativosHttpRoutes } from './app/infra/http/normativos-http.routes.js
 import { IncidentsHttpRoutes, deriveIncidentAgentKey } from './app/infra/http/incidents-http.routes.js';
 import { SupabaseIncidentStore } from './app/infra/supabase/supabase-incident.store.js';
 import { IncidentMonitorService } from './app/services/incident-monitor.service.js';
+import { IncidentReflexService } from './app/services/incident-reflex.service.js';
+import { IncidentWeeklyReportService } from './app/services/incident-weekly-report.service.js';
+import { SupabaseIncidentReflexStore } from './app/infra/supabase/supabase-incident-reflex.store.js';
 import { OpenRouterEmbeddingsClient } from './app/infra/llm/openrouter-embeddings.client.js';
 import { OpenRouterNormativoQueryRewriter } from './app/infra/llm/openrouter-normativo-query.rewriter.js';
 import { extractNormativoText } from './app/infra/normativos/normativo-text-extractor.js';
@@ -271,6 +274,19 @@ export function buildApp(): WhatsAppController {
     logger,
     () => proposalEmailReplySyncService.activity(),
   );
+  // Fase 4: reflexos (falhas que o escritório sempre ignora) e relatório da semana.
+  const incidentReflexStore = new SupabaseIncidentReflexStore({
+    url: env.supabaseUrl,
+    serviceRoleKey: env.supabaseServiceRoleKey,
+  });
+  const incidentReflexes = new IncidentReflexService(incidentReflexStore, incidentStore, notificationService, logger);
+  const incidentWeeklyReport = new IncidentWeeklyReportService(
+    incidentStore,
+    incidentReflexStore,
+    notificationService,
+    logger,
+  );
+  incidentMonitor.setHooks({ reflexes: incidentReflexes, weeklyReport: incidentWeeklyReport });
   incidentMonitor.start();
   caixaRegistrationRoutes.setIncidents(
     new IncidentsHttpRoutes(incidentStore, () => incidentMonitor.scan(), profileStore, logger, {
@@ -286,7 +302,7 @@ export function buildApp(): WhatsAppController {
               ? 'PR aberto com a correção, esperando merge.'
               : incident.diagnosis ?? '',
         }),
-    }),
+    }, { reflexes: incidentReflexes, report: incidentWeeklyReport }),
   );
   const normativoKnowledge = new NormativoKnowledgeService(
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
