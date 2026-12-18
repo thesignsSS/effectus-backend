@@ -45,6 +45,14 @@ const APPLY_ROUTE = /^\/api\/incidents\/([^/]+)\/apply$/;
 const AGENT_LIST_ROUTE = '/api/incident-agent/incidents';
 /** Para acompanhar a segurança (fase A): pedidos do site com/sem token do usuário. */
 const AGENT_SECURITY_ROUTE = '/api/incident-agent/security';
+/** Agente de segurança (fase 2): administradores atuais e achados do PC do escritório. */
+const AGENT_SECURITY_ADMINS_ROUTE = '/api/incident-agent/security/admins';
+const AGENT_SECURITY_FINDINGS_ROUTE = '/api/incident-agent/security/findings';
+
+export type SecurityAgentTools = {
+  listAdmins(): Promise<Array<{ id: string; name: string }>>;
+  raiseFinding(input: { fingerprint: string; title: string; message: string; evidence?: Record<string, unknown> }): Promise<{ recorded: boolean; fresh: boolean }>;
+};
 const AGENT_ITEM_ROUTE = /^\/api\/incident-agent\/incidents\/([^/]+)\/(context|screenshot|diagnosis)$/;
 /** O agente só marca como investigada ou com correção proposta; fechar é com o admin. */
 const AGENT_STATUSES: IncidentStatus[] = ['investigada', 'correcao_proposta'];
@@ -113,7 +121,13 @@ export class IncidentsHttpRoutes {
   }
 
   isAgentRoute(pathname: string): boolean {
-    return pathname === AGENT_LIST_ROUTE || pathname === AGENT_SECURITY_ROUTE || AGENT_ITEM_ROUTE.test(pathname);
+    return (
+      pathname === AGENT_LIST_ROUTE ||
+      pathname === AGENT_SECURITY_ROUTE ||
+      pathname === AGENT_SECURITY_ADMINS_ROUTE ||
+      pathname === AGENT_SECURITY_FINDINGS_ROUTE ||
+      AGENT_ITEM_ROUTE.test(pathname)
+    );
   }
 
   /** Rotas do agente: autenticadas aqui pela chave própria (não é a chave do site). */
@@ -147,6 +161,14 @@ export class IncidentsHttpRoutes {
     };
   }
 
+  private securityTools: SecurityAgentTools | null = null;
+  private lastSecurityAgentAt: string | null = null;
+  private lastSecurityAgentAction: string | null = null;
+
+  setSecurityTools(tools: SecurityAgentTools): void {
+    this.securityTools = tools;
+  }
+
   private securityWatchActivity: (() => { raised: number; lastRaisedAt: string | null; watching: boolean }) | null = null;
 
   setSecurityActivity(provider: () => { raised: number; lastRaisedAt: string | null; watching: boolean }): void {
@@ -165,6 +187,8 @@ export class IncidentsHttpRoutes {
       lastAlertAt: open.map((item) => item.lastSeenAt).sort().at(-1) ?? null,
       watching: this.securityWatchActivity?.().watching ?? false,
       tokens: report?.counts ?? null,
+      lastAgentAt: this.lastSecurityAgentAt,
+      lastAgentAction: this.lastSecurityAgentAction,
     };
   }
 
@@ -173,12 +197,24 @@ export class IncidentsHttpRoutes {
       if (!this.isAgentAuthorized(request)) {
         throw new HttpError(401, 'Não autorizado');
       }
-      this.lastAgentAt = new Date().toISOString();
-      this.lastAgentAction = requestUrl.pathname.endsWith('/diagnosis')
+      const action = requestUrl.pathname.endsWith('/diagnosis')
         ? 'escrevendo diagnóstico'
-        : requestUrl.pathname === AGENT_LIST_ROUTE
-          ? 'olhando as falhas novas'
-          : 'investigando uma falha';
+        : requestUrl.pathname === AGENT_SECURITY_FINDINGS_ROUTE
+          ? 'anotando um achado'
+          : requestUrl.pathname === AGENT_SECURITY_ADMINS_ROUTE
+            ? 'conferindo os administradores'
+            : requestUrl.pathname === AGENT_LIST_ROUTE
+              ? 'olhando as falhas novas'
+              : 'investigando uma falha';
+      // Os dois agentes usam a mesma chave; o de segurança se apresenta (x-agent-name: seguranca).
+      const name = request.headers['x-agent-name'];
+      if ((Array.isArray(name) ? name[0] : name) === 'seguranca') {
+        this.lastSecurityAgentAt = new Date().toISOString();
+        this.lastSecurityAgentAction = action;
+      } else {
+        this.lastAgentAt = new Date().toISOString();
+        this.lastAgentAction = action;
+      }
       await this.agentRoute(request, requestUrl, response);
     });
   }
@@ -310,6 +346,28 @@ export class IncidentsHttpRoutes {
   private async agentRoute(request: IncomingMessage, requestUrl: URL, response: ServerResponse): Promise<void> {
     const method = request.method ?? 'GET';
     const { pathname } = requestUrl;
+
+    if (method === 'GET' && pathname === AGENT_SECURITY_ADMINS_ROUTE) {
+      if (!this.securityTools) throw new HttpError(503, 'Vigia de segurança desligado');
+      sendJson(response, 200, { ok: true, admins: await this.securityTools.listAdmins() });
+      return;
+    }
+
+    if (method === 'POST' && pathname === AGENT_SECURITY_FINDINGS_ROUTE) {
+      if (!this.securityTools) throw new HttpError(503, 'Vigia de segurança desligado');
+      const body = await readJsonBody(request);
+      const fingerprint = stringField(body, 'fingerprint').trim();
+      const title = stringField(body, 'title').trim();
+      const message = stringField(body, 'message').trim();
+      if (!fingerprint || !title || !message) {
+        throw new HttpError(400, 'Campos obrigatórios: fingerprint, title, message');
+      }
+      const evidence = body.evidence && typeof body.evidence === 'object' && !Array.isArray(body.evidence)
+        ? (body.evidence as Record<string, unknown>)
+        : {};
+      sendJson(response, 200, { ok: true, ...(await this.securityTools.raiseFinding({ fingerprint, title, message, evidence })) });
+      return;
+    }
 
     if (method === 'GET' && pathname === AGENT_SECURITY_ROUTE) {
       sendJson(response, 200, { ok: true, report: this.securityReport?.() ?? null });

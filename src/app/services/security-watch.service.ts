@@ -158,6 +158,27 @@ export class SecurityWatchService {
     });
   }
 
+  /**
+   * Achado do agente de segurança (fase 2, roda no PC do escritório): biblioteca
+   * com falha, chave vazada no GitHub, proteção faltando no site... Vira alerta
+   * como os do vigia. O fingerprint fica estável para o mesmo problema somar.
+   */
+  async raiseFinding(input: { fingerprint: string; title: string; message: string; evidence?: Record<string, unknown> }) {
+    const fingerprint = `seguranca:agente:${input.fingerprint.replace(/^seguranca:agente:/, '').slice(0, 200)}`;
+    return this.raise({
+      fingerprint,
+      title: `Segurança — ${input.title.replace(/^Segurança\s*[—-]\s*/i, '').slice(0, 140)}`,
+      message: input.message.slice(0, 2000),
+      evidence: input.evidence ?? {},
+    });
+  }
+
+  /** Administradores com nome, para o agente comparar com o dia anterior. */
+  async listAdmins(): Promise<Array<{ id: string; name: string }>> {
+    const ids = await this.listAdminIds();
+    return Promise.all(ids.map(async (id) => ({ id, name: await this.name(id) })));
+  }
+
   /** Novo administrador desde a última conferência (a primeira só guarda a lista). */
   async checkAdmins() {
     let ids: string[];
@@ -183,7 +204,7 @@ export class SecurityWatchService {
     }
   }
 
-  private async raise(input: Omit<IncidentOccurrence, 'kind' | 'proposalId' | 'eventKey'>) {
+  private async raise(input: Omit<IncidentOccurrence, 'kind' | 'proposalId' | 'eventKey'>): Promise<{ recorded: boolean; fresh: boolean }> {
     try {
       const nowIso = new Date(this.now()).toISOString();
       const { incident, outcome } = await this.incidents.record({
@@ -195,16 +216,19 @@ export class SecurityWatchService {
       this.raised += 1;
       this.lastRaisedAt = nowIso;
       this.logger.warn('Segurança: alerta registrado', { titulo: input.title });
-      if (outcome === 'created' || outcome === 'reopened') {
+      const fresh = outcome === 'created' || outcome === 'reopened';
+      if (fresh) {
         await this.notifier.notifyAdminsAboutIncident(incident).catch((error: unknown) =>
           this.logger.warn('Segurança: aviso no sino não foi enviado', { error: String(error) }),
         );
       }
+      return { recorded: true, fresh };
     } catch (error) {
       this.logger.error('Segurança: não consegui registrar o alerta', {
         titulo: input.title,
         error: error instanceof Error ? error.message : String(error),
       });
+      return { recorded: false, fresh: false };
     }
   }
 

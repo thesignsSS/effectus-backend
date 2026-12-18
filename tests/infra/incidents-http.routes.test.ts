@@ -59,12 +59,12 @@ function build() {
   return { routes, store, scan, caixa, notifyProposal, learning };
 }
 
-async function call(routes: IncidentsHttpRoutes, method: string, path: string, body?: unknown, agentKey?: string) {
+async function call(routes: IncidentsHttpRoutes, method: string, path: string, body?: unknown, agentKey?: string, agentName?: string) {
   let status = 0;
   let text = '';
   const request = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
     method,
-    headers: agentKey ? { 'x-agent-key': agentKey } : {},
+    headers: { ...(agentKey ? { 'x-agent-key': agentKey } : {}), ...(agentName ? { 'x-agent-name': agentName } : {}) },
   }) as unknown as IncomingMessage;
   const response = {
     writeHead: (code: number) => {
@@ -182,5 +182,50 @@ describe('rotas das falhas do sistema', () => {
     expect(off.status).toBe(200);
     expect(learning.reflexes.setActive).toHaveBeenCalledWith('r1', false);
     expect((await call(routes, 'POST', '/api/incidents/reflexes/r1', { userId: 'admin', active: 'nao' })).status).toBe(400);
+  });
+});
+
+describe('rotas do agente de segurança', () => {
+  it('achado vira alerta; admins listados; só com a chave do agente', async () => {
+    const { routes } = build();
+    const raiseFinding = vi.fn(async () => ({ recorded: true, fresh: true }));
+    routes.setSecurityTools({ listAdmins: vi.fn(async () => [{ id: 'a1', name: 'ANA ADMIN' }]), raiseFinding });
+
+    expect((await call(routes, 'GET', '/api/incident-agent/security/admins')).status).toBe(401);
+    const admins = await call(routes, 'GET', '/api/incident-agent/security/admins', undefined, 'chave-do-agente', 'seguranca');
+    expect(admins.json.admins).toEqual([{ id: 'a1', name: 'ANA ADMIN' }]);
+
+    const bad = await call(routes, 'POST', '/api/incident-agent/security/findings', { title: 'x' }, 'chave-do-agente', 'seguranca');
+    expect(bad.status).toBe(400);
+    const ok = await call(
+      routes,
+      'POST',
+      '/api/incident-agent/security/findings',
+      { fingerprint: 'npm:site:pacote', title: 'biblioteca com falha', message: 'pacote 1.0', evidence: { severity: 'high' } },
+      'chave-do-agente',
+      'seguranca',
+    );
+    expect(ok.json).toMatchObject({ ok: true, recorded: true, fresh: true });
+    expect(raiseFinding).toHaveBeenCalledWith({ fingerprint: 'npm:site:pacote', title: 'biblioteca com falha', message: 'pacote 1.0', evidence: { severity: 'high' } });
+  });
+
+  it('a sala mostra o agente de segurança separado do de triagem', async () => {
+    const { routes } = build();
+    routes.setSecurityTools({ listAdmins: vi.fn(async () => []), raiseFinding: vi.fn() });
+    await call(routes, 'GET', '/api/incident-agent/security/admins', undefined, 'chave-do-agente', 'seguranca');
+    const security = await routes.securityActivity();
+    const triage = await routes.activity();
+    expect(security.lastAgentAction).toBe('conferindo os administradores');
+    expect(triage.lastAgentAt).toBeNull();
+  });
+
+  it('a lista do agente de triagem não traz alerta de segurança', async () => {
+    const { routes, store } = build();
+    store.list.mockResolvedValueOnce([INCIDENT, { ...INCIDENT, id: 'sec-1', kind: 'seguranca' }] as never);
+    const triage = await call(routes, 'GET', '/api/incident-agent/incidents?status=nova', undefined, 'chave-do-agente');
+    expect(triage.json.items.map((item: { id: string }) => item.id)).toEqual(['inc-1']);
+    store.list.mockResolvedValueOnce([INCIDENT, { ...INCIDENT, id: 'sec-1', kind: 'seguranca' }] as never);
+    const security = await call(routes, 'GET', '/api/incident-agent/incidents?status=nova&kind=seguranca', undefined, 'chave-do-agente', 'seguranca');
+    expect(security.json.items.map((item: { id: string }) => item.id)).toEqual(['sec-1']);
   });
 });
