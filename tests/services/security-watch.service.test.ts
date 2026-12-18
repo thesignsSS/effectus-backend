@@ -86,3 +86,20 @@ describe('SecurityWatchService', () => {
     expect(notifyAdminsAboutIncident).not.toHaveBeenCalled();
   });
 });
+
+describe('achados do agente de segurança', () => {
+  it('ganham prefixo fixo e título de segurança, e avisam no sino', async () => {
+    const { watch, record, notifyAdminsAboutIncident } = build();
+    const result = await watch.raiseFinding({ fingerprint: 'npm:backend:pacote-x', title: 'biblioteca com falha grave', message: 'pacote-x 1.0 (crítica)' });
+    expect(result).toEqual({ recorded: true, fresh: true });
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'seguranca', fingerprint: 'seguranca:agente:npm:backend:pacote-x', title: 'Segurança — biblioteca com falha grave' }),
+    );
+    expect(notifyAdminsAboutIncident).toHaveBeenCalledTimes(1);
+  });
+
+  it('lista os administradores com nome', async () => {
+    const { watch } = build([['a1', 'n1']]);
+    expect(await watch.listAdmins()).toEqual([{ id: 'a1', name: 'ANA ADMIN' }, { id: 'n1', name: 'NOVA PESSOA' }]);
+  });
+});

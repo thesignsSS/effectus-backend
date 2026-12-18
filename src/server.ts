@@ -323,6 +323,7 @@ export function buildApp(): WhatsAppController {
   callerIdentity.setListener(securityWatch);
   onBodyMismatch((input) => void securityWatch.onImpersonation(input));
   incidentRoutes.setSecurityActivity(() => securityWatch.activity());
+  incidentRoutes.setSecurityTools(securityWatch);
   securityWatch.start();
   caixaRegistrationRoutes.setIncidents(incidentRoutes);
   const normativoKnowledge = new NormativoKnowledgeService(
