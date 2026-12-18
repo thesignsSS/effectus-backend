@@ -60,6 +60,8 @@ export interface ItbiValues {
   fgts: string;
   subsidio: string;
   orgaoFinanciador: string;
+  /** "Valor Atribuído" da Avaliação de Engenharia (tabela "Tipo de Atribuição de Valor"). */
+  avaliacao: string;
 }
 
 export interface ItbiData {
@@ -133,6 +135,7 @@ export function emptyItbiData(): ItbiData {
       fgts: '',
       subsidio: '',
       orgaoFinanciador: '',
+      avaliacao: '',
     },
   };
 }
@@ -300,6 +303,8 @@ function readValues(text: string): ItbiValues {
   values.fgts = money(field(block, 'Valor Total Utilizado FGTS'));
   values.subsidio = money(field(block, 'Subsídio Complemento Capacidade Financeira'));
 
+  values.avaliacao = readAppraisal(text);
+
   const total = parseMoney(values.compraVenda);
   const financed = parseMoney(values.financiado);
 
@@ -308,6 +313,21 @@ function readValues(text: string): ItbiValues {
   }
 
   return values;
+}
+
+/**
+ * Tabela "Tipo de Atribuição de Valor": linha "Avaliação de Engenharia", com a
+ * identificação da demanda, o "Valor Atribuído", a data da peça técnica... O
+ * valor é o primeiro número com centavos depois do nome da linha. Se houver
+ * mais de uma avaliação, vale a última.
+ */
+function readAppraisal(text: string): string {
+  const regex = /Avalia[çc][ãa]o\s+de\s+Engenharia[^,]{0,160}?(\d{1,3}(?:\.\d{3})*,\d{2})(?!\d)/gi;
+  let value = '';
+  for (const match of text.matchAll(regex)) {
+    value = money(match[1]);
+  }
+  return value;
 }
 
 // ---- Utilitários de leitura -----------------------------------------------
