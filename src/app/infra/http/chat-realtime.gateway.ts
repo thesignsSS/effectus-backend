@@ -5,6 +5,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { ChatConversationSummary, ChatMessageItem } from '../../domain/interfaces/chat-store.interface.js';
 import { Logger } from '../../domain/interfaces/logger.interface.js';
 import { NotificationItem } from '../../domain/interfaces/notification-store.interface.js';
+import type { CallerIdentityService } from './caller-identity.js';
 
 type ChatSocketMessage =
   | {
@@ -50,6 +51,7 @@ export interface ChatRealtimeGatewayConfig {
 export class ChatRealtimeGateway {
   private readonly webSocketServer = new WebSocketServer({ noServer: true });
   private readonly socketsByUserId = new Map<string, Set<WebSocket>>();
+  private callerIdentity: Pick<CallerIdentityService, 'checkSocket'> | null = null;
 
   constructor(
     private readonly config: ChatRealtimeGatewayConfig,
@@ -62,6 +64,11 @@ export class ChatRealtimeGateway {
     ) => {
       this.handleConnection(socket, request, userId.toString());
     });
+  }
+
+  /** Segurança: confere o token da sessão que o site manda na URL (`token`). */
+  setCallerIdentity(callerIdentity: Pick<CallerIdentityService, 'checkSocket'>) {
+    this.callerIdentity = callerIdentity;
   }
 
   attach(server: http.Server) {
@@ -82,9 +89,31 @@ export class ChatRealtimeGateway {
         return;
       }
 
-      this.webSocketServer.handleUpgrade(request, socket, head, (webSocket) => {
-        this.webSocketServer.emit('connection', webSocket, request, userId);
-      });
+      const accept = () =>
+        this.webSocketServer.handleUpgrade(request, socket, head, (webSocket) => {
+          this.webSocketServer.emit('connection', webSocket, request, userId);
+        });
+
+      if (!this.callerIdentity) {
+        accept();
+        return;
+      }
+
+      // Sem token ainda passa (fase A/B); token inválido ou de outra pessoa, não.
+      this.callerIdentity
+        .checkSocket(requestUrl.searchParams.get('token'), userId)
+        .then((caller) => {
+          if (caller.status === 'invalid' || caller.status === 'mismatch') {
+            socket.write(`HTTP/1.1 ${caller.status === 'invalid' ? '401 Unauthorized' : '403 Forbidden'}\r\n\r\n`);
+            socket.destroy();
+            return;
+          }
+          accept();
+        })
+        .catch(() => {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          socket.destroy();
+        });
     });
   }
 
