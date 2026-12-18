@@ -361,6 +361,7 @@ export class CaixaRegistrationHttpRoutes {
         return null;
       });
       const triage = await (this.incidents?.activity() ?? Promise.resolve(null)).catch(() => null);
+      const security = await (this.incidents?.securityActivity() ?? Promise.resolve(null)).catch(() => null);
       sendJson(response, 200, {
         ok: true,
         activity: {
@@ -369,6 +370,7 @@ export class CaixaRegistrationHttpRoutes {
           office,
           triage,
           assistant: this.assistantActivity?.() ?? null,
+          security,
         },
       });
       return;

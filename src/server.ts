@@ -70,7 +70,8 @@ import { ProcessFormSubmissionUseCase } from './app/use-cases/process-form-submi
 import { ProcessEngineeringRequestUseCase } from './app/use-cases/process-engineering-request.usecase.js';
 import { RegisterDocumentUseCase } from './app/use-cases/register-document.usecase.js';
 import { env } from './config/env.js';
-import { CallerIdentityService, supabaseTokenVerifier } from './app/infra/http/caller-identity.js';
+import { CallerIdentityService, onBodyMismatch, supabaseTokenVerifier } from './app/infra/http/caller-identity.js';
+import { SecurityWatchService } from './app/services/security-watch.service.js';
 
 export function buildApp(): WhatsAppController {
   const logger = new ConsoleLogger();
@@ -311,6 +312,18 @@ export function buildApp(): WhatsAppController {
     }, { reflexes: incidentReflexes, report: incidentWeeklyReport });
   incidentRoutes.setSecurityReport(() => callerIdentity.report());
   chatRealtimeGateway.setCallerIdentity(callerIdentity);
+  // Agente de segurança (fase 1): vigia do servidor; alertas em Falhas do sistema + sino.
+  const securityWatch = new SecurityWatchService(
+    incidentStore,
+    notificationService,
+    profileStore,
+    () => notificationStore.listUserIdsByRole('admin'),
+    logger,
+  );
+  callerIdentity.setListener(securityWatch);
+  onBodyMismatch((input) => void securityWatch.onImpersonation(input));
+  incidentRoutes.setSecurityActivity(() => securityWatch.activity());
+  securityWatch.start();
   caixaRegistrationRoutes.setIncidents(incidentRoutes);
   const normativoKnowledge = new NormativoKnowledgeService(
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
@@ -393,7 +406,7 @@ export function buildApp(): WhatsAppController {
     },
   );
   caixaRegistrationRoutes.setAssistantActivity(() => effectusAssistantService.activity());
-  new FormSubmissionHttpServer(
+  const formSubmissionServer = new FormSubmissionHttpServer(
     {
       port: env.formSubmissionHttpPort,
       maxBodyBytes: env.formSubmissionMaxBodyMb * 1024 * 1024,
@@ -419,7 +432,9 @@ export function buildApp(): WhatsAppController {
     caixaAgreementLetter,
     caixaRegistrationService,
     callerIdentity,
-  ).start();
+  );
+  formSubmissionServer.setSecurityWatch(securityWatch);
+  formSubmissionServer.start();
   const remittanceSessionService = new RemittanceSessionService();
   const processIncomingDocument = new ProcessIncomingDocumentUseCase(
     fileService,

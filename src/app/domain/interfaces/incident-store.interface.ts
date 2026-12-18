@@ -1,5 +1,5 @@
 /** Falhas do sistema registradas para o escritório e o agente de triagem. */
-export const INCIDENT_KINDS = ['robo', 'fila', 'leitura', 'robo_offline', 'email'] as const;
+export const INCIDENT_KINDS = ['robo', 'fila', 'leitura', 'robo_offline', 'email', 'seguranca'] as const;
 export type IncidentKind = (typeof INCIDENT_KINDS)[number];
 
 export const INCIDENT_STATUSES = ['nova', 'investigada', 'correcao_proposta', 'resolvida', 'ignorada'] as const;
