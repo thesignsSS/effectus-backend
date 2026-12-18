@@ -31,6 +31,14 @@ function build() {
   };
   const scan = vi.fn(async () => ({ fresh: 2, errors: 0 }));
   const notifyProposal = vi.fn(async () => undefined);
+  const learning = {
+    reflexes: {
+      list: vi.fn(async () => []),
+      setActive: vi.fn(async (id: string, active: boolean) => ({ id, active })),
+      learnFrom: vi.fn(async () => null),
+    },
+    report: { build: vi.fn(async (days?: number) => ({ seen: 0, days })) },
+  };
   const caixa = {
     getForProposal: vi.fn(async () => null),
     getScreenshot: vi.fn(async () => null),
@@ -46,8 +54,9 @@ function build() {
     { getById: vi.fn(async (id: string) => profiles[id] ?? null) } as never,
     { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
     { agentApiKey: 'chave-do-agente', caixa: caixa as never, notifyProposal },
+    learning,
   );
-  return { routes, store, scan, caixa, notifyProposal };
+  return { routes, store, scan, caixa, notifyProposal, learning };
 }
 
 async function call(routes: IncidentsHttpRoutes, method: string, path: string, body?: unknown, agentKey?: string) {
@@ -156,5 +165,22 @@ describe('rotas das falhas do sistema', () => {
     expect(activity.lastAgentAt).not.toBeNull();
     expect(activity.lastAgentAction).toBe('olhando as falhas novas');
     expect(activity.open).toBeGreaterThanOrEqual(0);
+  });
+
+  it('fase 4: ignorar ensina reflexo; relatório e reflexos só para admin', async () => {
+    const { routes, learning } = build();
+    await call(routes, 'POST', '/api/incidents/inc-1/status', { userId: 'admin', status: 'ignorada' });
+    expect(learning.reflexes.learnFrom).toHaveBeenCalledWith(expect.objectContaining({ status: 'ignorada' }));
+
+    const report = await call(routes, 'GET', '/api/incidents/report?userId=admin&days=7');
+    expect(report.status).toBe(200);
+    expect(learning.report.build).toHaveBeenCalledWith(7);
+    expect((await call(routes, 'GET', '/api/incidents/report?userId=corretor')).status).toBe(403);
+
+    expect((await call(routes, 'GET', '/api/incidents/reflexes?userId=admin')).status).toBe(200);
+    const off = await call(routes, 'POST', '/api/incidents/reflexes/r1', { userId: 'admin', active: false });
+    expect(off.status).toBe(200);
+    expect(learning.reflexes.setActive).toHaveBeenCalledWith('r1', false);
+    expect((await call(routes, 'POST', '/api/incidents/reflexes/r1', { userId: 'admin', active: 'nao' })).status).toBe(400);
   });
 });

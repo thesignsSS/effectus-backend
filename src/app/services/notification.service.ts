@@ -258,6 +258,19 @@ export class NotificationService {
   }
 
   /** Falha registrada pelo monitor (fase 1 do agente de triagem): todos os admins. */
+  /** Aviso no sino de todos os administradores (relatório e reflexos das falhas). */
+  async notifyAdminsAboutFailures(input: { title: string; message: string }): Promise<NotificationItem[]> {
+    const adminIds = await this.store.listUserIdsByRole('admin');
+    return this.store.createMany(
+      adminIds.map((userId) => ({
+        userId,
+        type: 'caixa_registration_attention' as const,
+        title: input.title.slice(0, 160),
+        message: truncateMessage(input.message),
+      })),
+    );
+  }
+
   async notifyAdminsAboutIncident(incident: {
     title: string;
     message: string;
