@@ -79,6 +79,8 @@ const ESPELHO_NOVO = [
   'Descrição: UM APARTAMENTO RESIDENCIAL DE n 101, DO CONDOMINIO JARDIM TESTE, SITUADO NA RUA PROJETADA 10,',
   'BAIRRO NOVO, ITAITINGA-CE',
   'Data do Habite-se: 01/01/2026',
+  'Tipo de Atribuição de Valor \tIdentificação da Demanda \tValor Atribuído \tData da Peça Técnica',
+  'Avaliação de Engenharia \t0000.0000.000000000/2026.01.01 \t250.000,00 \t28/10/2026 \tNão se aplica \t0',
   '4 - PESQUISA DE SUBSÍDIOS',
   '5 - VALORES DA OPERAÇÃO',
   '5.3 - Negociação da Proposta',
@@ -163,7 +165,19 @@ describe('parseEspelhoText', () => {
       fgts: '0,00',
       subsidio: '10.000,00',
       orgaoFinanciador: 'CAIXA ECONÔMICA FEDERAL',
+      avaliacao: '250.000,00',
     });
+  });
+
+  it('lê o valor de avaliação mesmo com a linha quebrada e fica vazio sem a tabela', () => {
+    const quebrado = ESPELHO_NOVO.replace(
+      'Avaliação de Engenharia \t0000.0000.000000000/2026.01.01 \t250.000,00',
+      'Avaliação de\nEngenharia\n0000.0000.000000000/2026.01.01\n187.500,50',
+    );
+    expect(parseEspelhoText(quebrado).valores.avaliacao).toBe('187.500,50');
+
+    const semTabela = ESPELHO_NOVO.replace(/Avaliação de Engenharia[^\n]*\n/, '');
+    expect(parseEspelhoText(semTabela).valores.avaliacao).toBe('');
   });
 
   it('lê vendedor pessoa física e dois compradores', () => {
