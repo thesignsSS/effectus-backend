@@ -57,7 +57,7 @@ vi.mock('@supabase/supabase-js', () => ({
   }),
 }));
 
-import { ProposalEmailReplySyncService } from '../../src/app/services/proposal-email-reply-sync.service.js';
+import { emailAttachmentPrefix, isEmailAttachmentFilename, ProposalEmailReplySyncService } from '../../src/app/services/proposal-email-reply-sync.service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -261,7 +261,7 @@ describe('ProposalEmailReplySyncService: anexos da agência', () => {
     const [content, filename] = storage.upload.mock.calls[0]!;
     expect(content.toString()).toContain('%PDF-1.4');
     expect(filename).toMatch(/^email_[0-9a-f]{12}_1_extrato_fgts\.pdf$/);
-    expect(proposalStore.addDocuments).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'p1', brokerUserId: 'u1', documentScope: 'proposal', documents: [expect.objectContaining({ originalFilename: 'extrato fgts.pdf', contentType: 'application/pdf' })] }));
+    expect(proposalStore.addDocuments).toHaveBeenCalledWith(expect.objectContaining({ proposalId: 'p1', brokerUserId: 'u1', documentScope: 'proposal', skipAudit: true, documents: [expect.objectContaining({ originalFilename: 'extrato fgts.pdf', contentType: 'application/pdf' })] }));
     const { message } = proposalStore.appendAuditComment.mock.calls[0]![0] as { message: string };
     expect(message).toBe('Resposta recebida de ag@x.com ao e-mail "Extrato FGTS". Anexo guardado nos documentos da proposta: extrato fgts.pdf.');
   });
@@ -360,5 +360,14 @@ describe('ProposalEmailReplySyncService.runIfScheduled', () => {
     at('2026-12-02T17:10:00Z');
     await internals.runIfScheduled();
     expect(sync).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('isEmailAttachmentFilename', () => {
+  it('reconhece só os documentos guardados de anexo de resposta por e-mail', () => {
+    expect(isEmailAttachmentFilename(`${emailAttachmentPrefix('<abc@caixa.gov.br>')}1_extrato.pdf`)).toBe(true);
+    expect(isEmailAttachmentFilename('extrato fgts.pdf')).toBe(false);
+    expect(isEmailAttachmentFilename('email_marketing.pdf')).toBe(false);
+    expect(isEmailAttachmentFilename(null)).toBe(false);
   });
 });

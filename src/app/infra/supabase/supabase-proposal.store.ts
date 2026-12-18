@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { EMAIL_ATTACHMENT_UPLOADER_NAME, isEmailAttachmentFilename } from '../../services/proposal-email-reply-sync.service.js';
 import { randomUUID } from 'node:crypto';
 import {
   AcceptProposalShareLinkResult,
@@ -824,6 +825,7 @@ export class SupabaseProposalStore implements ProposalStore {
     proposalId: string;
     documents: CreateProposalInput['documents'];
     documentScope?: ProposalDocumentScope;
+    skipAudit?: boolean;
   }): Promise<void> {
     const access = await this.resolveAccess(input.brokerUserId);
     const proposal = await this.getProposalContext({
@@ -851,6 +853,11 @@ export class SupabaseProposalStore implements ProposalStore {
 
     if (error) {
       throw new Error(`Supabase proposal documents add failed: ${error.message}`);
+    }
+
+    // Anexo de resposta por e-mail: a sincronização já registra "Resposta recebida… anexo guardado".
+    if (input.skipAudit) {
+      return;
     }
 
     const uploadedNames = input.documents
@@ -1305,10 +1312,14 @@ export class SupabaseProposalStore implements ProposalStore {
 
     const mapDocument = (document: ProposalDocumentRow) => {
       const uploadedByUserId = document.uploaded_by_user_id ?? row.broker_user_id;
-      const isUploadedByProposalOwner = uploadedByUserId === row.broker_user_id;
-      const uploadedByName =
-        uploaderNames.get(uploadedByUserId)?.trim() ||
-        (isUploadedByProposalOwner ? row.broker_name ?? 'Corretor' : 'Usuário');
+      // Anexo que a agência mandou por e-mail: fica no nome do corretor no banco, mas
+      // quem enviou foi a agência (PROP-241: o extrato do FGTS parecia enviado pelo corretor).
+      const fromAgencyEmail = isEmailAttachmentFilename(document.filename);
+      const isUploadedByProposalOwner = !fromAgencyEmail && uploadedByUserId === row.broker_user_id;
+      const uploadedByName = fromAgencyEmail
+        ? EMAIL_ATTACHMENT_UPLOADER_NAME
+        : uploaderNames.get(uploadedByUserId)?.trim() ||
+          (isUploadedByProposalOwner ? row.broker_name ?? 'Corretor' : 'Usuário');
 
       return {
         id: document.id,

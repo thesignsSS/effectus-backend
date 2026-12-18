@@ -356,6 +356,8 @@ export interface ProposalStore {
     proposalId: string;
     documents: ProposalDocumentInput[];
     documentScope?: ProposalDocumentScope;
+    /** Quem chama já registra a própria auditoria (ex.: anexo de resposta por e-mail). */
+    skipAudit?: boolean;
   }): Promise<void>;
   getProposalContext(input: {
     brokerUserId: string;
