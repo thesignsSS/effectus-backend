@@ -8,6 +8,7 @@ import {
 import { Logger } from '../../domain/interfaces/logger.interface.js';
 import { ProfileStore } from '../../domain/interfaces/profile-store.interface.js';
 import { LAUDO_STATUS_LABEL, LaudoConsultationService } from '../../services/laudo-consultation.service.js';
+import { assertBodyIdentity, IdentityMismatchError } from './caller-identity.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -319,8 +320,11 @@ export class LaudoConsultationHttpRoutes {
         throw new Error('not an object');
       }
 
+      assertBodyIdentity(request, parsed);
+
       return parsed as JsonObject;
-    } catch {
+    } catch (error) {
+      if (error instanceof IdentityMismatchError) throw new HttpError(403, error.message);
       throw new HttpError(400, 'JSON inválido');
     }
   }

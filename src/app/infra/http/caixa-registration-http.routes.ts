@@ -27,6 +27,7 @@ import type { LaudoConsultationHttpRoutes } from './laudo-consultation-http.rout
 import type { MarketingHttpRoutes } from './marketing-http.routes.js';
 import type { NormativosHttpRoutes } from './normativos-http.routes.js';
 import type { OfficeStats } from '../supabase/supabase-office-stats.store.js';
+import { assertBodyIdentity, IdentityMismatchError } from './caller-identity.js';
 
 export interface CaixaRegistrationRoutesConfig {
   /** Chave própria do robô (CAIXA_ROBOT_API_KEY); não é a chave do site. */
@@ -613,8 +614,11 @@ export class CaixaRegistrationHttpRoutes {
         throw new Error('not an object');
       }
 
+      assertBodyIdentity(request, parsed);
+
       return parsed as JsonObject;
-    } catch {
+    } catch (error) {
+      if (error instanceof IdentityMismatchError) throw new HttpError(403, error.message);
       throw new HttpError(400, 'JSON inválido');
     }
   }
