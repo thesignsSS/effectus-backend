@@ -19,6 +19,14 @@ const SYNC_HOURS = ['07', '08', '09', '10', '11', '12', '13', '14', '15', '16', 
 // Resposta de agência pode levar mais de uma semana; o status "sem resposta" do site continua em 5 dias.
 const SYNC_LOOKBACK_DAYS = 15;
 
+/** Quem aparece como "Enviado por" nos anexos que vieram em resposta por e-mail. */
+export const EMAIL_ATTACHMENT_UPLOADER_NAME = 'E-mail da agência';
+
+/** Documento guardado a partir de um anexo de resposta por e-mail (ver emailAttachmentPrefix). */
+export function isEmailAttachmentFilename(filename: string | null | undefined): boolean {
+  return /^email_[0-9a-f]{12}_/.test(filename ?? '');
+}
+
 /** Prefixo dos documentos que vieram anexados em resposta por e-mail (um por mensagem recebida). */
 export function emailAttachmentPrefix(replyMessageId: string): string {
   return `email_${createHash('sha1').update(replyMessageId).digest('hex').slice(0, 12)}_`;
@@ -168,7 +176,7 @@ export class ProposalEmailReplySyncService {
         const storageLocation = await this.storage.upload(attachment.content, filename, { clientName: context?.clientName, brokerName: 'email-agencia' });
         documents.push({ filename, originalFilename: attachment.filename, storageLocation, contentType: attachment.contentType, sizeBytes: attachment.content.length, uploadedAt: now, uploadedByUserId: input.brokerUserId });
       }
-      await this.proposalStore.addDocuments({ brokerUserId: input.brokerUserId, proposalId: input.proposalId, documentScope: 'proposal', documents });
+      await this.proposalStore.addDocuments({ brokerUserId: input.brokerUserId, proposalId: input.proposalId, documentScope: 'proposal', documents, skipAudit: true });
       this.logger.info('Anexos de resposta por e-mail guardados na proposta', { proposalId: input.proposalId, arquivos: documents.length });
       return input.attachments.map((attachment) => attachment.filename);
     } catch (error) {
