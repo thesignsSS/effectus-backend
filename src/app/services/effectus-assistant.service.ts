@@ -374,6 +374,9 @@ export function formatNormativoContext(trechos: TrechoEncontrado[], isAdmin: boo
     'COMO USAR OS TRECHOS:',
     '- Em dúvida de renda, documento, ocupação ou avaliação, responda com base nesses trechos e termine com "(Fonte: " + a referência do trecho usado, copiada exatamente como está depois do número entre colchetes, sem o título + ")". Não troque o nome do documento.',
     '- Se os trechos não respondem a pergunta, diga que não achou isso no normativo e sugira confirmar com a agência. Não invente regra.',
+    '- Use só o que está escrito nos trechos. Não acrescente exemplos, nomes de benefícios ou programas, valores, prazos ou regras que não estejam neles, nem do seu conhecimento geral. Se o trecho dá exemplos, cite só esses.',
+    '- Mantenha a condição da regra como está no trecho (ex.: "quando estiver em desacordo com a Receita"); não troque por um sim/não mais simples.',
+    '- Tabelas vêm uma linha por item, no formato "código | nome": para código, espécie ou ocupação, procure a linha correspondente no trecho.',
     isAdmin
       ? '- O usuário é administrador: pode citar frases do trecho entre aspas quando ajudar.'
       : '- O usuário é corretor: NUNCA copie nem cite frases do texto dos trechos; explique com suas palavras e informe só a referência (documento e item).',
