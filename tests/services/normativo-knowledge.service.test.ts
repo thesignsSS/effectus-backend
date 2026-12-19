@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NormativoKnowledgeService, NormativoStore, toTsQuery } from '../../src/app/services/normativo-knowledge.service.js';
+import { NormativoKnowledgeService, NormativoStore, specificTsQuery, toTsQuery } from '../../src/app/services/normativo-knowledge.service.js';
 import { OpenRouterEmbeddingsClient } from '../../src/app/infra/llm/openrouter-embeddings.client.js';
 
 const TEXTO = [
@@ -105,5 +105,37 @@ describe('busca com a dúvida reescrita nos termos do normativo', () => {
     const service = new NormativoKnowledgeService(store, { embed: async () => [[1]] }, async () => '');
 
     expect(await service.search('cabeleireiro')).toHaveLength(1);
+  });
+});
+
+describe('termo específico da pergunta (ocupação, código)', () => {
+  it('tira as palavras comuns do assunto', () => {
+    expect(specificTsQuery('Cabeleireiro entra como renda formal ou informal?')).toBe('cabeleireiro');
+    expect(specificTsQuery('Benefício do INSS espécie 41 é o quê?')).toBe('41');
+    expect(specificTsQuery('Renda formal conta como?')).toBe('');
+  });
+
+  it('trecho achado só pelo termo específico entra no resultado', async () => {
+    const tabela = { id: 'tab', documento: 'Anexo Fictício', item: '', titulo: '', texto: 'OCUPACAO FICTICIA', similaridade: 0.2, exato: true };
+    const manual = { id: 'man', documento: 'Manual', item: '1', titulo: '', texto: 'x', similaridade: 0.5, exato: false };
+    const store = makeStore();
+    store.search.mockImplementation(async ({ texto }: { texto: string }) => (texto === 'cabeleireiro' ? [tabela, manual] : [manual]));
+    const service = new NormativoKnowledgeService(store, { embed: async () => [[1, 0]] }, async () => '', {
+      rewrite: async () => 'renda formal, renda informal, cabeleireiro',
+    });
+
+    const found = await service.search('Cabeleireiro entra como renda formal ou informal?');
+
+    expect(found.map((item) => item.id)).toEqual(['man', 'tab']);
+    expect(store.search).toHaveBeenCalledWith(expect.objectContaining({ texto: 'cabeleireiro', limite: 2 }));
+  });
+
+  it('sem termo específico faz uma busca só', async () => {
+    const store = makeStore([{ similaridade: 0.5 }]);
+    const service = new NormativoKnowledgeService(store, { embed: async () => [[1]] }, async () => '');
+
+    await service.search('Renda formal conta como?');
+
+    expect(store.search).toHaveBeenCalledTimes(1);
   });
 });
