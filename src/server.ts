@@ -72,6 +72,7 @@ import { RegisterDocumentUseCase } from './app/use-cases/register-document.useca
 import { env } from './config/env.js';
 import { CallerIdentityService, onBodyMismatch, supabaseTokenVerifier } from './app/infra/http/caller-identity.js';
 import { SecurityWatchService } from './app/services/security-watch.service.js';
+import { RateLimiter } from './app/infra/http/http-protection.js';
 
 export function buildApp(): WhatsAppController {
   const logger = new ConsoleLogger();
@@ -310,7 +311,8 @@ export function buildApp(): WhatsAppController {
               : incident.diagnosis ?? '',
         }),
     }, { reflexes: incidentReflexes, report: incidentWeeklyReport });
-  incidentRoutes.setSecurityReport(() => callerIdentity.report());
+  const rateLimiter = new RateLimiter();
+  incidentRoutes.setSecurityReport(() => ({ ...callerIdentity.report(), protection: rateLimiter.report() }));
   chatRealtimeGateway.setCallerIdentity(callerIdentity);
   // Agente de segurança (fase 1): vigia do servidor; alertas em Falhas do sistema + sino.
   const securityWatch = new SecurityWatchService(
@@ -325,6 +327,8 @@ export function buildApp(): WhatsAppController {
   incidentRoutes.setSecurityActivity(() => securityWatch.activity());
   incidentRoutes.setSecurityTools(securityWatch);
   securityWatch.start();
+  rateLimiter.setOnBlock((input) => void securityWatch.onRateBlocked(input));
+  setInterval(() => rateLimiter.prune(), 10 * 60_000).unref();
   caixaRegistrationRoutes.setIncidents(incidentRoutes);
   const normativoKnowledge = new NormativoKnowledgeService(
     new SupabaseNormativoStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
@@ -435,6 +439,7 @@ export function buildApp(): WhatsAppController {
     callerIdentity,
   );
   formSubmissionServer.setSecurityWatch(securityWatch);
+  formSubmissionServer.setRateLimiter(rateLimiter);
   formSubmissionServer.start();
   const remittanceSessionService = new RemittanceSessionService();
   const processIncomingDocument = new ProcessIncomingDocumentUseCase(

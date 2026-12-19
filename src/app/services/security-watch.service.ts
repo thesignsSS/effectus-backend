@@ -139,6 +139,19 @@ export class SecurityWatchService {
     });
   }
 
+  /** Endereço posto para esperar pelo limite de chamadas (fase D). */
+  async onRateBlocked(input: { ip: string; reason: 'excesso' | 'falhas' }) {
+    await this.raise({
+      fingerprint: `seguranca:bloqueio:${input.ip}`,
+      title: 'Segurança — endereço bloqueado por alguns minutos',
+      message:
+        input.reason === 'falhas'
+          ? `${input.ip} errou a chave ou a sessão muitas vezes seguidas e ficou 10 minutos esperando.`
+          : `${input.ip} fez chamadas demais em 5 minutos e ficou 10 minutos esperando.`,
+      evidence: { ip: input.ip, reason: input.reason },
+    });
+  }
+
   /** Download/visualização de documento. Avisa quando um usuário baixa demais. */
   async onDocumentAccess(input: { userId: string | null; route: string; zip?: boolean }) {
     if (!input.userId) return;

@@ -54,6 +54,7 @@ import {
 } from '../../utils/file-validator.js';
 import { assertBodyIdentity, type CallerIdentityService, clientIp, IdentityMismatchError, routeKey, verifiedCaller } from './caller-identity.js';
 import type { SecurityWatchService } from '../../services/security-watch.service.js';
+import { applyProtectionHeaders, isRateLimitExempt, sendTooManyRequests, type RateLimiter } from './http-protection.js';
 
 /** Rotas que abrem/baixam documento (para o vigia de download em massa). */
 const DOCUMENT_ACCESS_ROUTES = [
@@ -115,6 +116,13 @@ export class FormSubmissionHttpServer {
   private securityWatch: Pick<SecurityWatchService, 'onBadKey' | 'onDocumentAccess'> | null = null;
 
   /** Vigia de segurança (alertas em Falhas do sistema). */
+  private rateLimiter: RateLimiter | null = null;
+
+  /** Fase D: limite de chamadas por endereço. */
+  setRateLimiter(limiter: RateLimiter) {
+    this.rateLimiter = limiter;
+  }
+
   setSecurityWatch(watch: Pick<SecurityWatchService, 'onBadKey' | 'onDocumentAccess'>) {
     this.securityWatch = watch;
   }
@@ -153,7 +161,9 @@ export class FormSubmissionHttpServer {
     request: IncomingMessage,
     response: ServerResponse,
   ): Promise<void> {
-    this.setCorsHeaders(response);
+    const ip = clientIp(request);
+    const refusedOrigin = applyProtectionHeaders(request, response);
+    if (refusedOrigin) this.rateLimiter?.refusedOrigin(refusedOrigin);
 
     if (request.method === 'OPTIONS') {
       response.writeHead(204);
@@ -163,11 +173,20 @@ export class FormSubmissionHttpServer {
 
     const requestUrl = new URL(request.url ?? '/', 'http://localhost');
 
+    if (this.rateLimiter && !isRateLimitExempt(requestUrl.pathname, ip)) {
+      const wait = this.rateLimiter.hit(ip);
+      if (wait > 0) {
+        sendTooManyRequests(response, wait);
+        return;
+      }
+    }
+
     // Quem está logado no site: o token do Supabase vale mais que o userId do pedido.
     if (this.callerIdentity) {
       const caller = await this.callerIdentity.check(request, requestUrl);
 
       if (caller.status === 'invalid') {
+        this.rateLimiter?.fail(ip);
         this.sendJson(response, 401, { ok: false, error: 'Sessão expirada. Entre de novo no site.' });
         return;
       }
@@ -195,7 +214,8 @@ export class FormSubmissionHttpServer {
     }
 
     if (!this.isAuthorized(request)) {
-      void this.securityWatch?.onBadKey({ ip: clientIp(request), route: routeKey(request.method, requestUrl.pathname) });
+      this.rateLimiter?.fail(ip);
+      void this.securityWatch?.onBadKey({ ip, route: routeKey(request.method, requestUrl.pathname) });
       this.sendJson(response, 401, { ok: false, error: 'Não autorizado' });
       return;
     }
@@ -1785,15 +1805,6 @@ export class FormSubmissionHttpServer {
       formData,
       documents,
     };
-  }
-
-  private setCorsHeaders(response: ServerResponse): void {
-    response.setHeader('Access-Control-Allow-Origin', '*');
-    response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-    response.setHeader(
-      'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-api-key, x-user-token',
-    );
   }
 
   private async handleListProposals(
