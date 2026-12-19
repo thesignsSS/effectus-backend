@@ -20,6 +20,18 @@ export function isOtherAgreementBlock(message: string | null | undefined): boole
   return /outro conv[eê]nio/i.test(message ?? '');
 }
 
+/** O CAIXA Aqui recusa quando o nome digitado não é o que está no CPF (ex.: nome de casada). */
+export function isNameMismatchWithReceita(message: string | null | undefined): boolean {
+  const text = (message ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return /nome\b[^.\n]*divergente[^.\n]*receita/i.test(text);
+}
+
+/** Pendência do nome divergente da Receita (mesmo pedido que o escritório faz). */
+export function nameMismatchIssue(personLabel: string, name: string | null | undefined): string {
+  const who = name?.trim() ? `${name.trim()} (${personLabel.toLowerCase()})` : personLabel.toLowerCase();
+  return `Documento de identificação de ${who} atualizado: o CAIXA Aqui recusou o cadastro porque o nome está diferente do que consta na Receita Federal. Se o nome mudou (ex.: nome de casada), envie o documento com o nome atual e corrija o nome na Receita.`;
+}
+
 /** Carta de cancelamento: arquivo com "carta" ou "cancel" no nome (regra do escritório). */
 export function isAgreementLetter(document: Pick<ProposalDocument, 'originalFilename' | 'displayName'>): boolean {
   const name = `${document.displayName ?? ''} ${document.originalFilename ?? ''}`
