@@ -77,6 +77,8 @@ describe('assistente com os normativos (RAG)', () => {
     expect(corretor).toContain('[1] Manual Fictício, item 2.1 — DOCUMENTO DE TESTE');
     expect(corretor).toContain('NUNCA copie nem cite frases');
     expect(formatNormativoContext([trecho], true)).toContain('pode citar frases');
+    expect(corretor).toContain('Não acrescente exemplos');
+    expect(corretor).toContain('código | nome');
     expect(formatNormativoContext([], false)).toBe('');
   });
 
