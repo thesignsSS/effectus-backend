@@ -313,6 +313,19 @@ export function buildApp(): WhatsAppController {
     }, { reflexes: incidentReflexes, report: incidentWeeklyReport });
   const rateLimiter = new RateLimiter();
   incidentRoutes.setSecurityReport(() => ({ ...callerIdentity.report(), protection: rateLimiter.report() }));
+  // Agente de segurança (fase 3): bloco de segurança no relatório de segunda.
+  incidentWeeklyReport.setSecuritySnapshot(() => {
+    const identity = callerIdentity.report();
+    const protection = rateLimiter.report();
+    return {
+      since: identity.since,
+      logins: identity.counts,
+      blockedTotal: protection.blockedTotal,
+      blockedNow: protection.blockedNow.length,
+      refusedOrigins: protection.refusedOrigins.length,
+      lastAgentAt: incidentRoutes.securityAgentLastSeen(),
+    };
+  });
   chatRealtimeGateway.setCallerIdentity(callerIdentity);
   // Agente de segurança (fase 1): vigia do servidor; alertas em Falhas do sistema + sino.
   const securityWatch = new SecurityWatchService(

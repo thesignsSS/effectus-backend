@@ -165,6 +165,11 @@ export class IncidentsHttpRoutes {
   private lastSecurityAgentAt: string | null = null;
   private lastSecurityAgentAction: string | null = null;
 
+  /** Última passada do agente de segurança (memória; zera no deploy). */
+  securityAgentLastSeen(): string | null {
+    return this.lastSecurityAgentAt;
+  }
+
   setSecurityTools(tools: SecurityAgentTools): void {
     this.securityTools = tools;
   }
