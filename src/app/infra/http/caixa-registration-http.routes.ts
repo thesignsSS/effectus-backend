@@ -1,4 +1,5 @@
 import { CAIXA_FIELD_OPTIONS, CAIXA_OCCUPATION_OPTIONS } from '../../domain/constants/caixa-consistency.js';
+import { incomeChecksForPeople } from '../../domain/constants/caixa-income-checks.js';
 import type { AssistantActivity } from '../../services/effectus-assistant.service.js';
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
@@ -437,6 +438,13 @@ export class CaixaRegistrationHttpRoutes {
         ok: true,
         enabled: this.service.enabled,
         registration: job ? serializeJob(job, isAdmin) : null,
+        // Etapa 4 dos normativos: o que conferir na validação de renda (com a referência do item).
+        incomeChecks: job
+          ? incomeChecksForPeople([
+              { person: caixaPersonLabel(job, 0), data: job.registrationData },
+              ...job.people.map((entry, index) => ({ person: caixaPersonLabel(job, index + 1), data: entry.registrationData })),
+            ])
+          : [],
         // Listas do CAIXA Aqui para o site sugerir nos campos (só admin edita o cadastro).
         options: isAdmin ? { fields: CAIXA_FIELD_OPTIONS, occupationByType: CAIXA_OCCUPATION_OPTIONS } : null,
       });
