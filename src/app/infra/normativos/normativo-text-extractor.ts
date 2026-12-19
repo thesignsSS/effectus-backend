@@ -1,9 +1,11 @@
 import { inflateRawSync } from 'node:zlib';
 import { PDFParse } from 'pdf-parse';
+import { word97Text } from './word97-reader.js';
 
 /**
  * Texto de um normativo enviado pelo admin: Word novo (.docx/.dotx), Word
- * antigo (.doc/.dot, leitura aproximada), PDF ou texto puro.
+ * antigo (.doc/.dot, pela tabela de pedaços; aproximada se não abrir), PDF
+ * ou texto puro.
  */
 export async function extractNormativoText(buffer: Buffer, filename: string): Promise<string> {
   const extension = filename.toLowerCase().split('.').pop() ?? '';
@@ -19,7 +21,7 @@ export async function extractNormativoText(buffer: Buffer, filename: string): Pr
     }
     case 'doc':
     case 'dot':
-      return legacyWordToText(buffer);
+      return legacyWordFileToText(buffer);
     case 'pdf': {
       const parser = new PDFParse({ data: new Uint8Array(buffer) });
       try {
@@ -112,17 +114,37 @@ const CP1252_HIGH = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090�
  * guarda num dos dois) e fica com a leitura que tem mais palavras. O lixo
  * que sobra é descartado na divisão em trechos.
  */
+/** Word antigo: leitura certa pela tabela de pedaços; se não abrir, varredura aproximada. */
+export function legacyWordFileToText(buffer: Buffer): string {
+  try {
+    const text = word97Text(buffer);
+    if (text.replace(/[^A-Za-zÀ-ÿ]/g, '').length >= 20) return text;
+  } catch {
+    // arquivo fora do padrão: segue para a leitura aproximada
+  }
+  return legacyWordToText(buffer);
+}
+
+/** Preenchimento binário ou XML interno do Word (metadados), não é texto do normativo. */
+function looksLikeJunk(run: string): boolean {
+  if (/[ÿþ]{4}/.test(run)) return true;
+  const tags = (run.match(/<\/?[A-Za-z][\w.-]*:[\w.-]+/g) ?? []).length;
+  return tags >= 2 || /xmlns[:=]|schemas\.(openxmlformats|microsoft)\.com/.test(run);
+}
+
 export function legacyWordToText(buffer: Buffer): string {
   const runs = (read: (push: (code: number | null) => void) => void): string => {
     const out: string[] = [];
     let run = '';
     const flush = () => {
-      if (run.replace(/[^A-Za-zÀ-ÿ]/g, '').length >= 12) out.push(run);
+      if (run.replace(/[^A-Za-zÀ-ÿ]/g, '').length >= 12 && !looksLikeJunk(run)) out.push(run);
       run = '';
     };
     read((code) => {
       if (code === null) flush();
-      else run += code === 13 ? '\n' : String.fromCharCode(code);
+      // 7 = fim de célula de tabela no Word antigo: vira coluna, para o código
+      // (espécie, ocupação) ficar na mesma linha do nome.
+      else run += code === 13 ? '\n' : code === 7 ? ' | ' : String.fromCharCode(code);
     });
     flush();
     return out.join('\n');
@@ -131,7 +153,13 @@ export function legacyWordToText(buffer: Buffer): string {
   const utf16 = runs((push) => {
     for (let index = 0; index + 1 < buffer.length; index += 2) {
       const code = buffer.readUInt16LE(index);
-      const ok = code === 9 || code === 10 || code === 13 || (code >= 32 && code < 0x250) || (code >= 0x2010 && code <= 0x2026);
+      const ok =
+        code === 7 ||
+        code === 9 ||
+        code === 10 ||
+        code === 13 ||
+        (code >= 32 && code < 0x250 && code !== 0xfe && code !== 0xff) ||
+        (code >= 0x2010 && code <= 0x2026);
       push(ok ? code : null);
     }
   });
