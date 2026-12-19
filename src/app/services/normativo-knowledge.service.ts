@@ -48,6 +48,17 @@ const STOPWORDS = new Set(
 );
 
 /**
+ * Palavras comuns do assunto: aparecem em quase todo trecho do manual e, na
+ * busca por palavra, empurram para fora a tabela que tem o termo específico.
+ */
+const GENERIC_TERMS = new Set(
+  'quê renda rendas formal informal benefício beneficio benefícios beneficios inss espécie especie espécies código codigo tabela ocupação ocupacao entra entram conta contam vale valem aceita aceito aceitos considerado considera comprova comprovar comprovação comprovacao comprovante documento documentos proponente cadastro cadastrar valor mensal tipo'.split(' '),
+);
+
+/** Trechos achados só pelo termo específico entram além do limite (no máximo estes). */
+const MAX_ESPECIFICOS = 2;
+
+/**
  * Normativos da Caixa para o assistente (RAG): o admin envia o arquivo, o
  * servidor divide em trechos, gera os embeddings e guarda; a busca devolve os
  * trechos mais próximos da pergunta.
@@ -112,11 +123,23 @@ export class NormativoKnowledgeService {
 
     const termos = this.rewriter ? await this.rewriter.rewrite(pergunta).catch(() => '') : '';
     const [embedding] = await this.embedder.embed([termos ? `${pergunta}\n${termos}` : pergunta]);
-    const trechos = await this.store.search({ embedding, texto: toTsQuery(termos || pergunta), limite });
+    const texto = toTsQuery(termos || pergunta);
+    // Termo específico da pergunta (ocupação, código): busca à parte, porque as
+    // palavras comuns ("renda formal") tomam a frente na busca junta.
+    const especifico = specificTsQuery(pergunta);
+    const [trechos, porTermo] = await Promise.all([
+      this.store.search({ embedding, texto, limite }),
+      especifico && especifico !== texto
+        ? this.store.search({ embedding, texto: especifico, limite: MAX_ESPECIFICOS }).catch(() => [] as TrechoEncontrado[])
+        : Promise.resolve([] as TrechoEncontrado[]),
+    ]);
+    const extras = porTermo
+      .filter((trecho) => trecho.exato && !trechos.some((found) => found.id === trecho.id))
+      .slice(0, MAX_ESPECIFICOS);
 
     return {
       termos,
-      trechos: trechos.filter((trecho) => trecho.exato || trecho.similaridade >= MIN_SIMILARIDADE),
+      trechos: [...trechos, ...extras].filter((trecho) => trecho.exato || trecho.similaridade >= MIN_SIMILARIDADE),
     };
   }
 }
@@ -129,4 +152,12 @@ export function toTsQuery(question: string): string {
     ?.filter((word) => !STOPWORDS.has(word));
 
   return [...new Set(words ?? [])].slice(0, 16).join(' | ');
+}
+
+/** Só os termos específicos da pergunta (sem as palavras comuns do assunto): "cabeleireiro", "41". */
+export function specificTsQuery(question: string): string {
+  return toTsQuery(question)
+    .split(' | ')
+    .filter((word) => word && !GENERIC_TERMS.has(word))
+    .join(' | ');
 }
