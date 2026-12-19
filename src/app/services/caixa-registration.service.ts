@@ -59,7 +59,13 @@ import {
   type SavedIncomeValidation,
   type SavedIncomeValidationDocument,
 } from '../domain/constants/income-validation-prefill.js';
-import { CaixaAgreementLetterService, isOtherAgreementBlock, isUnblockedReply } from './caixa-agreement-letter.service.js';
+import {
+  CaixaAgreementLetterService,
+  isNameMismatchWithReceita,
+  isOtherAgreementBlock,
+  isUnblockedReply,
+  nameMismatchIssue,
+} from './caixa-agreement-letter.service.js';
 import { NotificationService } from './notification.service.js';
 import { OneDriveService } from './onedrive.service.js';
 import { RemittanceDocumentReading } from './remittance-session.service.js';
@@ -885,6 +891,17 @@ export class CaixaRegistrationService {
     });
 
     await this.notifyResult(updated);
+
+    // Nome diferente do CPF na Receita: pede ao corretor o documento atualizado
+    // e a correção na Receita, com a proposta em Pendente.
+    if (!success && this.agreementLetter && isNameMismatchWithReceita(input.message)) {
+      const name = caixaPersonData(job, current)['Nome do Cliente Completo'];
+      await this.agreementLetter.requestDocuments(job.proposalId, [nameMismatchIssue(caixaPersonLabel(job, current), name)]);
+      this.logger.info('Cadastro CAIXA: nome divergente da Receita, proposta em pendência', {
+        proposalId: job.proposalId,
+        pessoa: caixaPersonLabel(job, current),
+      });
+    }
 
     return updated;
   }

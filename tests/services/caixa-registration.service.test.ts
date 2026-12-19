@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { isNameMismatchWithReceita } from '../../src/app/services/caixa-agreement-letter.service.js';
 import { grayPng } from '../helpers-png.js';
 import {
   CaixaRegistrationJob,
@@ -1525,6 +1526,53 @@ describe('cônjuge / segundo proponente', () => {
     expect(fixed.status).toBe('queued');
     expect(fixed.people[0]?.registrationData['Nome da Mãe']).toBe('ROSA');
     expect(fixed.registrationData['Nome da Mãe']).toBe('ANA EXEMPLO');
+  });
+
+  it('cônjuge com nome divergente da Receita: pendência pedindo documento atualizado', async () => {
+    const store = new MemoryStore();
+    const agreementLetter = { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined) };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      { getById: vi.fn(async () => ({ status: 'em_analise' })), addDocuments: vi.fn() } as never,
+      { upload: vi.fn().mockResolvedValue('robo/print.png'), download: vi.fn() } as never,
+      {} as never,
+      {} as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue(['admin-1']),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+    await jobWithSpouse(store);
+
+    const first = await service.claimNextForRobot();
+    await service.reportRobotResult({ jobId: first!.id, status: 'completed', message: 'Protocolo 111.' });
+    expect(agreementLetter.requestDocuments).not.toHaveBeenCalled();
+
+    const second = await service.claimNextForRobot();
+    const failed = await service.reportRobotResult({
+      jobId: second!.id,
+      status: 'needs_review',
+      message: 'O CAIXA Aqui recusou: NOME DO CLIENTE DIVERGENTE DA RECEITA FEDERAL',
+    });
+    expect(failed.status).toBe('needs_review');
+    expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', [
+      expect.stringMatching(/^Documento de identificação de JOAO EXEMPLO DA SILVA \(cônjuge\) atualizado: .*Receita Federal/),
+    ]);
+  });
+
+  it('reconhece a recusa de nome divergente da Receita', () => {
+    expect(isNameMismatchWithReceita('NOME DO CLIENTE DIVERGENTE DA RECEITA FEDERAL')).toBe(true);
+    expect(isNameMismatchWithReceita('Nome da mãe divergente da Receita')).toBe(true);
+    expect(
+      isNameMismatchWithReceita(
+        '[Manutencao com erro de critica: NOME_CLIENTE - NOME DO CLIENTE DIVERGENTE DA RECEITA FEDERAL(BASE SICPF)]',
+      ),
+    ).toBe(true);
+    expect(isNameMismatchWithReceita('Cliente já está sendo atendido por outro convênio no CAIXA Aqui.')).toBe(false);
+    expect(isNameMismatchWithReceita('Parou na renda.')).toBe(false);
   });
 
   it('erro no cônjuge mantém o resultado do principal na mensagem; tentar de novo continua do cônjuge', async () => {
