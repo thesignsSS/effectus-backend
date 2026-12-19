@@ -31,10 +31,18 @@ export class IdentityMismatchError extends Error {
 }
 
 /** Endereço de quem chamou (atrás do Traefik vem em x-forwarded-for). */
+/**
+ * Endereço de quem chamou. Vale o último da lista x-forwarded-for: é o que o
+ * proxy da hospedagem (Traefik) anota. Os primeiros quem chama pode inventar.
+ */
 export function clientIp(request: IncomingMessage): string {
   const forwarded = request.headers['x-forwarded-for'];
-  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim();
-  return first || request.socket?.remoteAddress || 'desconhecido';
+  const last = (Array.isArray(forwarded) ? forwarded.join(',') : forwarded)
+    ?.split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .at(-1);
+  return last || request.socket?.remoteAddress || 'desconhecido';
 }
 
 /** Quem quer saber das recusas (vigia de segurança). */
