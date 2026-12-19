@@ -1,4 +1,5 @@
 import http, { IncomingMessage, ServerResponse } from 'node:http';
+import { compressJsonResponses } from './json-compression.js';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -162,6 +163,7 @@ export class FormSubmissionHttpServer {
     response: ServerResponse,
   ): Promise<void> {
     const ip = clientIp(request);
+    compressJsonResponses(request, response);
     const refusedOrigin = applyProtectionHeaders(request, response);
     if (refusedOrigin) this.rateLimiter?.refusedOrigin(refusedOrigin);
 
