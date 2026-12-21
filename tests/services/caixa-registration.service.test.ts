@@ -858,6 +858,51 @@ describe('CaixaRegistrationService', () => {
     expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
   });
 
+  it('renda informal sem a atividade: vira pendência para o corretor junto com as outras', async () => {
+    const store = new MemoryStore();
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({
+        data: { 'Data de Início da Renda Informal': '01/12/2025', 'Renda Informal Líquida Mensal': '900,00' },
+        extractionEngine: 'teste',
+      })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const agreementLetter = { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined) };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      { execute: vi.fn().mockResolvedValue({ text: 'RG', confidence: 1, visionInputs: [] }) } as never,
+      extractor as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue([]),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      brokerUserId: 'corretor-1',
+      clientName: 'MARIA TESTE',
+      brokerName: 'CORRETOR',
+      form: {} as never,
+      documents: [{ filename: 'rg.jpg', buffer: Buffer.from('x') }] as never,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const job = (await store.getByProposalId('p1'))!;
+    expect(job.missingFields).toContain('Atividade da Renda Informal');
+    expect(job.documentIssues).toContain(
+      'Renda informal do cliente: falta informar qual a atividade (o que faz para ganhar essa renda).',
+    );
+    expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
+  });
+
   describe('faltam documentos: consulta o CAIXA Aqui antes da pendência', () => {
     const issues = ['Documento de identidade com foto (RG ou CNH): não está nos anexos.'];
 

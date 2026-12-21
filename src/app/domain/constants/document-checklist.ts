@@ -13,6 +13,26 @@ const INCOME_PROOF_KINDS = ['contracheque', 'imposto_renda', 'beneficio_inss', '
 /** Fim das frases de documento que não veio: o pedido ao corretor explica como resolver. */
 export const NOT_ATTACHED = 'não está nos anexos.';
 
+/** O que perguntar ao corretor para cada campo da renda informal. */
+const INFORMAL_INCOME_QUESTIONS: Record<string, string> = {
+  'Atividade da Renda Informal': 'qual a atividade (o que faz para ganhar essa renda)',
+  'Data de Início da Renda Informal': 'desde quando tem essa renda (mês e ano)',
+  'Renda Informal Líquida Mensal': 'quanto ganha por mês com ela',
+};
+
+/**
+ * Renda informal pela metade (algum dos 3 campos faltando): vira pendência
+ * para o corretor, numa frase só, junto com os documentos que faltam.
+ */
+export function informalIncomeIssues(missingFields: string[], who = 'do cliente'): string[] {
+  const questions = CAIXA_INFORMAL_INCOME_FIELDS.filter((field) => missingFields.includes(field)).map(
+    (field) => INFORMAL_INCOME_QUESTIONS[field]!,
+  );
+  if (!questions.length) return [];
+  const list = questions.length === 1 ? questions[0] : `${questions.slice(0, -1).join(', ')} e ${questions.at(-1)}`;
+  return [`Renda informal ${who}: falta informar ${list}.`];
+}
+
 /** A Caixa aceita comprovante de residência de até 60 dias. */
 const RESIDENCE_PROOF_MAX_DAYS = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;
