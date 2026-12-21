@@ -49,7 +49,11 @@ import {
 } from '../domain/constants/caixa-informal-income.js';
 import { Logger } from '../domain/interfaces/logger.interface.js';
 import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
-import { ExtractDocumentInfoUseCase } from '../use-cases/extract-document-info.usecase.js';
+import {
+  ExtractDocumentInfoUseCase,
+  pdfPasswordCandidates,
+  ProtectedPdfError,
+} from '../use-cases/extract-document-info.usecase.js';
 import { GenerateCustomerRegistrationReportUseCase } from '../use-cases/generate-customer-registration-report.usecase.js';
 import { generateDocumentFileName, getContentTypeByFilename, getFileExtension } from '../utils/file-validator.js';
 import {
@@ -1136,6 +1140,10 @@ export class CaixaRegistrationService {
     try {
       const readings: RemittanceDocumentReading[] = [];
       const receivedAt = new Date().toISOString();
+      // PDF com senha (extrato, contracheque): tenta o começo do CPF do cliente;
+      // se não abrir, pula só esse arquivo e pede ao corretor sem senha (PROP-607).
+      const pdfPasswords = pdfPasswordCandidates(input.form.cpf);
+      const protectedFiles: string[] = [];
 
       for (const source of input.documents) {
         const extension = getFileExtension(source.filename);
@@ -1146,12 +1154,20 @@ export class CaixaRegistrationService {
           'effectus-site',
           new Date(),
         );
-        const reading = await this.extractDocumentInfo.execute({
-          document,
-          filename: source.filename,
-          clientName: input.clientName,
-          brokerName: input.brokerName,
-        });
+        let reading: Awaited<ReturnType<ExtractDocumentInfoUseCase['execute']>>;
+        try {
+          reading = await this.extractDocumentInfo.execute({
+            document,
+            filename: source.filename,
+            clientName: input.clientName,
+            brokerName: input.brokerName,
+            pdfPasswords,
+          });
+        } catch (error) {
+          if (!(error instanceof ProtectedPdfError)) throw error;
+          protectedFiles.push(source.filename);
+          continue;
+        }
 
         if (reading) {
           readings.push({
@@ -1226,12 +1242,17 @@ export class CaixaRegistrationService {
         [DOCUMENT_KINDS_VERSION_KEY]: DOCUMENT_KINDS_VERSION,
       };
       const simulationValues = await this.readSimulationValues(readings, documentKinds);
-      const documentIssues = findDocumentIssues(registrationData, {
+      const documentIssues = [
+        ...protectedFiles.map(
+          (name) => `Arquivo "${name}": está com senha e não consegui abrir. Mande o mesmo documento sem senha.`,
+        ),
+        ...findDocumentIssues(registrationData, {
         hasCivilCertificate: civilCertificate,
         documentsRead: readings.length,
         // Tudo que vai para o CAIXA Aqui precisa do documento anexado para conferir.
         attachedKinds: readings.map((reading) => documentKinds[reading.originalName]!),
-      });
+        }),
+      ];
       const missing = hasPendingMissing({ missingFields, people, currentPerson: 0 });
       // Já cadastrado antes: o admin confere e decide se manda atualizar no CAIXA Aqui.
       // Leitura de novo nunca manda sozinha ao robô: o admin confere e decide.

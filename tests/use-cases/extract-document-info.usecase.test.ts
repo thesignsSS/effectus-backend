@@ -5,11 +5,21 @@ const pdf = vi.hoisted(() => ({
   total: 1,
   screenshotCalls: [] as Array<Record<string, unknown>>,
   screenshotFails: false,
+  password: '' as string,
+  opened: [] as Array<string | undefined>,
 }));
 
 vi.mock('pdf-parse', () => ({
   PDFParse: class {
+    constructor(private readonly params: { password?: string } = {}) {}
+
     async getText() {
+      pdf.opened.push(this.params.password);
+      if (pdf.password && this.params.password !== pdf.password) {
+        const error = new Error(this.params.password ? 'Incorrect Password' : 'No password given');
+        error.name = 'PasswordException';
+        throw error;
+      }
       return { text: pdf.text, total: pdf.total, pages: [] };
     }
 
@@ -30,7 +40,7 @@ vi.mock('pdf-parse', () => ({
   },
 }));
 
-const { ExtractDocumentInfoUseCase } = await import(
+const { ExtractDocumentInfoUseCase, ProtectedPdfError, pdfPasswordCandidates } = await import(
   '../../src/app/use-cases/extract-document-info.usecase.js'
 );
 const { Document } = await import('../../src/app/domain/entities/document.entity.js');
@@ -57,6 +67,8 @@ describe('ExtractDocumentInfoUseCase com PDF', () => {
     pdf.total = 1;
     pdf.screenshotCalls = [];
     pdf.screenshotFails = false;
+    pdf.password = '';
+    pdf.opened = [];
   });
 
   it('passa pelo OCR o PDF que só tem títulos como texto (CNH-e) e mantém esses títulos', async () => {
@@ -109,5 +121,42 @@ describe('ExtractDocumentInfoUseCase com PDF', () => {
     expect(ocr.extractText).toHaveBeenCalledTimes(2);
     expect(result?.text).toContain('--- Página 2 ---');
     expect(result?.visionInputs).toHaveLength(2);
+  });
+});
+
+describe('PDF com senha (PROP-607)', () => {
+  beforeEach(() => {
+    pdf.text = 'EXTRATO '.repeat(100);
+    pdf.total = 1;
+    pdf.password = '52998';
+    pdf.opened = [];
+  });
+
+  it('senhas do CPF: começo (3 a 6 números) e o CPF inteiro, sem repetir', () => {
+    expect(pdfPasswordCandidates('529.982.247-25', '')).toEqual(['52998', '529', '5299', '529982', '52998224725', '529982247']);
+    expect(pdfPasswordCandidates('123')).toEqual([]);
+  });
+
+  it('abre com a senha do CPF', async () => {
+    const { useCase } = makeUseCase();
+    const result = await useCase.execute({
+      document: new Document('doc', 'pdf', Buffer.from('%PDF'), 'site', new Date()),
+      filename: 'extrato.pdf',
+      pdfPasswords: pdfPasswordCandidates('52998224725'),
+    });
+    expect(result?.text).toContain('EXTRATO');
+    expect(pdf.opened).toEqual([undefined, '52998']);
+  });
+
+  it('nenhuma senha abre: ProtectedPdfError com o nome do arquivo', async () => {
+    const { useCase } = makeUseCase();
+    await expect(
+      useCase.execute({
+        document: new Document('doc', 'pdf', Buffer.from('%PDF'), 'site', new Date()),
+        filename: 'extrato.pdf',
+        pdfPasswords: ['000'],
+      }),
+    ).rejects.toBeInstanceOf(ProtectedPdfError);
+    expect(pdf.opened).toEqual([undefined, '000']);
   });
 });
