@@ -5,6 +5,7 @@ import {
   assertBodyIdentity,
   CallerIdentityService,
   IdentityMismatchError,
+  requiresUserToken,
   routeKey,
   verifiedCaller,
 } from '../../src/app/infra/http/caller-identity.js';
@@ -137,5 +138,28 @@ describe('routeKey', () => {
   it('troca ids por :id', () => {
     expect(routeKey('PATCH', `/api/proposals/${ADMIN}/status`)).toBe('PATCH /api/proposals/:id/status');
     expect(routeKey(undefined, '/api/jobs/42')).toBe('GET /api/jobs/:id');
+  });
+});
+
+describe('requiresUserToken (fase C)', () => {
+  it('rotas do site exigem token', () => {
+    expect(requiresUserToken('GET', '/api/notifications')).toBe(true);
+    expect(requiresUserToken('GET', '/api/invitations/pending-summary')).toBe(true);
+    expect(requiresUserToken('GET', '/api/proposals/abc/documents/def/view')).toBe(true);
+    expect(requiresUserToken('POST', '/api/assistant/chat')).toBe(true);
+    expect(requiresUserToken('GET', '/api/caixa-robot/status')).toBe(true);
+    expect(requiresUserToken('GET', '/api/caixa-robot/live')).toBe(true);
+    expect(requiresUserToken('POST', '/api/caixa-robot/live/input')).toBe(true);
+  });
+
+  it('robô, agentes e fora de /api/ ficam de fora', () => {
+    for (const path of ['heartbeat', 'claim', 'live/sync', 'consult/claim', 'consult/x/result', 'jobs/x/result', 'laudo/claim', 'laudo/x/result', 'laudo/cartorios/claim', 'laudo/cartorios/known', 'laudo/cartorios/result']) {
+      expect(requiresUserToken('POST', '/api/caixa-robot/' + path)).toBe(false);
+    }
+    expect(requiresUserToken('GET', '/api/incident-agent/incidents')).toBe(false);
+    expect(requiresUserToken('POST', '/api/incident-agent/incidents/x/diagnosis')).toBe(false);
+    expect(requiresUserToken('GET', '/api/elias')).toBe(false);
+    expect(requiresUserToken('GET', '/')).toBe(false);
+    expect(requiresUserToken('GET', '/.env')).toBe(false);
   });
 });

@@ -99,12 +99,12 @@ export class ChatRealtimeGateway {
         return;
       }
 
-      // Sem token ainda passa (fase A/B); token inválido ou de outra pessoa, não.
+      // Fase C: sem token, token inválido ou de outra pessoa = conexão recusada.
       this.callerIdentity
         .checkSocket(requestUrl.searchParams.get('token'), userId)
         .then((caller) => {
-          if (caller.status === 'invalid' || caller.status === 'mismatch') {
-            socket.write(`HTTP/1.1 ${caller.status === 'invalid' ? '401 Unauthorized' : '403 Forbidden'}\r\n\r\n`);
+          if (caller.status !== 'ok') {
+            socket.write(`HTTP/1.1 ${caller.status === 'mismatch' ? '403 Forbidden' : '401 Unauthorized'}\r\n\r\n`);
             socket.destroy();
             return;
           }

@@ -53,7 +53,15 @@ import {
   getFileExtension,
   isValidExtension,
 } from '../../utils/file-validator.js';
-import { assertBodyIdentity, type CallerIdentityService, clientIp, IdentityMismatchError, routeKey, verifiedCaller } from './caller-identity.js';
+import {
+  assertBodyIdentity,
+  type CallerIdentityService,
+  clientIp,
+  IdentityMismatchError,
+  requiresUserToken,
+  routeKey,
+  verifiedCaller,
+} from './caller-identity.js';
 import type { SecurityWatchService } from '../../services/security-watch.service.js';
 import { applyProtectionHeaders, isRateLimitExempt, sendTooManyRequests, type RateLimiter } from './http-protection.js';
 
@@ -189,6 +197,14 @@ export class FormSubmissionHttpServer {
 
       if (caller.status === 'invalid') {
         this.rateLimiter?.fail(ip);
+        this.sendJson(response, 401, { ok: false, error: 'Sessão expirada. Entre de novo no site.' });
+        return;
+      }
+
+      // Fase C: rota do site sem token = sessão perdida (aba antiga, login vencido).
+      // Não conta como falha no limite de pedidos: uma aba esquecida não deve
+      // bloquear o escritório inteiro.
+      if (caller.status === 'none' && requiresUserToken(request.method, requestUrl.pathname)) {
         this.sendJson(response, 401, { ok: false, error: 'Sessão expirada. Entre de novo no site.' });
         return;
       }

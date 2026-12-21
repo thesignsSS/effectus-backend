@@ -11,8 +11,9 @@ import type { Logger } from '../../domain/interfaces/logger.interface.js';
  * Supabase e guarda quem é a pessoa. Se o pedido disser outro usuário
  * (`userId`/`brokerUserId` na URL ou no corpo), é recusado.
  *
- * Fase A: pedido SEM token ainda passa (o site antigo não manda); só é contado,
- * para saber quando dá para exigir o token (fase C).
+ * Fase C: pedido do site SEM token é recusado (401). Ficam de fora só as rotas
+ * que não vêm do site: as do robô CAIXA Aqui (chave do robô) e as dos agentes
+ * (x-agent-key). Pedidos sem token continuam contados por rota.
  */
 
 export const USER_TOKEN_HEADER = 'x-user-token';
@@ -65,6 +66,23 @@ let bodyMismatchListener: ((input: { tokenUserId: string; claimedUserId: string;
 /** Recusa no corpo do pedido também vai para o vigia de segurança. */
 export function onBodyMismatch(listener: typeof bodyMismatchListener) {
   bodyMismatchListener = listener;
+}
+
+/**
+ * Rotas que não vêm do site e por isso não levam token de usuário:
+ * - robô CAIXA Aqui: POST em /api/caixa-robot/* (menos live/input, que é do site);
+ * - agentes de triagem e de segurança: /api/incident-agent/*;
+ * - /api/elias (teste de vida).
+ * Fora de /api/ (GET /, varreduras) segue o tratamento normal.
+ */
+export function requiresUserToken(method: string | undefined, pathname: string): boolean {
+  if (!pathname.startsWith('/api/')) return false;
+  if (pathname === '/api/elias') return false;
+  if (pathname.startsWith('/api/incident-agent/')) return false;
+  if (method === 'POST' && pathname.startsWith('/api/caixa-robot/') && pathname !== '/api/caixa-robot/live/input') {
+    return false;
+  }
+  return true;
 }
 
 /** Usuário conferido pelo token deste pedido (null se o pedido não trouxe token). */
