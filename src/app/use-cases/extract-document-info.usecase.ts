@@ -32,6 +32,33 @@ const MAX_PDF_VISION_PAGES = 3;
 const MAX_SCANNED_PDF_PAGES = 4;
 const PDF_RENDER_WIDTH = 1400;
 
+/** PDF com senha que nenhuma das senhas tentadas abriu (PROP-607). */
+export class ProtectedPdfError extends Error {
+  constructor(readonly filename: string) {
+    super(`PDF protegido por senha: ${filename}`);
+    this.name = 'ProtectedPdfError';
+  }
+}
+
+/**
+ * Senhas que bancos e órgãos costumam pôr em extrato e contracheque: o começo
+ * do CPF do titular (3 a 6 números) ou o CPF inteiro.
+ */
+export function pdfPasswordCandidates(...cpfs: Array<string | undefined>): string[] {
+  const candidates: string[] = [];
+  for (const cpf of cpfs) {
+    const digits = (cpf ?? '').replace(/\D/g, '');
+    if (digits.length !== 11) continue;
+    candidates.push(digits.slice(0, 5), digits.slice(0, 3), digits.slice(0, 4), digits.slice(0, 6), digits, digits.slice(0, 9));
+  }
+  return [...new Set(candidates)];
+}
+
+function isPasswordError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.name === 'PasswordException' || /no password given|incorrect password/i.test(error.message);
+}
+
 export class ExtractDocumentInfoUseCase {
   private readonly imageExtensions = new Set<string>([
     FileExtension.JPG,
@@ -50,8 +77,10 @@ export class ExtractDocumentInfoUseCase {
     messageId?: string;
     clientName?: string;
     brokerName?: string;
+    /** Senhas para tentar se o PDF vier protegido (ver pdfPasswordCandidates). */
+    pdfPasswords?: string[];
   }): Promise<DocumentTextExtractionResult | undefined> {
-    const textOutput = await this.extractText(input.document, input.filename);
+    const textOutput = await this.extractText(input.document, input.filename, input.pdfPasswords ?? []);
 
     if (!textOutput) {
       return undefined;
@@ -76,11 +105,12 @@ export class ExtractDocumentInfoUseCase {
   private async extractText(
     document: Document,
     filename: string,
+    pdfPasswords: string[],
   ): Promise<DocumentTextExtractionResult | undefined> {
     const extension = document.extension.toLowerCase();
 
     if (extension === FileExtension.PDF) {
-      return this.extractPdfText(document, filename);
+      return this.extractPdfText(document, filename, pdfPasswords);
     }
 
     if (!this.imageExtensions.has(extension)) {
@@ -105,21 +135,53 @@ export class ExtractDocumentInfoUseCase {
     };
   }
 
+  /**
+   * Abre o PDF; se vier com senha, tenta as senhas dadas. Nenhuma abriu:
+   * ProtectedPdfError (quem chama pula o arquivo e pede ao corretor).
+   */
+  private async openPdf(
+    document: Document,
+    filename: string,
+    pdfPasswords: string[],
+  ): Promise<{ parser: PDFParse; result: Awaited<ReturnType<PDFParse['getText']>> }> {
+    const attempts: Array<string | undefined> = [undefined, ...pdfPasswords];
+
+    for (const [index, password] of attempts.entries()) {
+      const parser = new PDFParse({
+        data: new Uint8Array(document.buffer),
+        ...(password ? { password } : {}),
+      });
+
+      try {
+        const result = await parser.getText();
+        if (password) {
+          // A senha não vai para o log.
+          this.logger.info('PDF com senha aberto com a senha do CPF do cliente', { filename, tentativa: index });
+        }
+        return { parser, result };
+      } catch (error) {
+        await parser.destroy();
+        if (!isPasswordError(error)) throw error;
+      }
+    }
+
+    this.logger.warn('PDF com senha: nenhuma senha tentada abriu', { filename, tentativas: pdfPasswords.length });
+    throw new ProtectedPdfError(filename);
+  }
+
   private async extractPdfText(
     document: Document,
     filename: string,
+    pdfPasswords: string[] = [],
   ): Promise<DocumentTextExtractionResult> {
     this.logger.info('Leitura de PDF iniciada', {
       filename,
       provider: 'pdf-parse',
     });
 
-    const parser = new PDFParse({
-      data: new Uint8Array(document.buffer),
-    });
+    const { parser, result } = await this.openPdf(document, filename, pdfPasswords);
 
     try {
-      const result = await parser.getText();
       const text = this.normalizeExtractedText(result.text);
       const pageCount = Math.max(result.total, 1);
 

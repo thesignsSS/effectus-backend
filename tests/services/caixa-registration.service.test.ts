@@ -806,6 +806,58 @@ describe('CaixaRegistrationService', () => {
     expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
   });
 
+  it('PDF com senha que não abre: pula o arquivo, lê os outros e pede ao corretor sem senha (PROP-607)', async () => {
+    const { ProtectedPdfError } = await import('../../src/app/use-cases/extract-document-info.usecase.js');
+    const store = new MemoryStore();
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({ data: {}, extractionEngine: 'teste' })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const extract = {
+      execute: vi.fn(async ({ filename, pdfPasswords }: { filename: string; pdfPasswords?: string[] }) => {
+        expect(pdfPasswords).toContain('52998');
+        if (filename === 'extrato.pdf') throw new ProtectedPdfError(filename);
+        return { text: 'RG', confidence: 1, visionInputs: [] };
+      }),
+    };
+    const agreementLetter = { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined) };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      extract as never,
+      extractor as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue([]),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      brokerUserId: 'corretor-1',
+      clientName: 'MARIA TESTE',
+      brokerName: 'CORRETOR',
+      form: { cpf: '529.982.247-25' } as never,
+      documents: [
+        { filename: 'rg.jpg', buffer: Buffer.from('x') },
+        { filename: 'extrato.pdf', buffer: Buffer.from('x') },
+      ] as never,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const job = (await store.getByProposalId('p1'))!;
+    expect(job.status).toBe('missing_data');
+    expect(job.documentIssues?.[0]).toBe('Arquivo "extrato.pdf": está com senha e não consegui abrir. Mande o mesmo documento sem senha.');
+    expect(job.resultMessage ?? '').not.toContain('Falha ao ler');
+    expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
+  });
+
   describe('faltam documentos: consulta o CAIXA Aqui antes da pendência', () => {
     const issues = ['Documento de identidade com foto (RG ou CNH): não está nos anexos.'];
 
