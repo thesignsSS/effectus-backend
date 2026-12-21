@@ -903,6 +903,54 @@ describe('CaixaRegistrationService', () => {
     expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
   });
 
+  it('leitura sem IA (limite da chave): não pede nada ao corretor nem põe em Pendente (PROP-608)', async () => {
+    const store = new MemoryStore();
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({
+        data: {},
+        extractionEngine: 'Local (a leitura por IA falhou: modelo-x, 3 imagens: IA recusou (403: Key limit exceeded (total limit)))',
+      })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const notificationService = {
+      notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+      notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
+      listAdminUserIds: vi.fn().mockResolvedValue([]),
+    };
+    const agreementLetter = { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined) };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      { execute: vi.fn().mockResolvedValue({ text: 'RG', confidence: 1, visionInputs: [] }) } as never,
+      extractor as never,
+      notificationService as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      brokerUserId: 'corretor-1',
+      clientName: 'MARIA TESTE',
+      brokerName: 'CORRETOR',
+      form: {} as never,
+      documents: [{ filename: 'rg.jpg', buffer: Buffer.from('x') }] as never,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const job = (await store.getByProposalId('p1'))!;
+    expect(job.status).toBe('missing_data');
+    expect(job.resultMessage).toContain('o limite de gasto da chave do OpenRouter acabou');
+    expect(job.resultMessage).toContain('Nada foi pedido ao corretor');
+    expect(notificationService.notifyBrokerAboutDocumentIssues).not.toHaveBeenCalled();
+    expect(agreementLetter.requestDocuments).not.toHaveBeenCalled();
+    // Os admins continuam avisados no sino.
+    expect(notificationService.notifyAdminsAboutCaixaRegistration).toHaveBeenCalled();
+  });
+
   describe('faltam documentos: consulta o CAIXA Aqui antes da pendência', () => {
     const issues = ['Documento de identidade com foto (RG ou CNH): não está nos anexos.'];
 

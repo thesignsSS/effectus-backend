@@ -273,6 +273,17 @@ function withoutFillingMark(formData: Record<string, unknown> | undefined): Reco
   return copy;
 }
 
+/** Marca que o leitor grava quando a IA não respondeu e ficou só a leitura local. */
+const AI_READING_FAILED = /a leitura por IA falhou/;
+
+/** Aviso para o admin quando a leitura ficou sem IA (nada foi pedido ao corretor). */
+export function aiFailedMessage(extractionEngine: string): string {
+  const reason = /key limit exceeded|insufficient credits|\b402\b/i.test(extractionEngine)
+    ? 'o limite de gasto da chave do OpenRouter acabou'
+    : 'o serviço de IA não respondeu';
+  return `A leitura por IA não funcionou agora (${reason}). Os dados abaixo vêm só da leitura local e podem estar incompletos. Nada foi pedido ao corretor: use "Ler documentos de novo" quando a IA voltar.`;
+}
+
 export class CaixaRegistrationService {
   private extractionChain: Promise<void> = Promise.resolve();
   /** Pedidos sendo lidos neste processo (os outros em "extracting" ficaram órfãos). */
@@ -1273,7 +1284,13 @@ export class CaixaRegistrationService {
         : input.previousResult || input.reread
           ? 'needs_review'
           : 'queued';
-      const rereadMessage = missingDocuments && !missing
+      // IA fora (limite da chave, provedor caído): só a leitura local, que não
+      // acha boa parte dos dados. Não pede nada ao corretor nem põe em Pendente;
+      // o admin lê de novo quando a IA voltar (PROP-608).
+      const aiFailed = AI_READING_FAILED.test(extractionEngine);
+      const rereadMessage = aiFailed
+        ? aiFailedMessage(extractionEngine)
+        : missingDocuments && !missing
         ? 'Faltam documentos nos anexos (veja "Documentos pendentes"): o pedido foi para o corretor e o robô só cadastra depois que ele anexar.'
         : input.previousResult
         ? `Documentos lidos de novo depois do cadastro. Confira os dados e, se quiser atualizar no CAIXA Aqui, use "Tentar cadastrar de novo no CAIXA Aqui". Cadastro anterior: ${input.previousResult}`
@@ -1314,7 +1331,7 @@ export class CaixaRegistrationService {
       });
 
       // Corretor: lista do que falta mandar (só na leitura do envio da proposta).
-      if (input.brokerUserId && documentIssues.length > 0) {
+      if (!aiFailed && input.brokerUserId && documentIssues.length > 0) {
         await this.safeNotify(() =>
           this.notificationService.notifyBrokerAboutDocumentIssues({
             proposalId: input.proposalId,
@@ -1327,7 +1344,7 @@ export class CaixaRegistrationService {
 
       // Falta documento ou está vencido: consulta o CPF no CAIXA Aqui (bloqueado?)
       // e pede tudo ao corretor num comentário só, com a proposta em Pendente.
-      if (documentIssues.length > 0) {
+      if (!aiFailed && documentIssues.length > 0) {
         await this.pendDocuments(updated, documentIssues);
       }
 
