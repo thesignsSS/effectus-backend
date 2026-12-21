@@ -12,7 +12,7 @@ import {
 } from '../domain/constants/caixa-registration-rules.js';
 import { Document } from '../domain/entities/document.entity.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
-import { findDocumentIssues } from '../domain/constants/document-checklist.js';
+import { findDocumentIssues, informalIncomeIssues } from '../domain/constants/document-checklist.js';
 import { pngToA4Pdf } from '../infra/pdf/image-to-pdf.js';
 import type { OpenRouterSimulationReader } from '../infra/llm/openrouter-simulation.reader.js';
 import {
@@ -1252,6 +1252,16 @@ export class CaixaRegistrationService {
         // Tudo que vai para o CAIXA Aqui precisa do documento anexado para conferir.
         attachedKinds: readings.map((reading) => documentKinds[reading.originalName]!),
         }),
+        // Renda informal pela metade: pede ao corretor o que falta (atividade, início, valor).
+        ...informalIncomeIssues(missingFields),
+        ...people.flatMap((person) =>
+          informalIncomeIssues(
+            person.missingFields,
+            person.registrationData['Nome do Cliente Completo']
+              ? `de ${person.registrationData['Nome do Cliente Completo']}`
+              : 'do 2º proponente',
+          ),
+        ),
       ];
       const missing = hasPendingMissing({ missingFields, people, currentPerson: 0 });
       // Já cadastrado antes: o admin confere e decide se manda atualizar no CAIXA Aqui.

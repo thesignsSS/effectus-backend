@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findDocumentIssues } from '../../src/app/domain/constants/document-checklist.js';
+import { findDocumentIssues, informalIncomeIssues } from '../../src/app/domain/constants/document-checklist.js';
 
 const NOW = new Date(2026, 11, 16);
 const OK = {
@@ -90,5 +90,25 @@ describe('documentos que faltam ou estão vencidos', () => {
     expect(findDocumentIssues({}, { hasCivilCertificate: false, documentsRead: 0, now: NOW })).toEqual([
       'Nenhum documento pôde ser lido: mande fotos ou PDF legíveis dos documentos do cliente.',
     ]);
+  });
+});
+
+describe('informalIncomeIssues', () => {
+  it('pede ao corretor só o que falta, numa frase', () => {
+    expect(informalIncomeIssues(['Atividade da Renda Informal'])).toEqual([
+      'Renda informal do cliente: falta informar qual a atividade (o que faz para ganhar essa renda).',
+    ]);
+    expect(
+      informalIncomeIssues(
+        ['Atividade da Renda Informal', 'Data de Início da Renda Informal', 'Renda Informal Líquida Mensal'],
+        'de MARIA TESTE',
+      ),
+    ).toEqual([
+      'Renda informal de MARIA TESTE: falta informar qual a atividade (o que faz para ganhar essa renda), desde quando tem essa renda (mês e ano) e quanto ganha por mês com ela.',
+    ]);
+  });
+
+  it('nada da renda informal faltando: nenhuma pendência', () => {
+    expect(informalIncomeIssues(['CEP'])).toEqual([]);
   });
 });
