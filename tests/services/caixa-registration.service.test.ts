@@ -1162,6 +1162,108 @@ describe('CaixaRegistrationService', () => {
     expect(agreementLetter.sendForProposal).toHaveBeenCalledWith('p1', [], issues);
   });
 
+  it('releitura com a resposta do corretor: lê o comentário e, sem pendência, tira de Pendente', async () => {
+    const store = new MemoryStore();
+    const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
+    await store.update(job.id, { status: 'missing_data', documentIssues: ['Renda informal do cliente: falta informar qual a atividade.'] });
+    const proposal = {
+      id: 'p1',
+      proposalCode: 'PROP-1',
+      client: { name: 'MARIA', cpf: '529.982.247-25', email: 'maria@exemplo.com', phone: '85999999999' },
+      brokerName: 'CORRETOR',
+      additionalInfo: 'Cliente confeiteira',
+      formData: {},
+      comments: [
+        { authorRole: 'admin', type: 'pending_reason', message: 'Falta a atividade.' },
+        { authorRole: 'broker', type: 'comment', scope: 'proposal', message: 'A atividade é confeiteira, desde 2020.' },
+        { authorRole: 'broker', type: 'comment', scope: 'email', message: 'e-mail da agência' },
+      ],
+      documents: ['rg.pdf', 'conta de luz.pdf', 'contracheque.pdf', 'certidao de casamento.pdf'].map((name) => ({
+        displayName: name,
+        originalFilename: name,
+        storageLocation: name,
+      })),
+      incomeValidationDocuments: [],
+    };
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({ data: { ...COMPLETE_DATA, 'Tipo de Fonte': 'JURÍDICA', 'CPF/CNPJ da Fonte Pagadora': '11222333000181', 'Nome da Fonte Pagadora': 'EMPRESA EXEMPLO', 'Data de Admissão': '01/01/2020', 'Renda Líquida': '2500,00', 'Mês do Comprovante de Residência': String(new Date().getMonth() + 1), 'Ano do Comprovante de Residência': String(new Date().getFullYear()) }, extractionEngine: 'OpenRouter + Local' })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const agreementLetter = {
+      sendForProposal: vi.fn(),
+      requestDocuments: vi.fn().mockResolvedValue(undefined),
+      clearRobotPending: vi.fn().mockResolvedValue(true),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      { getById: vi.fn().mockResolvedValue(proposal) } as never,
+      { download: vi.fn().mockResolvedValue(Buffer.from('x')) } as never,
+      {
+        execute: vi.fn(async ({ filename }: { filename: string }) => ({
+          text: filename.includes('certidao') ? 'CERTIDÃO DE CASAMENTO' : filename.toUpperCase(),
+          confidence: 1,
+          visionInputs: [],
+        })),
+      } as never,
+      extractor as never,
+      { notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]), notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]), listAdminUserIds: vi.fn().mockResolvedValue([]) } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+
+    await service.reextract({ proposalId: 'p1', adminUserId: 'corretor-1' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const session = (extractor.extractRegistrationData.mock.calls[0] as unknown as [{ additionalMessages: string[] }])[0];
+    expect(session.additionalMessages).toEqual([
+      'Cliente confeiteira\nResposta do corretor: A atividade é confeiteira, desde 2020.',
+    ]);
+    const after = (await store.getByProposalId('p1'))!;
+    expect(after.documentIssues).toEqual([]);
+    expect(agreementLetter.clearRobotPending).toHaveBeenCalledWith('p1');
+    expect(agreementLetter.requestDocuments).not.toHaveBeenCalled();
+  });
+
+  it('releitura que ainda acha pendência: não tira de Pendente', async () => {
+    const store = new MemoryStore();
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({ data: {}, extractionEngine: 'OpenRouter + Local' })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const agreementLetter = {
+      sendForProposal: vi.fn(),
+      requestDocuments: vi.fn().mockResolvedValue(undefined),
+      clearRobotPending: vi.fn().mockResolvedValue(true),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      { execute: vi.fn().mockResolvedValue({ text: 'RG', confidence: 1, visionInputs: [] }) } as never,
+      extractor as never,
+      { notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]), notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]), listAdminUserIds: vi.fn().mockResolvedValue([]) } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      clientName: 'MARIA TESTE',
+      brokerName: 'CORRETOR',
+      form: {} as never,
+      documents: [{ filename: 'rg.jpg', buffer: Buffer.from('x') }] as never,
+      reread: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect((await store.getByProposalId('p1'))!.documentIssues?.length).toBeGreaterThan(0);
+    expect(agreementLetter.clearRobotPending).not.toHaveBeenCalled();
+    expect(agreementLetter.requestDocuments).toHaveBeenCalled();
+  });
+
   it('ler de novo depois de cadastrado: lê e para em "Conferir", sem voltar sozinho ao robô', async () => {
     const store = new MemoryStore();
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });

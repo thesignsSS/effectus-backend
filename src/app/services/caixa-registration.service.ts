@@ -284,6 +284,29 @@ export function aiFailedMessage(extractionEngine: string): string {
   return `A leitura por IA não funcionou agora (${reason}). Os dados abaixo vêm só da leitura local e podem estar incompletos. Nada foi pedido ao corretor: use "Ler documentos de novo" quando a IA voltar.`;
 }
 
+/** Quantos comentários do corretor entram na releitura (os mais recentes). */
+const BROKER_REPLIES_LIMIT = 10;
+
+/** Informações da proposta + o que o corretor escreveu nos comentários (respostas à pendência). */
+export function withBrokerReplies(
+  additionalInfo: string | undefined,
+  comments: Array<{ authorRole: string; type: string; scope?: string | null; message: string }> = [],
+): string {
+  const replies = comments
+    .filter(
+      (comment) =>
+        comment.authorRole === 'broker' &&
+        (comment.type === 'comment' || comment.type === 'resubmission') &&
+        comment.scope !== 'email' &&
+        comment.message.trim(),
+    )
+    .slice(-BROKER_REPLIES_LIMIT)
+    .map((comment) => comment.message.trim());
+  return [additionalInfo?.trim(), ...replies.map((reply) => `Resposta do corretor: ${reply}`)]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export class CaixaRegistrationService {
   private extractionChain: Promise<void> = Promise.resolve();
   /** Pedidos sendo lidos neste processo (os outros em "extracting" ficaram órfãos). */
@@ -305,7 +328,10 @@ export class CaixaRegistrationService {
     private readonly registrationExtractor: GenerateCustomerRegistrationReportUseCase,
     private readonly notificationService: NotificationService,
     private readonly logger: Logger,
-    private readonly agreementLetter?: Pick<CaixaAgreementLetterService, 'sendForProposal' | 'requestDocuments'>,
+    private readonly agreementLetter?: Pick<
+      CaixaAgreementLetterService,
+      'sendForProposal' | 'requestDocuments' | 'clearRobotPending'
+    >,
     /** Confere nos Correios o CEP lido/editado (PROP-598). */
     private readonly cepChecker?: RegistrationCepChecker,
     /** Lê os valores da simulação anexada, para a validação de renda. */
@@ -430,7 +456,9 @@ export class CaixaRegistrationService {
         cpf: proposal.client.cpf,
         email: proposal.client.email,
         phone: proposal.client.phone,
-        additionalInfo: proposal.additionalInfo,
+        // O corretor responde a pendência nos comentários ("a atividade é confeiteira"):
+        // a releitura lê junto com as informações da proposta.
+        additionalInfo: withBrokerReplies(proposal.additionalInfo, proposal.comments),
         ...declaredInformalFromForm(proposal.formData),
       },
       documents,
@@ -1348,6 +1376,12 @@ export class CaixaRegistrationService {
         await this.pendDocuments(updated, documentIssues);
       }
 
+      // Releitura sem nenhuma pendência: a proposta parada em Pendente pelo robô
+      // volta para Em análise.
+      if (!aiFailed && input.reread && documentIssues.length === 0 && this.agreementLetter) {
+        await this.agreementLetter.clearRobotPending(input.proposalId);
+      }
+
       if (status === 'missing_data') {
         await this.notifyResult(updated, input.proposalCode);
       }
@@ -1549,8 +1583,9 @@ export class CaixaRegistrationService {
   // ---- Documento novo na proposta -----------------------------------------
 
   /**
-   * Corretor anexou documento: se a proposta tem documento pendente (ou faltam
-   * dados), relê sozinho depois de uns minutos, para juntar os anexos seguidos.
+   * Corretor anexou documento, comentou na proposta em Pendente ou reenviou
+   * para análise: se a proposta tem documento pendente (ou faltam dados), relê
+   * sozinho depois de uns minutos, para juntar os anexos e comentários seguidos.
    */
   onDocumentsAdded(input: { proposalId: string; userId: string }): void {
     if (!this.config.enabled) {

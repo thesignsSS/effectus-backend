@@ -7,6 +7,7 @@ import {
   isOtherAgreementBlock,
   looksLikeAgreementLetter,
   MISSING_LETTER_PENDING_REASON,
+  RESOLVED_PENDING_COMMENT,
 } from '../../src/app/services/caixa-agreement-letter.service.js';
 
 const doc = (id: string, originalFilename: string) => ({
@@ -434,5 +435,44 @@ describe('resposta da agência: desbloqueou?', () => {
     expect(isUnblockedReply('Desbloquear cadastro', 'Não foi desbloqueado: carta sem assinatura.')).toBe(false);
     expect(isUnblockedReply('Desbloquear cadastro', 'Recebido, vamos analisar.')).toBe(false);
     expect(isUnblockedReply('Avaliação com erro', 'Liberado')).toBe(false);
+  });
+});
+
+describe('clearRobotPending (pendências resolvidas)', () => {
+  const robotPending = { type: 'pending_reason', authorName: 'Robô CAIXA', message: 'Renda informal do cliente: falta informar qual a atividade.' };
+
+  it('pendência do robô: volta para Em análise, comenta e avisa o corretor', async () => {
+    const { service, proposalStore, notifications } = setup({ status: 'pendente', comments: [robotPending] });
+    expect(await service.clearRobotPending('p1')).toBe(true);
+    expect(proposalStore.update).toHaveBeenCalledWith(
+      expect.objectContaining({ proposalId: 'p1', status: 'em_analise', commentMessage: RESOLVED_PENDING_COMMENT, actorName: 'Robô CAIXA' }),
+    );
+    expect(notifications.notifyBrokerAboutStatusChanged).toHaveBeenCalled();
+  });
+
+  it('pendência posta por uma pessoa: não mexe', async () => {
+    const { service, proposalStore } = setup({
+      status: 'pendente',
+      comments: [robotPending, { type: 'pending_reason', authorName: 'Rafael', message: 'Falta a matrícula.' }],
+    });
+    expect(await service.clearRobotPending('p1')).toBe(false);
+    expect(proposalStore.update).not.toHaveBeenCalled();
+  });
+
+  it('ainda esperando a carta de cancelamento: não mexe', async () => {
+    const { service, proposalStore } = setup({
+      status: 'pendente',
+      pendingReason: MISSING_LETTER_PENDING_REASON,
+      documents: [doc('d1', 'RG.pdf')],
+      comments: [{ ...robotPending, message: MISSING_LETTER_PENDING_REASON }],
+    });
+    expect(await service.clearRobotPending('p1')).toBe(false);
+    expect(proposalStore.update).not.toHaveBeenCalled();
+  });
+
+  it('proposta fora de Pendente: não mexe', async () => {
+    const { service, proposalStore } = setup({ status: 'em_analise', comments: [robotPending] });
+    expect(await service.clearRobotPending('p1')).toBe(false);
+    expect(proposalStore.update).not.toHaveBeenCalled();
   });
 });
