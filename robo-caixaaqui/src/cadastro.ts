@@ -188,6 +188,11 @@ async function runCadastro(
   job: RobotJob,
   dryRun: boolean,
   dialogs: string[],
+  /**
+   * Cadastro com comprovante de menos de 60 dias (regra do escritório): não altera
+   * nada, só põe a agência da Effectus e conclui. O texto é o comprovante achado.
+   */
+  keepOnly?: string,
 ): Promise<CadastroResult> {
   const data = job.data;
   const cpf = (data['CPF do Cliente'] || job.clientCpf).replace(/\D/g, '');
@@ -246,13 +251,27 @@ async function runCadastro(
   // 2. Preenche cada parte do formulário até aparecer "Concluir Cadastro"
   const filler = new Filler(page, data, dialogs);
   filler.prefilled = prefilled;
+  filler.keepOnly = keepOnly;
 
   for (let part = 0; part < 8; part += 1) {
     console.log(`[${new Date().toLocaleString('pt-BR')}]   preenchendo a parte ${part + 1} do formulário`);
     await filler.fillVisibleFields(dryRun);
 
-    // Já cadastrado com comprovante de menos de 60 dias: o escritório quer o cadastro como está.
-    if (filler.keptAsIs) {
+    // Comprovante de residência ou de renda com menos de 60 dias (regra do escritório):
+    // nada é alterado; só a agência vira a da Effectus e o cadastro é concluído. Achou
+    // depois da 1ª parte (a renda): abre o cadastro de novo, para não salvar o que já
+    // tinha sido preenchido nas partes anteriores.
+    if (filler.keptAsIs && filler.recentProof && !filler.keepOnly) {
+      if (part > 0) {
+        return runCadastro(page, job, dryRun, dialogs, filler.keptAsIs);
+      }
+
+      filler.keepOnly = filler.keptAsIs;
+      await filler.fillVisibleFields(dryRun);
+    }
+
+    // Já cadastrado e sem data de comprovante legível: o escritório quer o cadastro como está.
+    if (filler.keptAsIs && !filler.keepOnly) {
       return {
         status: 'needs_review',
         message:
@@ -295,12 +314,22 @@ async function runCadastro(
     }
   }
 
-  filler.checkRequiredWereFilled();
+  if (filler.keepOnly) {
+    if (!filler.agencySeen && !filler.formIncomplete) {
+      filler.problem('não encontrei o campo "Código e Nome da Agência"');
+    }
+  } else {
+    filler.checkRequiredWereFilled();
+  }
+
+  const keptIntro = filler.keepOnly
+    ? `Este cliente já tem cadastro no CAIXA Aqui com ${filler.keepOnly}: não fiz nenhuma alteração porque o cadastro está com menos de 60 dias. `
+    : '';
 
   if (filler.problems.length > 0) {
     return {
       status: 'needs_review',
-      message: `Não concluí o cadastro porque: ${filler.problems.join(' | ')}${prefilledInfo}${filler.notesText()}`,
+      message: `${keptIntro}Não concluí o cadastro porque: ${filler.problems.join(' | ')}${prefilledInfo}${filler.notesText()}`,
     };
   }
 
@@ -332,6 +361,16 @@ async function runCadastro(
   const success = findLine(finalText, /sucesso|cadastrad[oa] com|conclu[ií]d[oa]|realizad[oa]/i) ??
     newDialogs.find((message) => /sucesso|conclu[ií]d|realizad/i.test(message)) ??
     (protocol && /Imprimir Formul[aá]rio/i.test(finalText) ? `Cadastro concluído no CAIXA Aqui. Protocolo ${protocol[1]}.` : undefined);
+
+  if (success && filler.keepOnly) {
+    const agency = filler.agencyChanged
+      ? `Só alterei a agência para a nossa, ${filler.agencyLabel()}.`
+      : `A agência já era a nossa, ${filler.agencyLabel()}.`;
+    return {
+      status: 'already_registered',
+      message: `${keptIntro}${agency} ${success.trim()} Por favor, confira o cadastro para ver se está tudo correto.`,
+    };
+  }
 
   if (success) {
     return { status: 'completed', message: `${success.trim()}${prefilledNote}${filler.notesText()}` };
@@ -494,6 +533,13 @@ class Filler {
   prefilled = false;
   /** Comprovante já cadastrado com menos de 60 dias: o robô para sem mexer e avisa o admin. */
   keptAsIs?: string;
+  /** keptAsIs veio de um comprovante (residência ou renda) com menos de 60 dias. */
+  recentProof = false;
+  /** Modo "não altera nada": só a agência (regra do escritório para cadastro recente). */
+  keepOnly?: string;
+  /** No modo keepOnly: a agência apareceu na tela / foi trocada para a da Effectus. */
+  agencySeen = false;
+  agencyChanged = false;
   /** O CPF já tinha renda informal no CAIXA Aqui: fica como está e o cadastro é concluído com ela. */
   keptInformal = false;
   /** A Caixa não achou o CEP e nenhum CEP dos Correios para o endereço serviu. */
@@ -538,6 +584,11 @@ class Filler {
 
     // Cadastro que já existia: comprovante de residência ou de renda com menos de 60 dias
     // fica como está; com mais de 60 dias, atualiza o endereço e troca a renda.
+    if (this.keepOnly) {
+      await this.agencyOnly();
+      return;
+    }
+
     if (this.prefilled && (await this.keepRecentRegistration())) {
       return;
     }
@@ -666,6 +717,57 @@ class Filler {
       after: '^Ag[êe]ncia de Relacionamento',
     });
     await this.select('Código e Nome da Agência', { label: '^C[óo]digo e Nome das? Ag[êe]ncias?$' });
+  }
+
+  /** "Papicu 4551": o nome da agência que a tela mostra, ou o código pedido. */
+  agencyLabel(): string {
+    return this.agencyShown || `agência ${this.value('Código e Nome da Agência')}`;
+  }
+
+  private agencyShown = '';
+
+  /**
+   * Modo keepOnly: confere a agência de relacionamento e, se não for a da Effectus,
+   * troca (UF, município e agência). Nenhum outro campo é mexido.
+   */
+  private async agencyOnly(): Promise<void> {
+    if (this.agencySeen) return;
+    const query = { label: '^C[óo]digo e Nome das? Ag[êe]ncias?$' };
+    if ((await markControls(this.page, 'agencia-atual', query)) === 0) return;
+    this.agencySeen = true;
+
+    const code = this.value('Código e Nome da Agência').replace(/\D/g, '');
+    const current = await this.page
+      .locator('[data-robo="agencia-atual#0"]')
+      .evaluate((element) =>
+        element instanceof HTMLSelectElement ? element.options[element.selectedIndex]?.text ?? '' : '',
+      )
+      .catch(() => '');
+
+    if (code && current.replace(/\D/g, '').includes(code)) {
+      this.agencyShown = current.replace(/\s+/g, ' ').trim();
+      return;
+    }
+
+    await this.select('Agência de Relacionamento UF', { label: '^UF$', after: '^Ag[êe]ncia de Relacionamento' });
+    await this.select('Agência de Relacionamento Município', {
+      label: '^Munic[íi]pio$',
+      after: '^Ag[êe]ncia de Relacionamento',
+    });
+    await this.select('Código e Nome da Agência', query);
+    this.agencyChanged = true;
+    // Depois de escolher, a lista é marcada com a chave do campo: lê a opção escolhida por ela.
+    this.agencyShown = (
+      await this.page
+        .locator('[data-robo^="campo-CODIGO-E-NOME-DA-AGENCIA#"], [data-robo="agencia-atual#0"]')
+        .first()
+        .evaluate((element) =>
+          element instanceof HTMLSelectElement ? element.options[element.selectedIndex]?.text ?? '' : '',
+        )
+        .catch(() => '')
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   /** Campos obrigatórios que nenhuma parte do formulário recebeu. */
@@ -1221,6 +1323,7 @@ class Filler {
 
       if (month.trim() && year.trim() && isRecentProof(Number(month), Number(year), today)) {
         this.keptAsIs = `comprovante de residência de ${shown} (menos de 60 dias)`;
+        this.recentProof = true;
         return true;
       }
 
@@ -1258,6 +1361,7 @@ class Filler {
 
     if (recent) {
       this.keptAsIs = `comprovante de renda de ${String(recent.month).padStart(2, '0')}/${recent.year} (menos de 60 dias)`;
+      this.recentProof = true;
       return true;
     }
 

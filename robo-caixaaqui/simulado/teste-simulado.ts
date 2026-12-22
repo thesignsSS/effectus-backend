@@ -169,19 +169,27 @@ assert.deepEqual(findProofMonths('Admissão 01/02/2020\nComprovante 11/2026\nOut
 assert.deepEqual(findProofMonths('Admissão 10/07/2025\nData da Comprovação de Renda 6/2026'), [{ month: 6, year: 2026 }], 'Caixa mostra o mês sem zero');
 
 // Já cadastrado com comprovante de residência recente: não mexe, não conclui e avisa.
+// Regra do escritório: comprovante de menos de 60 dias → não altera nada, só põe a
+// agência da Effectus, conclui e pede ao operador para conferir.
 const recente = await rodar('ja_cadastrado_recente', false);
-assert.equal(recente.resultado.status, 'needs_review');
+assert.equal(recente.resultado.status, 'already_registered', recente.resultado.message);
 assert.match(recente.resultado.message, /comprovante de residência de .* \(menos de 60 dias\)/);
-assert.match(recente.resultado.message, /não alterei nada/);
-assert.equal(recente.registro.concluido, false);
-assert.equal(recente.registro.campos.mae, undefined, 'não avançou nem enviou nada');
+assert.match(recente.resultado.message, /não fiz nenhuma alteração/);
+assert.match(recente.resultado.message, /Só alterei a agência para a nossa, 0001 AGENCIA EXEMPLO/);
+assert.match(recente.resultado.message, /confira o cadastro/);
+assert.equal(recente.registro.concluido, true);
+assert.equal(recente.registro.campos.agencia, '9', 'agência trocada');
+assert.equal(recente.registro.campos.fh, 'false', 'Financiamento Habitacional da Caixa ficou como estava');
+assert.equal(recente.registro.campos.nomeReduzido, '', 'nada preenchido');
 
-// Residência antiga, renda recente: para na renda, sem excluir e sem concluir.
+// Residência antiga, renda recente: abre de novo sem mexer em nada, só a agência, e conclui.
 const rendaRecente = await rodar('ja_cadastrado_renda_recente', false);
-assert.equal(rendaRecente.resultado.status, 'needs_review');
+assert.equal(rendaRecente.resultado.status, 'already_registered', rendaRecente.resultado.message);
 assert.match(rendaRecente.resultado.message, /comprovante de renda de .* \(menos de 60 dias\)/);
-assert.equal(rendaRecente.registro.concluido, false);
+assert.equal(rendaRecente.registro.concluido, true);
 assert.equal(rendaRecente.registro.campos.rendaRemovida, undefined);
+assert.equal(rendaRecente.registro.campos.fh, 'false', 'parte 1 sem alteração');
+assert.equal(rendaRecente.registro.campos.agencia, '9');
 
 // Tudo com mais de 60 dias: atualiza o endereço, exclui a renda antiga e cadastra a nova.
 const antigo = await rodar('ja_cadastrado_antigo', false);

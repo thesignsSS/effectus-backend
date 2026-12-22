@@ -1597,7 +1597,7 @@ export class CaixaRegistrationService {
       },
       already_registered: {
         title: 'Cliente já tinha cadastro na CAIXA',
-        message: `${who}${ref} já tinha cadastro no CAIXA Aqui. O robô não alterou nada.`,
+        message: `${who}${ref} já tinha cadastro no CAIXA Aqui. ${job.resultMessage ?? 'O robô não alterou nada.'}`,
       },
       blocked: isOtherAgreementBlock(job.resultMessage)
         ? {
