@@ -1261,6 +1261,17 @@ class Filler {
       return true;
     }
 
+    // Renda toda informal (regra do escritório, PROP-613): a Renda Formal fica como está.
+    // Só uma linha "Sem Renda" sai, porque com ela a Caixa não aceita a renda informal.
+    if (this.onlyInformalIncome()) {
+      if (months.length === 0 && /SEM RENDA/i.test(existing.text)) {
+        await this.removeExistingIncomes(existing.count);
+      } else {
+        this.note('a renda da proposta é só informal: não mexi na Renda Formal que já estava no CAIXA Aqui');
+      }
+      return false;
+    }
+
     if (months.length === 0 && !/SEM RENDA/i.test(existing.text)) {
       this.keptAsIs = 'renda já cadastrada, mas não consegui ler a data do comprovante de renda';
       return true;
@@ -1268,6 +1279,11 @@ class Filler {
 
     await this.removeExistingIncomes(existing.count);
     return false;
+  }
+
+  /** A proposta só tem renda informal: nada de renda formal (bruta/líquida) para cadastrar. */
+  private onlyInformalIncome(): boolean {
+    return Boolean(this.value('Renda Informal Líquida Mensal')) && !this.value('Renda Bruta') && !this.value('Renda Líquida');
   }
 
   /** Exclui as rendas formais que a Caixa já tinha (comprovante com mais de 60 dias), uma por vez. */
@@ -1308,7 +1324,9 @@ class Filler {
 
     // "Sem Renda" com renda informal ativa a Caixa recusa ("Cliente cadastrado como 'sem renda'
     // possui renda ativa!", PROP-598): a renda do cliente é a informal que já estava lá.
-    if (isWithoutIncome(this.value('Característica da Renda')) && this.keptInformal) {
+    // Também quando a proposta tem renda informal para cadastrar (PROP-613): com "Sem Renda"
+    // na Renda Formal o "Salvar" da Renda Informal é recusado e a seta não avança.
+    if ((isWithoutIncome(this.value('Característica da Renda')) && this.keptInformal) || this.onlyInformalIncome()) {
       this.done.add('renda-formal');
       return;
     }
@@ -1438,8 +1456,16 @@ class Filler {
       return;
     }
 
+    const dialogsBefore = this.dialogs.length;
     await clickAndWait(this.page, '[data-robo="salvar-renda-informal"]');
     await ensureLoggedIn(this.page);
+
+    // A Caixa recusa com um aviso (ex.: "Cliente está cadastrado como 'sem renda'"): diz qual,
+    // em vez do "não avançou" genérico da seta.
+    const shown = this.dialogs.slice(dialogsBefore).join(' / ');
+    if (shown) {
+      this.problem(`cliquei em "Salvar" na Renda Informal, mas a Caixa disse: ${shown}`);
+    }
   }
 }
 
