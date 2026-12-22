@@ -40,7 +40,7 @@ vi.mock('pdf-parse', () => ({
   },
 }));
 
-const { ExtractDocumentInfoUseCase, ProtectedPdfError, pdfPasswordCandidates } = await import(
+const { ExtractDocumentInfoUseCase, ProtectedPdfError, pdfPasswordCandidates, pdfPasswordCandidatesFromText } = await import(
   '../../src/app/use-cases/extract-document-info.usecase.js'
 );
 const { Document } = await import('../../src/app/domain/entities/document.entity.js');
@@ -158,5 +158,21 @@ describe('PDF com senha (PROP-607)', () => {
       }),
     ).rejects.toBeInstanceOf(ProtectedPdfError);
     expect(pdf.opened).toEqual([undefined, '000']);
+  });
+});
+
+describe('senhas tiradas dos outros documentos (PROP-613)', () => {
+  it('CPFs válidos do texto e data de nascimento perto de "nasc"', () => {
+    const candidates = pdfPasswordCandidatesFromText([
+      'CÔNJUGE: JOAO EXEMPLO DA SILVA CPF 111.444.777-35 DATA DE NASCIMENTO 05/03/1990',
+      'Protocolo 123.456.789-00 (não é CPF válido) emitido em 10/12/2026',
+    ]);
+    expect(candidates).toEqual(expect.arrayContaining(['11144', '111', '11144477735', '05031990', '050390']));
+    expect(candidates).not.toContain('12345');
+    expect(candidates).not.toContain('10122026');
+  });
+
+  it('sem CPF nem nascimento: nenhuma senha', () => {
+    expect(pdfPasswordCandidatesFromText(['RG'])).toEqual([]);
   });
 });

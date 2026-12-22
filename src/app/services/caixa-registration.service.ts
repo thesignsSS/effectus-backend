@@ -52,6 +52,7 @@ import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js'
 import {
   ExtractDocumentInfoUseCase,
   pdfPasswordCandidates,
+  pdfPasswordCandidatesFromText,
   ProtectedPdfError,
 } from '../use-cases/extract-document-info.usecase.js';
 import { GenerateCustomerRegistrationReportUseCase } from '../use-cases/generate-customer-registration-report.usecase.js';
@@ -1182,17 +1183,11 @@ export class CaixaRegistrationService {
       // PDF com senha (extrato, contracheque): tenta o começo do CPF do cliente;
       // se não abrir, pula só esse arquivo e pede ao corretor sem senha (PROP-607).
       const pdfPasswords = pdfPasswordCandidates(input.form.cpf);
-      const protectedFiles: string[] = [];
+      const lockedSources: typeof input.documents = [];
 
-      for (const source of input.documents) {
+      const readSource = async (source: (typeof input.documents)[number], passwords: string[]) => {
         const extension = getFileExtension(source.filename);
-        const document = new Document(
-          source.filename,
-          extension,
-          source.buffer,
-          'effectus-site',
-          new Date(),
-        );
+        const document = new Document(source.filename, extension, source.buffer, 'effectus-site', new Date());
         let reading: Awaited<ReturnType<ExtractDocumentInfoUseCase['execute']>>;
         try {
           reading = await this.extractDocumentInfo.execute({
@@ -1200,12 +1195,11 @@ export class CaixaRegistrationService {
             filename: source.filename,
             clientName: input.clientName,
             brokerName: input.brokerName,
-            pdfPasswords,
+            pdfPasswords: passwords,
           });
         } catch (error) {
           if (!(error instanceof ProtectedPdfError)) throw error;
-          protectedFiles.push(source.filename);
-          continue;
+          return 'locked' as const;
         }
 
         if (reading) {
@@ -1218,6 +1212,27 @@ export class CaixaRegistrationService {
             receivedAt,
             visionInputs: reading.visionInputs,
           });
+        }
+        return 'read' as const;
+      };
+
+      for (const source of input.documents) {
+        if ((await readSource(source, pdfPasswords)) === 'locked') lockedSources.push(source);
+      }
+
+      // Segunda tentativa (PROP-613): CPFs e datas de nascimento achados nos outros
+      // documentos (cônjuge, 2º proponente, senha pela data de nascimento).
+      const protectedFiles: string[] = [];
+      if (lockedSources.length > 0) {
+        const tried = new Set(pdfPasswords);
+        const morePasswords = pdfPasswordCandidatesFromText(
+          [input.form.additionalInfo ?? '', ...readings.map((reading) => reading.text)],
+        ).filter((password) => !tried.has(password));
+
+        for (const source of lockedSources) {
+          if (morePasswords.length === 0 || (await readSource(source, morePasswords)) === 'locked') {
+            protectedFiles.push(source.filename);
+          }
         }
       }
 

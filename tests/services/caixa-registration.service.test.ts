@@ -858,6 +858,58 @@ describe('CaixaRegistrationService', () => {
     expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
   });
 
+  it('PDF com senha do cônjuge: abre na segunda tentativa com o CPF achado em outro documento (PROP-613)', async () => {
+    const { ProtectedPdfError } = await import('../../src/app/use-cases/extract-document-info.usecase.js');
+    const store = new MemoryStore();
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({ data: {}, extractionEngine: 'teste' })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const extract = {
+      execute: vi.fn(async ({ filename, pdfPasswords }: { filename: string; pdfPasswords?: string[] }) => {
+        if (filename === 'extrato.pdf') {
+          if (!pdfPasswords?.includes('11144')) throw new ProtectedPdfError(filename);
+          return { text: 'EXTRATO DO CONJUGE', confidence: 1, visionInputs: [] };
+        }
+        return { text: 'CERTIDÃO DE CASAMENTO CÔNJUGE CPF 111.444.777-35', confidence: 1, visionInputs: [] };
+      }),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      extract as never,
+      extractor as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue([]),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined), clearRobotPending: vi.fn() },
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      clientName: 'MARIA TESTE',
+      brokerName: 'CORRETOR',
+      form: { cpf: '529.982.247-25' } as never,
+      documents: [
+        { filename: 'extrato.pdf', buffer: Buffer.from('x') },
+        { filename: 'certidao.pdf', buffer: Buffer.from('x') },
+      ] as never,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const job = (await store.getByProposalId('p1'))!;
+    expect(extract.execute).toHaveBeenCalledTimes(3);
+    expect(job.documentIssues?.some((issue) => issue.includes('está com senha'))).toBe(false);
+    const session = (extractor.extractRegistrationData.mock.calls[0] as unknown as [{ documentReadings: Array<{ filename: string }> }])[0];
+    expect(session.documentReadings.map((reading) => reading.filename)).toContain('extrato.pdf');
+  });
+
   it('renda informal sem a atividade: vira pendência para o corretor junto com as outras', async () => {
     const store = new MemoryStore();
     const extractor = {
