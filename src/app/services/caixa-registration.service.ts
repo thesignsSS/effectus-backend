@@ -1305,6 +1305,7 @@ export class CaixaRegistrationService {
         documentsRead: readings.length,
         // Tudo que vai para o CAIXA Aqui precisa do documento anexado para conferir.
         attachedKinds: readings.map((reading) => documentKinds[reading.originalName]!),
+          dataFromAttachments: true,
         }),
         // Renda informal pela metade: pede ao corretor o que falta (atividade, início, valor).
         ...informalIncomeIssues(missingFields),

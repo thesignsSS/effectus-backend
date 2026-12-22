@@ -112,3 +112,28 @@ describe('informalIncomeIssues', () => {
     expect(informalIncomeIssues(['CEP'])).toEqual([]);
   });
 });
+
+describe('comprovante de endereço anexado com nome ou tipo que não diz (PROP-611)', () => {
+  const kinds = ['identidade', 'outro', 'contracheque', 'certidao'];
+
+  it('a leitura dos anexos achou o mês/ano do comprovante: não pede o comprovante', () => {
+    expect(
+      findDocumentIssues(OK, { hasCivilCertificate: true, documentsRead: 4, now: NOW, attachedKinds: kinds, dataFromAttachments: true }),
+    ).toEqual([]);
+  });
+
+  it('comprovante anexado sem mês/ano lido: não vira pedido ao corretor (o admin confere)', () => {
+    const noDate = { ...OK, 'Mês do Comprovante de Residência': '', 'Ano do Comprovante de Residência': '' };
+    const attached = ['identidade', 'comprovante_residencia', 'contracheque', 'certidao'];
+    expect(
+      findDocumentIssues(noDate, { hasCivilCertificate: true, documentsRead: 4, now: NOW, attachedKinds: attached, dataFromAttachments: true }),
+    ).toEqual([]);
+  });
+
+  it('sem comprovante e sem mês/ano: continua pedindo', () => {
+    const noDate = { ...OK, 'Mês do Comprovante de Residência': '', 'Ano do Comprovante de Residência': '' };
+    expect(
+      findDocumentIssues(noDate, { hasCivilCertificate: true, documentsRead: 4, now: NOW, attachedKinds: kinds, dataFromAttachments: true }),
+    ).toEqual(['Comprovante de endereço (conta de luz, água, telefone ou internet): não está nos anexos.']);
+  });
+});

@@ -253,7 +253,7 @@ describe('CaixaRegistrationService', () => {
     expect(suggestion.documents.map((document) => document.kind)).toEqual(['contracheque', 'identidade']);
     // Só o de nome sem pista foi lido.
     expect(storage.download).toHaveBeenCalledExactlyOnceWith('a');
-    expect((await store.getById(job.id))!.documentKinds).toEqual({ 'IMG_9.jpg': 'contracheque', 'rg.jpg': 'identidade', __versao: '3' });
+    expect((await store.getById(job.id))!.documentKinds).toEqual({ 'IMG_9.jpg': 'contracheque', 'rg.jpg': 'identidade', __versao: '4' });
 
     // Na próxima vez usa o tipo guardado.
     await service.getIncomeValidationSuggestion({ proposalId: 'p1', userId: 'corretor-1' });
@@ -265,7 +265,7 @@ describe('CaixaRegistrationService', () => {
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
     await store.update(job.id, {
       registrationData: { 'Tipo de Fonte': 'JURÍDICA', 'Renda Bruta': '3000,00', 'Nome da Fonte Pagadora': 'EMPRESA X' } as never,
-      documentKinds: { 'cnh.pdf': 'identidade', 'holerite.pdf': 'contracheque', __versao: '3' },
+      documentKinds: { 'cnh.pdf': 'identidade', 'holerite.pdf': 'contracheque', __versao: '4' },
       simulationValues: { propertyValue: 120000 },
     });
     let formData: Record<string, unknown> = { outro: 'mantém' };
@@ -720,7 +720,7 @@ describe('CaixaRegistrationService', () => {
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
     await store.update(job.id, {
       registrationData: { 'Atividade da Renda Informal': 'CONFEITEIRO(A)' } as never,
-      documentKinds: { 'IMG_1.jpg': 'identidade', __versao: '3' },
+      documentKinds: { 'IMG_1.jpg': 'identidade', __versao: '4' },
       simulationValues: { propertyValue: 220000, financedAmountValue: 176000 },
     });
     const proposalStore = {
