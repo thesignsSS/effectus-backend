@@ -193,6 +193,33 @@ assert.equal(antigo.registro.campos.anoComp, '2026');
 assert.equal(antigo.registro.campos.bruta, '2969,39', 'renda nova cadastrada');
 assert.match(antigo.resultado.message, /excluí 1 renda/);
 
+// PROP-613: só renda informal ("Sem Renda" na formal): não marca "Sem Renda", salva a informal e conclui.
+const soInformal = await rodar('novo', false, {
+  ...dados,
+  'Característica da Renda': 'SEM RENDA',
+  'Renda Bruta': '',
+  'Renda Líquida': '',
+  'Atividade da Renda Informal': 'VENDEDOR AUTONOMO',
+  'Data de Início da Renda Informal': '01/12/2022',
+  'Renda Informal Líquida Mensal': '2600',
+});
+assert.equal(soInformal.resultado.status, 'completed', soInformal.resultado.message);
+assert.equal(soInformal.registro.campos.informalSalva, '1', 'renda informal salva na lista');
+
+// Renda toda informal e renda formal antiga na Caixa: a Renda Formal fica como está.
+const informalComFormalAntiga = await rodar('ja_cadastrado_antigo', false, {
+  ...dados,
+  'Característica da Renda': 'SEM RENDA',
+  'Renda Bruta': '',
+  'Renda Líquida': '',
+  'Atividade da Renda Informal': 'VENDEDOR AUTONOMO',
+  'Data de Início da Renda Informal': '01/12/2022',
+  'Renda Informal Líquida Mensal': '2600',
+});
+assert.equal(informalComFormalAntiga.resultado.status, 'completed', informalComFormalAntiga.resultado.message);
+assert.equal(informalComFormalAntiga.registro.campos.rendaRemovida, undefined, 'renda formal da Caixa não foi excluída');
+assert.equal(informalComFormalAntiga.registro.campos.informalSalva, '1');
+
 // PROP-598: residência antiga e renda informal já cadastrada: atualiza o endereço,
 // troca só a renda formal, deixa a informal como está, conclui e avisa o operador.
 const informalJa = await rodar('ja_cadastrado_informal', false, {

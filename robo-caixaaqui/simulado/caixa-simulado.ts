@@ -247,8 +247,9 @@ function parte2(existente = '', informalExistente = ''): string {
     <tr><td>Data de Início</td><td><input name="inicio"></td></tr>
     <tr><td>Renda Líquida Mensal</td><td><input name="rendaInformal"></td></tr>
   </table>
-  <input type="button" value="Salvar">
-  <table><tr><th class="titulo">Lista de Rendas Informais</th></tr></table>${informalExistente}
+  <input type="button" value="Salvar" onclick="salvarRendaInformal()">
+  <table id="listaInformal"><tr><th class="titulo">Lista de Rendas Informais</th></tr></table>${informalExistente}
+  <input type="hidden" name="informalSalva" id="informalSalva" value="">
   <h2>Cadastro de Clientes</h2>
   <table><tr><th class="titulo" colspan="2">Número de dependentes</th></tr>
     <tr><td>Número de Dependentes</td><td><input name="dependentes" value="0"></td></tr></table>
@@ -274,6 +275,14 @@ function parte2(existente = '', informalExistente = ''): string {
       if (!semRenda && !/^\\d{2}\\/\\d{4}$/.test(document.forms[0].dtRefCompr.value)) { alert('Preencha a data de referencia do comprovante.'); return; }
       linha.innerHTML = semRenda ? '<td>Sem Renda</td><td></td>' : '<td>Jurídica</td><td>' + document.forms[0].cnpjFonte.value + '</td>';
       document.getElementById('lista').appendChild(linha);
+    }
+    function salvarRendaInformal() {
+      // Como na Caixa (PROP-613): com "Sem Renda" na Renda Formal a informal não salva.
+      if (/Sem Renda/.test(document.getElementById('lista').textContent)) { alert('Cliente está cadastrado como "sem renda", atualize a situação na opção Rendas Formais encerrando a renda existente.'); return; }
+      var linha = document.createElement('tr');
+      linha.innerHTML = '<td>' + document.forms[0].rendaInformal.value + '</td>';
+      document.getElementById('listaInformal').appendChild(linha);
+      document.getElementById('informalSalva').value = '1';
     }
     function carregaMun(uf) {
       setTimeout(function () {
