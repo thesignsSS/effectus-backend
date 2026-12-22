@@ -54,6 +54,12 @@ export function findDocumentIssues(
      * basta o dado preenchido (regra do escritório, PROP-599).
      */
     attachedKinds?: string[];
+    /**
+     * Os dados saíram da leitura dos anexos (e não do cadastro da Caixa ou do
+     * formulário): aí o mês/ano do comprovante de endereço prova que ele está
+     * anexado, mesmo com o tipo do arquivo errado (PROP-611).
+     */
+    dataFromAttachments?: boolean;
   },
 ): string[] {
   if (context.documentsRead === 0) {
@@ -79,10 +85,19 @@ export function findDocumentIssues(
   const month = Number((data['Mês do Comprovante de Residência'] ?? '').replace(/\D/g, ''));
   const year = Number((data['Ano do Comprovante de Residência'] ?? '').replace(/\D/g, ''));
 
-  if (!attached('comprovante_residencia')) {
+  // O mês/ano do comprovante só sai de um comprovante de endereço: se a leitura
+  // achou, ele está anexado, mesmo que o nome do arquivo ou o tipo não digam
+  // (PROP-611: conta com nome "IMG_..." ou de empresa que a regra não conhecia).
+  const residenceDated = Boolean(month && year);
+  const hasResidenceProof = attached('comprovante_residencia') || (Boolean(context.dataFromAttachments) && residenceDated);
+
+  if (!hasResidenceProof) {
     issues.push(`Comprovante de endereço (conta de luz, água, telefone ou internet): ${NOT_ATTACHED}`);
-  } else if (!month || !year) {
-    issues.push('Comprovante de endereço: não encontrei.');
+  } else if (!residenceDated) {
+    // Anexado, mas a leitura não achou o mês/ano: quem confere é o admin (campo
+    // que falta no cadastro), não vira pedido ao corretor. Sem a lista dos tipos
+    // anexados (leitura antiga), continua avisando.
+    if (!kinds) issues.push('Comprovante de endereço: não encontrei.');
   } else {
     // Conta do último dia do mês do comprovante: só avisa quando vencido com certeza.
     const lastDay = new Date(year, month, 0);
@@ -98,7 +113,7 @@ export function findDocumentIssues(
   // Regra do escritório: procurou CEP válido para a rua do comprovante e não achou
   // → pede um comprovante de endereço com CEP válido.
   const alerts = (data as Record<string, string | undefined>)[REGISTRATION_ALERT_FIELD] ?? '';
-  if (attached('comprovante_residencia') && alerts.includes(CEP_WITHOUT_VALID_STREET)) {
+  if (hasResidenceProof && alerts.includes(CEP_WITHOUT_VALID_STREET)) {
     const cep = (data.CEP ?? '').replace(/\D/g, '');
     const shown = cep.length === 8 ? ` ${cep.slice(0, 5)}-${cep.slice(5)}` : '';
     issues.push(

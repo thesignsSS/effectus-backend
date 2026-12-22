@@ -275,6 +275,58 @@ export class CaixaAgreementLetterService {
   }
 
   /**
+   * Releitura sem nenhuma pendência: se a proposta está em Pendente por pedido
+   * do robô, volta para Em análise e avisa o corretor. Pendência posta por uma
+   * pessoa, ou carta de cancelamento ainda faltando, não mexe. Devolve se voltou.
+   */
+  async clearRobotPending(proposalId: string): Promise<boolean> {
+    try {
+      const [adminUserId] = await this.notificationService.listAdminUserIds();
+      if (!adminUserId) return false;
+
+      const proposal = await this.proposalStore.getById({ brokerUserId: adminUserId, proposalId });
+      if (!proposal || proposal.status !== 'pendente') return false;
+
+      const lastPending = [...proposal.comments].reverse().find((comment) => comment.type === 'pending_reason');
+      if (!lastPending || lastPending.authorName !== ROBOT_NAME) return false;
+
+      const waitingLetter =
+        (proposal.pendingReason ?? lastPending.message).includes(MISSING_LETTER_MARKER) &&
+        !proposal.documents.some((document) => isAgreementLetter(document));
+      if (waitingLetter) return false;
+
+      const result = await this.proposalStore.update({
+        proposalId,
+        brokerUserId: adminUserId,
+        status: 'em_analise',
+        commentMessage: RESOLVED_PENDING_COMMENT,
+        actorName: ROBOT_NAME,
+      });
+      const effects = result?.effects;
+
+      if (effects?.statusChangedTo) {
+        await this.notificationService
+          .notifyBrokerAboutStatusChanged({
+            proposalId,
+            proposalCode: effects.proposalCode,
+            brokerUserId: effects.brokerUserId,
+            nextStatus: effects.statusChangedTo,
+          })
+          .catch(() => undefined);
+      }
+
+      this.logger.info('Cadastro CAIXA: pendências resolvidas, proposta voltou para Em análise', { proposalId });
+      return true;
+    } catch (error) {
+      this.logger.error('Cadastro CAIXA: falha ao tirar a proposta de Pendente', {
+        proposalId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  }
+
+  /**
    * Cliente bloqueado por outro convênio. Sem a carta: pede a carta junto com
    * os documentos que faltam. Com a carta: manda para a agência e, se faltar
    * documento, põe em Pendente com o que falta.
@@ -454,6 +506,10 @@ export function buildPendingReason(documentIssues: string[], needsLetter: boolea
 
 /** Quem assina os pedidos automáticos na proposta. */
 const ROBOT_NAME = 'Robô CAIXA';
+
+/** Comentário do robô quando a releitura não acha mais pendência. */
+export const RESOLVED_PENDING_COMMENT =
+  'Conferi os documentos e as informações novas: as pendências foram resolvidas. Proposta de volta para Em análise.';
 
 /** Trecho do pedido de carta (comentário de pendência): a proposta está esperando a carta. */
 const MISSING_LETTER_MARKER = 'Anexe na proposta a carta de cancelamento';

@@ -54,6 +54,41 @@ export function pdfPasswordCandidates(...cpfs: Array<string | undefined>): strin
   return [...new Set(candidates)];
 }
 
+/** Máximo de senhas tiradas dos outros documentos (cada uma é uma tentativa de abrir). */
+const MAX_TEXT_PASSWORDS = 40;
+
+function isValidCpf(digits: string): boolean {
+  if (!/^\d{11}$/.test(digits) || /^(\d)\1{10}$/.test(digits)) return false;
+  const check = (length: number) => {
+    const sum = [...digits.slice(0, length)].reduce((total, digit, index) => total + Number(digit) * (length + 1 - index), 0);
+    const rest = (sum * 10) % 11;
+    return rest === 10 ? 0 : rest;
+  };
+  return check(9) === Number(digits[9]) && check(10) === Number(digits[10]);
+}
+
+/**
+ * Senhas tiradas do texto dos outros documentos da proposta (PROP-613): o PDF
+ * com senha pode ser do cônjuge (outro CPF) ou usar a data de nascimento.
+ * - todo CPF válido que aparece (mesmas variações de pdfPasswordCandidates);
+ * - data de nascimento (perto de "nasc"): DDMMAAAA e DDMMAA.
+ */
+export function pdfPasswordCandidatesFromText(texts: string[]): string[] {
+  const cpfs: string[] = [];
+  const dates: string[] = [];
+  for (const text of texts) {
+    for (const match of text.matchAll(/(?<!\d)(\d{3})\.?(\d{3})\.?(\d{3})-?(\d{2})(?!\d)/g)) {
+      const digits = match.slice(1, 5).join('');
+      if (isValidCpf(digits)) cpfs.push(digits);
+    }
+    for (const match of text.matchAll(/nasc\D{0,40}?(\d{2})[/.-](\d{2})[/.-](\d{4})/gi)) {
+      const [, day, month, year] = match;
+      dates.push(`${day}${month}${year}`, `${day}${month}${year!.slice(2)}`);
+    }
+  }
+  return [...new Set([...pdfPasswordCandidates(...cpfs), ...dates])].slice(0, MAX_TEXT_PASSWORDS);
+}
+
 function isPasswordError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return error.name === 'PasswordException' || /no password given|incorrect password/i.test(error.message);

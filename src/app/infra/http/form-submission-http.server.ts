@@ -2181,6 +2181,15 @@ export class FormSubmissionHttpServer {
         void this.runProposalUpdateEffects(effects, result?.statusLabel);
       }
 
+      // Corretor respondeu a pendência (comentou com a proposta em Pendente ou
+      // reenviou para análise): o robô relê e confere se resolveu.
+      if (
+        effects?.actorRole === 'broker' &&
+        (effects.resubmittedForAnalysis || (effects.commentAdded && result?.status === 'pendente'))
+      ) {
+        this.caixaRegistration?.onDocumentsAdded({ proposalId, userId: brokerUserId });
+      }
+
       // Entrou em "Validação de Renda": o servidor preenche a validação (a tela fica travada até acabar).
       if (effects?.statusChangedTo === 'validacao_renda') {
         void this.caixaRegistration?.startIncomeValidationPrefill({ proposalId, userId: brokerUserId });

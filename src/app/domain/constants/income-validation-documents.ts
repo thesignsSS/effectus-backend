@@ -30,7 +30,7 @@ export type IncomeDocumentKind =
  * Versão das regras abaixo. Mudou a regra: os tipos guardados com versão
  * antiga são refeitos uma vez (ex.: a matrícula que virou "identidade").
  */
-export const DOCUMENT_KINDS_VERSION = '3';
+export const DOCUMENT_KINDS_VERSION = '4';
 export const DOCUMENT_KINDS_VERSION_KEY = '__versao';
 
 export type IncomeValidationType = 'Renda formal' | 'Renda informal' | 'Renda mista';
@@ -78,7 +78,7 @@ const RULES: Array<{ kind: IncomeDocumentKind; pattern: RegExp }> = [
   {
     kind: 'comprovante_residencia',
     pattern:
-      /comprovante de (residencia|endereco)|conta de (energia|luz|agua|telefone|internet|gas)|\benel\b|\bcagece\b|\bcoelce\b|fatura de energia|\bkwh\b|unidade consumidora|codigo de instalacao|consumo faturado/,
+      /comprovante de (residencia|endereco)|conta de (energia|luz|agua|telefone|internet|gas|consumo)|energia eletrica|\benel\b|\bcagece\b|\bcoelce\b|neoenergia|equatorial|energisa|\bcemig\b|\bcopel\b|\bcpfl\b|\bcelpe\b|\bcoelba\b|\bcosern\b|\bcompesa\b|\bembasa\b|\bsabesp\b|\bcaern\b|\bcagepa\b|\bcasal\b|\bdeso\b|\bsaae\b|fatura de energia|\bkwh\b|unidade consumidora|codigo de instalacao|consumo faturado|leitura (atual|anterior)|fornecimento de (energia|agua)|taxa de condominio|boleto de condominio/,
   },
   // Documentos do imóvel: a matrícula fala em "Registro Geral (de Imóveis)", que parecia RG.
   {
@@ -99,6 +99,9 @@ const RULES: Array<{ kind: IncomeDocumentKind; pattern: RegExp }> = [
   { kind: 'extrato_bancario', pattern: /extrato|saldo anterior|saldo do dia|saldo disponivel|lancamentos/ },
 ];
 
+/** Palavras de nome de arquivo que só aparecem em comprovante de endereço. */
+const RESIDENCE_NAME = /endereco|residencia\b|\bluz\b|\bagua\b|\benergia\b|condominio|\b(vivo|claro|tim|oi)\b(?! ?\d)/;
+
 /**
  * Tipo do documento pelo nome do arquivo e pelo texto lido. O nome manda
  * (o corretor costuma nomear "RG", "extrato"...); sem pista no nome, vale o
@@ -109,6 +112,11 @@ export function classifyIncomeDocument(filename: string, text = ''): IncomeDocum
 
   if (name.startsWith(normalize(CAIXA_REGISTRATION_FORM_FILENAME_PREFIX))) {
     return 'ficha_cadastro';
+  }
+
+  // Nome que só pode ser conta de endereço ("endereco.jpg", "luz.pdf", "conta agua").
+  if (RESIDENCE_NAME.test(name)) {
+    return 'comprovante_residencia';
   }
 
   const byName = RULES.find((rule) => rule.pattern.test(name));

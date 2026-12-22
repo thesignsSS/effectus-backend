@@ -57,3 +57,20 @@ describe('formal, informal ou mista pelo cadastro lido', () => {
     expect(incomeValidationTypeOf([{}])).toBeNull();
   });
 });
+
+describe('comprovante de endereço: nomes e empresas (PROP-611)', () => {
+  it('reconhece pelo nome do arquivo', () => {
+    for (const name of ['endereço.jpg', 'Comprovante de residencia.pdf', 'luz.pdf', 'conta agua.jpg', 'energia maio.pdf', 'condominio.pdf', 'Vivo.pdf', 'fatura claro.pdf']) {
+      expect(classifyIncomeDocument(name)).toBe('comprovante_residencia');
+    }
+    // "comprovante 1" continua sendo transferência; matrícula residencial continua imóvel.
+    expect(classifyIncomeDocument('comprovante 1.jpg')).toBe('comprovante_transferencia');
+    expect(classifyIncomeDocument('MATRÍCULA ATUALIZADA RESIDENCIAL TESTE.pdf')).toBe('imovel');
+  });
+
+  it('reconhece contas de outras empresas pelo texto', () => {
+    for (const text of ['NEOENERGIA COELBA NOTA FISCAL', 'EQUATORIAL ENERGIA PARÁ', 'SABESP CONTA', 'CEMIG DISTRIBUIÇÃO', 'LEITURA ATUAL 12345 LEITURA ANTERIOR 12000']) {
+      expect(classifyIncomeDocument('IMG_2026.jpg', text)).toBe('comprovante_residencia');
+    }
+  });
+});
