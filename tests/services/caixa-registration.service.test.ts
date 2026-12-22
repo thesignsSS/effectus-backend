@@ -853,7 +853,9 @@ describe('CaixaRegistrationService', () => {
 
     const job = (await store.getByProposalId('p1'))!;
     expect(job.status).toBe('missing_data');
-    expect(job.documentIssues?.[0]).toBe('Arquivo "extrato.pdf": está com senha e não consegui abrir. Mande o mesmo documento sem senha.');
+    expect(job.documentIssues?.[0]).toBe(
+      'Arquivo "extrato.pdf": está com senha e não abriu com o CPF dos participantes. Informe a senha deste anexo nos comentários (ex.: "senha do extrato.pdf: 12345") ou mande o mesmo documento sem senha.',
+    );
     expect(job.resultMessage ?? '').not.toContain('Falha ao ler');
     expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
   });
@@ -908,6 +910,63 @@ describe('CaixaRegistrationService', () => {
     expect(job.documentIssues?.some((issue) => issue.includes('está com senha'))).toBe(false);
     const session = (extractor.extractRegistrationData.mock.calls[0] as unknown as [{ documentReadings: Array<{ filename: string }> }])[0];
     expect(session.documentReadings.map((reading) => reading.filename)).toContain('extrato.pdf');
+  });
+
+  it('PDF com a senha do CPF do cônjuge que só a IA leu (foto): abre e lê tudo de novo (PROP-613)', async () => {
+    const { ProtectedPdfError } = await import('../../src/app/use-cases/extract-document-info.usecase.js');
+    const store = new MemoryStore();
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({
+        data: { 'CPF do Cliente': '52998224725' },
+        extractionEngine: 'OpenRouter + Local',
+      })),
+      // Cônjuge lido pela IA na foto da CNH dele.
+      extractOtherPersonData: vi.fn().mockResolvedValue({ 'Nome do Cliente Completo': 'JOAO EXEMPLO DA SILVA', 'CPF do Cliente': '111.444.777-35' }),
+    };
+    const extract = {
+      execute: vi.fn(async ({ filename, pdfPasswords }: { filename: string; pdfPasswords?: string[] }) => {
+        if (filename === 'conta de luz.pdf') {
+          if (!pdfPasswords?.includes('11144')) throw new ProtectedPdfError(filename);
+          return { text: 'ENEL CONTA DE ENERGIA', confidence: 1, visionInputs: [] };
+        }
+        // Foto da CNH do cônjuge: o CPF está na imagem, não no texto.
+        return { text: 'CNH', confidence: 1, visionInputs: [] };
+      }),
+    };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      extract as never,
+      extractor as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue([]),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined), clearRobotPending: vi.fn() },
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      clientName: 'MARIA TESTE',
+      brokerName: 'CORRETOR',
+      form: { cpf: '529.982.247-25' } as never,
+      documents: [
+        { filename: 'conta de luz.pdf', buffer: Buffer.from('x') },
+        { filename: 'cnh conjuge.jpg', buffer: Buffer.from('x') },
+      ] as never,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(extractor.extractRegistrationData).toHaveBeenCalledTimes(2);
+    const second = (extractor.extractRegistrationData.mock.calls[1] as unknown as [{ documentReadings: Array<{ filename: string }> }])[0];
+    expect(second.documentReadings.map((reading) => reading.filename)).toContain('conta de luz.pdf');
+    const job = (await store.getByProposalId('p1'))!;
+    expect(job.documentIssues?.some((issue) => issue.includes('está com senha'))).toBe(false);
   });
 
   it('renda informal sem a atividade: vira pendência para o corretor junto com as outras', async () => {

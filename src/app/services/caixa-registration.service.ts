@@ -52,7 +52,9 @@ import { ProposalStore } from '../domain/interfaces/proposal-store.interface.js'
 import {
   ExtractDocumentInfoUseCase,
   pdfPasswordCandidates,
+  pdfPasswordCandidatesFromPeople,
   pdfPasswordCandidatesFromText,
+  pdfPasswordsWrittenIn,
   ProtectedPdfError,
 } from '../use-cases/extract-document-info.usecase.js';
 import { GenerateCustomerRegistrationReportUseCase } from '../use-cases/generate-customer-registration-report.usecase.js';
@@ -395,6 +397,8 @@ export class CaixaRegistrationService {
     previousResult?: string | null;
     /** "Ler documentos de novo": nunca vai sozinho para a fila do robô; para em "Conferir". */
     reread?: boolean;
+    /** Uso interno: senhas tiradas dos dados lidos das pessoas, para a 2ª leitura (PROP-613). */
+    extraPdfPasswords?: string[];
   }): Promise<void> {
     if (!this.config.enabled) {
       return;
@@ -1182,7 +1186,14 @@ export class CaixaRegistrationService {
       const receivedAt = new Date().toISOString();
       // PDF com senha (extrato, contracheque): tenta o começo do CPF do cliente;
       // se não abrir, pula só esse arquivo e pede ao corretor sem senha (PROP-607).
-      const pdfPasswords = pdfPasswordCandidates(input.form.cpf);
+      // Senha escrita pelo corretor nos comentários vem primeiro ("senha: 12345").
+      const pdfPasswords = [
+        ...new Set([
+          ...pdfPasswordsWrittenIn(input.form.additionalInfo),
+          ...pdfPasswordCandidates(input.form.cpf),
+          ...(input.extraPdfPasswords ?? []),
+        ]),
+      ];
       const lockedSources: typeof input.documents = [];
 
       const readSource = async (source: (typeof input.documents)[number], passwords: string[]) => {
@@ -1223,15 +1234,18 @@ export class CaixaRegistrationService {
       // Segunda tentativa (PROP-613): CPFs e datas de nascimento achados nos outros
       // documentos (cônjuge, 2º proponente, senha pela data de nascimento).
       const protectedFiles: string[] = [];
+      const lockedAfterText: typeof input.documents = [];
+      let textPasswords: string[] = [];
       if (lockedSources.length > 0) {
         const tried = new Set(pdfPasswords);
-        const morePasswords = pdfPasswordCandidatesFromText(
+        textPasswords = pdfPasswordCandidatesFromText(
           [input.form.additionalInfo ?? '', ...readings.map((reading) => reading.text)],
         ).filter((password) => !tried.has(password));
 
         for (const source of lockedSources) {
-          if (morePasswords.length === 0 || (await readSource(source, morePasswords)) === 'locked') {
+          if (textPasswords.length === 0 || (await readSource(source, textPasswords)) === 'locked') {
             protectedFiles.push(source.filename);
+            lockedAfterText.push(source);
           }
         }
       }
@@ -1287,6 +1301,24 @@ export class CaixaRegistrationService {
             },
           ]
         : [];
+      // PDF ainda trancado: tenta o CPF e o nascimento que a leitura achou de cada
+      // pessoa (o do cônjuge pode estar só na foto do documento, PROP-613). Abriu:
+      // lê tudo de novo uma vez, já com esse arquivo.
+      if (lockedAfterText.length > 0 && !input.extraPdfPasswords) {
+        const tried = new Set([...pdfPasswords, ...textPasswords]);
+        const fromPeople = pdfPasswordCandidatesFromPeople([registrationData, arranged.second?.data, otherExtracted]).filter(
+          (password) => !tried.has(password),
+        );
+        if (fromPeople.length > 0 && (await this.opensWithAny(lockedAfterText, fromPeople, input))) {
+          if (run.abandoned) return;
+          this.logger.info('Cadastro CAIXA: PDF com senha abriu com o CPF/nascimento lido das pessoas; lendo de novo', {
+            proposalId: input.proposalId,
+          });
+          await this.runExtraction(job, { ...input, extraPdfPasswords: fromPeople }, run);
+          return;
+        }
+      }
+
       const missingFields = findMissingCaixaFields(registrationData);
       // Tipo de cada documento lido: a validação de renda põe cada um no lugar certo.
       const documentKinds: Record<string, string> = {
@@ -1298,7 +1330,8 @@ export class CaixaRegistrationService {
       const simulationValues = await this.readSimulationValues(readings, documentKinds);
       const documentIssues = [
         ...protectedFiles.map(
-          (name) => `Arquivo "${name}": está com senha e não consegui abrir. Mande o mesmo documento sem senha.`,
+          (name) =>
+            `Arquivo "${name}": está com senha e não abriu com o CPF dos participantes. Informe a senha deste anexo nos comentários (ex.: "senha do ${name}: 12345") ou mande o mesmo documento sem senha.`,
         ),
         ...findDocumentIssues(registrationData, {
         hasCivilCertificate: civilCertificate,
@@ -1418,6 +1451,29 @@ export class CaixaRegistrationService {
       });
       await this.notifyResult(failed, input.proposalCode);
     }
+  }
+
+  /** Algum dos PDFs trancados abre com estas senhas? (só testa; quem lê é a leitura de novo) */
+  private async opensWithAny(
+    sources: CaixaRegistrationSourceDocument[],
+    passwords: string[],
+    who: { clientName: string; brokerName: string },
+  ): Promise<boolean> {
+    for (const source of sources) {
+      try {
+        await this.extractDocumentInfo.execute({
+          document: new Document(source.filename, getFileExtension(source.filename), source.buffer, 'effectus-site', new Date()),
+          filename: source.filename,
+          clientName: who.clientName,
+          brokerName: who.brokerName,
+          pdfPasswords: passwords,
+        });
+        return true;
+      } catch (error) {
+        if (!(error instanceof ProtectedPdfError)) return false;
+      }
+    }
+    return false;
   }
 
   /** Lê o cônjuge / 2º proponente; falha aqui não derruba o cadastro do principal. */

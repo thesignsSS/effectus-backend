@@ -40,7 +40,7 @@ vi.mock('pdf-parse', () => ({
   },
 }));
 
-const { ExtractDocumentInfoUseCase, ProtectedPdfError, pdfPasswordCandidates, pdfPasswordCandidatesFromText } = await import(
+const { ExtractDocumentInfoUseCase, ProtectedPdfError, pdfPasswordCandidates, pdfPasswordCandidatesFromPeople, pdfPasswordCandidatesFromText, pdfPasswordsWrittenIn } = await import(
   '../../src/app/use-cases/extract-document-info.usecase.js'
 );
 const { Document } = await import('../../src/app/domain/entities/document.entity.js');
@@ -174,5 +174,28 @@ describe('senhas tiradas dos outros documentos (PROP-613)', () => {
 
   it('sem CPF nem nascimento: nenhuma senha', () => {
     expect(pdfPasswordCandidatesFromText(['RG'])).toEqual([]);
+  });
+});
+
+describe('senhas a partir dos dados lidos das pessoas (PROP-613)', () => {
+  it('CPF do cliente, do cônjuge e data de nascimento', () => {
+    const candidates = pdfPasswordCandidatesFromPeople([
+      { 'CPF do Cliente': '529.982.247-25', 'CPF do Cônjuge': '111.444.777-35', 'Data de Nascimento': '05/03/1990' },
+      undefined,
+    ]);
+    expect(candidates).toEqual(expect.arrayContaining(['52998', '11144', '11144477735', '05031990', '050390']));
+  });
+
+  it('CPF com espaço (leitura de foto) também vale', () => {
+    expect(pdfPasswordCandidatesFromText(['CPF 111 444 777 35'])).toContain('11144');
+  });
+});
+
+describe('senha escrita pelo corretor', () => {
+  it('acha a senha nos jeitos comuns de escrever', () => {
+    expect(pdfPasswordsWrittenIn('Resposta do corretor: senha do conta de luz.pdf: 12345')).toEqual(['12345']);
+    expect(pdfPasswordsWrittenIn('a senha do comprovante é Ab123')).toEqual(['Ab123']);
+    expect(pdfPasswordsWrittenIn('senha 98765')).toEqual(['98765']);
+    expect(pdfPasswordsWrittenIn('cliente sem renda')).toEqual([]);
   });
 });
