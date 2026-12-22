@@ -54,6 +54,38 @@ export function pdfPasswordCandidates(...cpfs: Array<string | undefined>): strin
   return [...new Set(candidates)];
 }
 
+/**
+ * Senhas a partir dos dados que a leitura achou de cada pessoa da proposta
+ * (cliente, cônjuge, 2º proponente): CPF e data de nascimento (PROP-613: o CPF
+ * do cônjuge estava só na foto do documento, não no texto).
+ */
+export function pdfPasswordCandidatesFromPeople(
+  people: Array<Record<string, string | undefined> | undefined>,
+): string[] {
+  const cpfs: string[] = [];
+  const dates: string[] = [];
+  for (const data of people) {
+    if (!data) continue;
+    cpfs.push(data['CPF do Cliente'] ?? '', data['CPF do Cônjuge'] ?? '');
+    const birth = (data['Data de Nascimento'] ?? '').match(/(\d{2})\D?(\d{2})\D?(\d{4})/);
+    if (birth) dates.push(`${birth[1]}${birth[2]}${birth[3]}`, `${birth[1]}${birth[2]}${birth[3]!.slice(2)}`);
+  }
+  return [...new Set([...pdfPasswordCandidates(...cpfs), ...dates])];
+}
+
+/**
+ * Senha que o corretor escreveu nos comentários ou nas informações da proposta:
+ * "senha: 12345", "senha do comprovante é 12345", "a senha 12345".
+ */
+export function pdfPasswordsWrittenIn(text: string | undefined): string[] {
+  const found: string[] = [];
+  for (const match of (text ?? '').matchAll(/senha\b[^:=\n]{0,60}?(?:[:=]|\s(?:é|e)\s)\s*["']?([^\s"',;]{3,30})/gi)) {
+    found.push(match[1]!.replace(/[.)]$/, ''));
+  }
+  for (const match of (text ?? '').matchAll(/senha\s+(\d{3,20})\b/gi)) found.push(match[1]!);
+  return [...new Set(found)];
+}
+
 /** Máximo de senhas tiradas dos outros documentos (cada uma é uma tentativa de abrir). */
 const MAX_TEXT_PASSWORDS = 40;
 
@@ -77,7 +109,8 @@ export function pdfPasswordCandidatesFromText(texts: string[]): string[] {
   const cpfs: string[] = [];
   const dates: string[] = [];
   for (const text of texts) {
-    for (const match of text.matchAll(/(?<!\d)(\d{3})\.?(\d{3})\.?(\d{3})-?(\d{2})(?!\d)/g)) {
+    // Aceita "123.456.789-01", "12345678901" e o que a leitura de foto separa com espaço.
+    for (const match of text.matchAll(/(?<!\d)(\d{3})[.\s]?(\d{3})[.\s]?(\d{3})[-\s]?(\d{2})(?!\d)/g)) {
       const digits = match.slice(1, 5).join('');
       if (isValidCpf(digits)) cpfs.push(digits);
     }
