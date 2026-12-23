@@ -20,7 +20,8 @@ import { config } from './config.js';
  * Roda numa aba própria da janela do robô, ao lado do CAIXA Aqui. O login do
  * SIOPI é feito por um admin nessa aba (o robô não digita senha). Só consulta:
  *   Imóvel Individual → matrícula + cartório (lupa: UF + município → cartório) →
- *   Avaliação do Imóvel →
+ *   detalhe do imóvel (se o SIOPI barrar o detalhe por perfil: ícone "espelho do
+ *   imóvel" da coluna Ações, como a equipe faz) → Avaliação do Imóvel →
  *   OS com laudo "Válido" mais recente → Dados de Engenharia →
  *   lê e fotografa "Dados da Atribuição de Valor".
  * Nunca aciona Alterar, Excluir, Finalizar Laudo, Revisão nem Registrar.
@@ -139,6 +140,7 @@ async function ensureSession(page: Page): Promise<void> {
 const ALLOWED_CALLS = new Set([
   'consultar',
   'exibirDetalhe',
+  'exibirEspelhoImovelIndividual',
   'consultarOrdensServicoPorImovel',
   'detalharOrdemServico',
   'exibirLaudoEngenharia',
@@ -452,39 +454,88 @@ export function toLaudoResult(fields: Record<string, string>, os: OsRow, cidadeU
   };
 }
 
+/** 1. Matrícula; cartório pela lupa (UF + município → cartório), como na tela; Consultar. */
+async function buscarImovel(page: Page, job: LaudoJob): Promise<void> {
+  await page.goto(CONSULTA_URL, { waitUntil: 'load', timeout: STEP_TIMEOUT });
+  await ensureSession(page);
+  await page.locator('input[name="nuMatricula"]').fill(job.matricula);
+
+  if (job.uf && job.municipio) {
+    const { rows, message } = await searchCartorios(page, job.uf, job.municipio);
+    const row = rows.find((item) => cartorioDigits(item.codigo ?? '') === cartorioDigits(job.cartorio));
+
+    if (!row) {
+      throw new Outcome(
+        'not_found',
+        `Cartório ${job.cartorio} não aparece na busca de cartório do SIOPI para ${job.municipio}/${job.uf}${
+          rows.length === 0 && message ? ` (${message.slice(0, 120)})` : ''
+        }.`,
+      );
+    }
+
+    await pickCartorio(page, row, job.cartorio);
+  } else {
+    // Consultas antigas, sem UF/município: só o código.
+    await page.locator('input[name="nuCnj"]').fill(job.cartorio);
+  }
+
+  log(`Campo Cartório: ${await page.locator('input[name="nuCnj"]').inputValue().catch(() => '?')}`);
+  await step(page, 'consultar();', /method=consultar/);
+}
+
+/** Página de erro do SIOPI "O seu perfil de usuário não tem permissão…". */
+async function isPermissionDenied(page: Page): Promise<boolean> {
+  const text = await page.locator('body').innerText({ timeout: 5_000 }).catch(() => '');
+  return /n[ãa]o tem permiss[ãa]o para consultar/i.test(text);
+}
+
+/**
+ * Clica no ícone "espelho do imóvel" (coluna Ações). Pode abrir na mesma aba ou
+ * numa janela nova: devolve a página onde o espelho abriu.
+ */
+async function openEspelho(page: Page, call: string): Promise<Page> {
+  const { name, args } = parseCall(call);
+  const before = page.url();
+  const popup = page.context().waitForEvent('page', { timeout: STEP_TIMEOUT }).catch(() => null);
+  const sameTab = page
+    .waitForURL((url) => url.href !== before, { timeout: STEP_TIMEOUT, waitUntil: 'domcontentloaded' })
+    .then(() => page)
+    .catch(() => null);
+
+  await page.evaluate(
+    ({ fn, values }) => {
+      const target = (window as unknown as Record<string, unknown>)[fn];
+
+      if (typeof target !== 'function') {
+        throw new Error(`Função ${fn} não existe nesta tela do SIOPI`);
+      }
+
+      (target as (...input: string[]) => void)(...values);
+    },
+    { fn: name, values: args },
+  );
+
+  const opened = await Promise.race([popup, sameTab]);
+  const view = opened ?? (await sameTab) ?? (await popup);
+
+  if (!view) {
+    throw new Error('O espelho do imóvel não abriu.');
+  }
+
+  await view.waitForLoadState('load', { timeout: STEP_TIMEOUT }).catch(() => undefined);
+  await ensureSession(page);
+  return view;
+}
+
 export async function consultarLaudo(
   page: Page,
   job: LaudoJob,
 ): Promise<{ status: LaudoResultStatus; message: string; result?: LaudoResult; screenshot?: Buffer }> {
+  // Página onde o fluxo está (o espelho pode abrir numa janela nova).
+  let view: Page = page;
+
   try {
-    await page.goto(CONSULTA_URL, { waitUntil: 'load', timeout: STEP_TIMEOUT });
-    await ensureSession(page);
-
-    // 1. Matrícula; cartório pela lupa (UF + município → cartório), como na tela.
-    await page.locator('input[name="nuMatricula"]').fill(job.matricula);
-
-    if (job.uf && job.municipio) {
-      const { rows, message } = await searchCartorios(page, job.uf, job.municipio);
-      const row = rows.find((item) => cartorioDigits(item.codigo ?? '') === cartorioDigits(job.cartorio));
-
-      if (!row) {
-        throw new Outcome(
-          'not_found',
-          `Cartório ${job.cartorio} não aparece na busca de cartório do SIOPI para ${job.municipio}/${job.uf}${
-            rows.length === 0 && message ? ` (${message.slice(0, 120)})` : ''
-          }.`,
-        );
-      }
-
-      await pickCartorio(page, row, job.cartorio);
-    } else {
-      // Consultas antigas, sem UF/município: só o código.
-      await page.locator('input[name="nuCnj"]').fill(job.cartorio);
-    }
-
-    log(`Campo Cartório: ${await page.locator('input[name="nuCnj"]').inputValue().catch(() => '?')}`);
-    await step(page, 'consultar();', /method=consultar/);
-
+    await buscarImovel(page, job);
     // A matrícula e o "Id. Complementar" levam ao mesmo imóvel: um por código.
     const imoveis = (await readRows(page, 'exibirDetalhe')).filter(
       (row, index, all) => all.findIndex((other) => other.call === row.call) === index,
@@ -507,9 +558,36 @@ export async function consultarLaudo(
 
     // 2. Detalhe do imóvel → Avaliação do Imóvel (lista de ordens de serviço).
     await step(page, imoveis[0].call, /method=exibirDetalhe/);
-    await step(page, 'consultarOrdensServicoPorImovel();', /avaliacaoImovel\.do/);
 
-    const ordens = (await readRows(page, 'detalharOrdemServico')).map((row) => ({
+    if (await isPermissionDenied(page)) {
+      // O SIOPI não deixa abrir o detalhe deste imóvel com o nosso perfil: vai
+      // pelo ícone "espelho do imóvel" da lista, como a equipe faz à mão.
+      log('Detalhe do imóvel bloqueado pelo SIOPI; abrindo pelo espelho do imóvel.');
+      await buscarImovel(page, job);
+      const espelho = (await readRows(page, 'exibirEspelhoImovelIndividual'))[0];
+
+      if (!espelho) {
+        throw new Outcome('needs_review', 'O SIOPI não deixa ver o detalhe deste imóvel e a lista não tem o ícone do espelho. Consulte manualmente.');
+      }
+
+      view = await openEspelho(page, espelho.call);
+
+      if (await isPermissionDenied(view)) {
+        throw new Outcome('needs_review', 'O SIOPI não permite ao nosso perfil ver este imóvel, nem pelo espelho. Consulte com a agência.');
+      }
+    }
+
+    const hasOrdens = await view.evaluate(
+      () => typeof (window as unknown as Record<string, unknown>).consultarOrdensServicoPorImovel === 'function',
+    );
+
+    if (!hasOrdens) {
+      throw new Outcome('needs_review', 'Tela do imóvel aberta, mas sem o botão Avaliação do Imóvel. Consulte manualmente.');
+    }
+
+    await step(view, 'consultarOrdensServicoPorImovel();', /avaliacaoImovel\.do/);
+
+    const ordens = (await readRows(view, 'detalharOrdemServico')).map((row) => ({
       identificacao: row.cells[0] ?? '',
       abertura: row.cells[2] ?? '',
       laudo: row.cells[4] ?? '',
@@ -522,10 +600,10 @@ export async function consultarLaudo(
     }
 
     // 3. Detalhe da OS → "Dados de Engenharia" (só leitura).
-    await step(page, chosen.row.call, /method=detalharOrdemServico/);
-    await step(page, "exibirLaudoEngenharia('false');", /exibirDetalheRegistroComOrdemServico/);
+    await step(view, chosen.row.call, /method=detalharOrdemServico/);
+    await step(view, "exibirLaudoEngenharia('false');", /exibirDetalheRegistroComOrdemServico/);
 
-    const section = page.locator('table', { has: page.locator('th', { hasText: /DADOS DA ATRIBUI/i }) }).first();
+    const section = view.locator('table', { has: view.locator('th', { hasText: /DADOS DA ATRIBUI/i }) }).first();
     await section.waitFor({ state: 'visible', timeout: STEP_TIMEOUT });
     const fields = await section.evaluate((table) => {
       const map: Record<string, string> = {};
@@ -561,7 +639,7 @@ export async function consultarLaudo(
     return { status: 'completed', message: `Laudo ${chosen.row.identificacao} lido.`, result, screenshot };
   } catch (error) {
     if (error instanceof Outcome) {
-      await keepPagePrint(page, job, error.status);
+      await keepPagePrint(view, job, error.status);
       return { status: error.status, message: error.message };
     }
 
@@ -569,8 +647,12 @@ export async function consultarLaudo(
       return { status: 'session_lost', message: 'A sessão do SIOPI caiu durante a consulta.' };
     }
 
-    await keepPagePrint(page, job, 'erro');
+    await keepPagePrint(view, job, 'erro');
     return { status: 'failed', message: `Erro na consulta: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}` };
+  } finally {
+    if (view !== page) {
+      await view.close().catch(() => undefined);
+    }
   }
 }
 
