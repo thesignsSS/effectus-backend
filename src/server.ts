@@ -185,7 +185,6 @@ export function buildApp(): WhatsAppController {
       apiKey: env.openRouterApiKey,
       model: env.openRouterModel,
       fallbackModel: env.openRouterFallbackModel,
-      lightModel: env.openRouterLightModel,
       baseUrl: env.openRouterBaseUrl,
     },
     logger,
@@ -211,8 +210,7 @@ export function buildApp(): WhatsAppController {
     new OpenRouterAgreementLetterClassifier(
       {
         apiKey: env.openRouterApiKey,
-        model: env.openRouterLightModel,
-        fallbackModel: env.openRouterModel,
+        model: env.openRouterModel,
         baseUrl: env.openRouterBaseUrl,
       },
       logger,

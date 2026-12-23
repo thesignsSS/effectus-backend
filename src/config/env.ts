@@ -91,9 +91,9 @@ export const env: Env = {
     process.env.OPENROUTER_MODEL ?? 'google/gemini-3.8-flash',
   openRouterFallbackModel: process.env.OPENROUTER_FALLBACK_MODEL ?? 'openai/gpt-4.1-mini',
   /**
-   * Modelo mais barato (cerca de 1/3 do preço) para as perguntas pequenas: carta de
-   * cancelamento, simulação, extrato, filiação, endereço e busca nos normativos.
-   * A leitura principal do cadastro fica no openRouterModel. Falhou: usa o principal.
+   * Modelo mais barato (cerca de 1/3 do preço) para o que trabalha em cima de texto já
+   * lido: simulação, extrato e busca nos normativos. Leitura do cadastro, carta de
+   * cancelamento, filiação e endereço ficam no openRouterModel. Falhou: usa o principal.
    */
   openRouterLightModel: process.env.OPENROUTER_LIGHT_MODEL ?? 'google/gemini-3.1-flash-lite',
   openRouterBaseUrl:
