@@ -1,5 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { findDocumentIssues, informalIncomeIssues } from '../../src/app/domain/constants/document-checklist.js';
+import {
+  findDocumentIssues,
+  informalIncomeIssues,
+  notAcceptedBenefitIssues,
+} from '../../src/app/domain/constants/document-checklist.js';
+
+describe('benefício que a Caixa não aceita como renda', () => {
+  it('extrato do INSS com espécie 87 (BPC) e nenhuma outra renda: pede outra renda', () => {
+    const issues = notAcceptedBenefitIssues({}, {
+      texts: ['Espécie: 87 - BENEFÍCIO DE PRESTAÇÃO CONTINUADA A PESSOA COM DEFICIÊNCIA'],
+      attachedKinds: ['beneficio_inss', 'identidade'],
+    });
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatch(/^Renda: BPC\/LOAS .* não é aceito pela Caixa/);
+  });
+
+  it('alerta da leitura com Bolsa Família: avisa', () => {
+    expect(notAcceptedBenefitIssues({ 'Alertas da Renda': 'renda do Bolsa Família não é aceita' }, { texts: [] })[0]).toContain(
+      'Bolsa Família / Auxílio Brasil',
+    );
+  });
+
+  it('com contracheque ou renda informal: o benefício só não conta, não vira pendência', () => {
+    const texts = ['BOLSA FAMILIA 600,00'];
+    expect(notAcceptedBenefitIssues({}, { texts, attachedKinds: ['contracheque'] })).toEqual([]);
+    expect(notAcceptedBenefitIssues({ 'Atividade da Renda Informal': 'VENDEDOR' }, { texts })).toEqual([]);
+  });
+
+  it('aposentadoria comum do INSS (espécie 41): nada', () => {
+    expect(notAcceptedBenefitIssues({}, { texts: ['Espécie: 41 - APOSENTADORIA POR IDADE'] })).toEqual([]);
+  });
+});
 
 const NOW = new Date(2026, 11, 16);
 const OK = {
