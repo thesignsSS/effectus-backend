@@ -396,7 +396,7 @@ export class CaixaRegistrationService {
     documents: CaixaRegistrationSourceDocument[];
     /** Cadastro já concluído antes: a leitura nova para em "Conferir" (não volta sozinha ao robô). */
     previousResult?: string | null;
-    /** "Ler documentos de novo": nunca vai sozinho para a fila do robô; para em "Conferir". */
+    /** "Ler documentos de novo": sem pendência nem dado faltando, vai sozinho para a fila do robô. */
     reread?: boolean;
     /** Uso interno: senhas tiradas dos dados lidos das pessoas, para a 2ª leitura (PROP-613). */
     extraPdfPasswords?: string[];
@@ -1362,18 +1362,19 @@ export class CaixaRegistrationService {
       ];
       const missing = hasPendingMissing({ missingFields, people, currentPerson: 0 });
       // Já cadastrado antes: o admin confere e decide se manda atualizar no CAIXA Aqui.
-      // Leitura de novo nunca manda sozinha ao robô: o admin confere e decide.
+      // Leitura de novo sem nenhuma pendência nem dado faltando: vai sozinha para a
+      // fila do robô (sem esperar o admin clicar em "Salvar e enviar ao robô").
       // Regra do escritório: o robô só cadastra com os documentos anexados para conferir.
-      const missingDocuments = !input.previousResult && documentIssues.length > 0;
-      const status: CaixaRegistrationStatus = missing || missingDocuments
-        ? 'missing_data'
-        : input.previousResult || input.reread
-          ? 'needs_review'
-          : 'queued';
       // IA fora (limite da chave, provedor caído): só a leitura local, que não
       // acha boa parte dos dados. Não pede nada ao corretor nem põe em Pendente;
       // o admin lê de novo quando a IA voltar (PROP-608).
       const aiFailed = AI_READING_FAILED.test(extractionEngine);
+      const missingDocuments = !input.previousResult && documentIssues.length > 0;
+      const status: CaixaRegistrationStatus = missing || missingDocuments
+        ? 'missing_data'
+        : input.previousResult || aiFailed
+          ? 'needs_review'
+          : 'queued';
       const rereadMessage = aiFailed
         ? aiFailedMessage(extractionEngine)
         : missingDocuments && !missing
@@ -1381,7 +1382,7 @@ export class CaixaRegistrationService {
         : input.previousResult
         ? `Documentos lidos de novo depois do cadastro. Confira os dados e, se quiser atualizar no CAIXA Aqui, use "Tentar cadastrar de novo no CAIXA Aqui". Cadastro anterior: ${input.previousResult}`
         : input.reread
-          ? 'Documentos lidos de novo. Confira os dados; para cadastrar no CAIXA Aqui use "Salvar e enviar ao robô".'
+          ? 'Documentos lidos de novo e sem pendências: enviado sozinho para o robô cadastrar no CAIXA Aqui.'
           : null;
 
       if (run.abandoned) {
