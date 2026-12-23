@@ -113,7 +113,8 @@ async function readRows(page: Page, fn: string): Promise<TableRow[]> {
 
   return rows
     .map((row) => {
-      const args = [...(row.args ?? '').matchAll(/'([^']*)'/g)].map((item) => item[1]);
+      // Na lista do espelho do imóvel os códigos vêm sem aspas: detalharOrdemServico(9138413,4598007).
+      const args = [...(row.args ?? '').matchAll(/'([^']*)'|(\d+)/g)].map((item) => item[1] ?? item[2]);
       return { cells: row.cells, call: `${fn}(${args.map((value) => `'${value}'`).join(', ')});` };
     })
     .filter((row) => /\('\d+'/.test(row.call));
@@ -421,7 +422,12 @@ async function nextPrefetch(): Promise<string | null> {
 /** Municípios que falharam nesta execução: não insiste até o robô reiniciar. */
 const prefetchFailed = new Set<string>();
 
-type OsRow = { identificacao: string; abertura: string; laudo: string; call: string };
+type OsRow = { identificacao: string; abertura: string; laudo: string; call: string; cells?: string[] };
+
+/** Todas as avaliações do imóvel com laudo "Inválido": não há laudo válido. */
+export function allInvalid(rows: Array<{ laudo: string }>): boolean {
+  return rows.length > 0 && rows.every((row) => /^inv[áa]lido$/i.test(row.laudo.trim()));
+}
 
 /** Laudo "Válido" mais recente; sem válido, o mais recente (para conferência). */
 export function pickOrdemServico(rows: OsRow[]): { row: OsRow; valid: boolean } | null {
@@ -577,26 +583,68 @@ export async function consultarLaudo(
       }
     }
 
-    const hasOrdens = await view.evaluate(
-      () => typeof (window as unknown as Record<string, unknown>).consultarOrdensServicoPorImovel === 'function',
-    );
+    // O espelho do imóvel já traz a lista de avaliações; o detalhe precisa do botão "Avaliação do Imóvel".
+    const viaEspelho = view !== page;
+    let osRows = viaEspelho ? await readRows(view, 'detalharOrdemServico') : [];
 
-    if (!hasOrdens) {
-      throw new Outcome('needs_review', 'Tela do imóvel aberta, mas sem o botão Avaliação do Imóvel. Consulte manualmente.');
+    if (osRows.length === 0) {
+      const hasOrdens = await view.evaluate(
+        () => typeof (window as unknown as Record<string, unknown>).consultarOrdensServicoPorImovel === 'function',
+      );
+
+      if (!hasOrdens) {
+        throw new Outcome('needs_review', 'Tela do imóvel aberta, mas sem a lista de avaliações nem o botão Avaliação do Imóvel. Consulte manualmente.');
+      }
+
+      await step(view, 'consultarOrdensServicoPorImovel();', /avaliacaoImovel\.do/);
+      osRows = await readRows(view, 'detalharOrdemServico');
     }
 
-    await step(view, 'consultarOrdensServicoPorImovel();', /avaliacaoImovel\.do/);
-
-    const ordens = (await readRows(view, 'detalharOrdemServico')).map((row) => ({
+    const ordens: OsRow[] = osRows.map((row) => ({
       identificacao: row.cells[0] ?? '',
       abertura: row.cells[2] ?? '',
       laudo: row.cells[4] ?? '',
       call: row.call,
+      cells: row.cells,
     }));
     const chosen = pickOrdemServico(ordens);
 
     if (!chosen) {
       throw new Outcome('not_found', `Imóvel encontrado (${cidadeUf ?? 'cidade não informada'}), mas sem ordem de serviço de avaliação.`);
+    }
+
+    // Coluna "Laudo" toda "Inválido": avisa que não há laudo válido (não abre nenhum).
+    if (allInvalid(ordens)) {
+      throw new Outcome(
+        'not_found',
+        `Não tem laudo válido para o imóvel consultado (${cidadeUf ?? 'cidade não informada'}): ${
+          ordens.length === 1 ? 'a avaliação encontrada está' : `as ${ordens.length} avaliações encontradas estão`
+        } com laudo Inválido. A mais recente é a ${chosen.row.identificacao}, aberta em ${chosen.row.abertura}.`,
+      );
+    }
+
+    // Pelo espelho: os valores já estão na lista (Valor Atribuído, Data de Validade, Prazo).
+    if (viaEspelho && (chosen.row.cells?.length ?? 0) >= 9) {
+      const cells = chosen.row.cells ?? [];
+      const table = view.locator('table.tb_lista', { has: view.locator('[onclick*="detalharOrdemServico"]') }).first();
+      const screenshot = await table.screenshot();
+      await keepLocalCopy(job, screenshot);
+      const result = toLaudoResult(
+        { 'Valor Atribuído': cells[5] ?? '', 'Data de Validade': cells[7] ?? '', 'Prazo de Validade': cells[8] ?? '' },
+        chosen.row,
+        cidadeUf,
+      );
+
+      if (!chosen.valid) {
+        return {
+          status: 'needs_review',
+          message: `Nenhum laudo válido: lido o mais recente (${chosen.row.identificacao}, laudo ${chosen.row.laudo || 'sem situação'}).`,
+          result,
+          screenshot,
+        };
+      }
+
+      return { status: 'completed', message: `Laudo ${chosen.row.identificacao} lido (pelo espelho do imóvel).`, result, screenshot };
     }
 
     // 3. Detalhe da OS → "Dados de Engenharia" (só leitura).
