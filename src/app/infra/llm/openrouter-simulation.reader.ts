@@ -1,4 +1,5 @@
 import { Logger } from '../../domain/interfaces/logger.interface.js';
+import { createOpenRouterFetch } from './openrouter-fetch.js';
 import { parseMoney, type SimulationValues } from '../../domain/constants/simulation-values.js';
 
 /**
@@ -9,7 +10,7 @@ import { parseMoney, type SimulationValues } from '../../domain/constants/simula
  */
 export class OpenRouterSimulationReader {
   constructor(
-    private readonly config: { apiKey?: string; model: string; baseUrl: string },
+    private readonly config: { apiKey?: string; model: string; fallbackModel?: string; baseUrl: string },
     private readonly logger: Logger,
   ) {}
 
@@ -19,7 +20,8 @@ export class OpenRouterSimulationReader {
     }
 
     try {
-      const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+      const chat = createOpenRouterFetch({ feature: 'simulacao', logger: this.logger, fallbackModel: this.config.fallbackModel });
+      const response = await chat(`${this.config.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.config.apiKey}`,

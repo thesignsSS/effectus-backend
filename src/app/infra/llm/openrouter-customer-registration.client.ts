@@ -1,3 +1,4 @@
+import { createOpenRouterFetch } from './openrouter-fetch.js';
 import {
   CUSTOMER_REGISTRATION_FIELDS,
   CustomerRegistrationData,
@@ -235,10 +236,11 @@ export class OpenRouterCustomerRegistrationClient
     const models = [this.config.model, this.config.fallbackModel].filter(
       (model, index, all): model is string => Boolean(model) && all.indexOf(model) === index,
     );
+    const chat = createOpenRouterFetch({ feature: 'filiacao', logger: this.logger });
 
     for (const model of models) {
       try {
-        const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+        const response = await chat(`${this.config.baseUrl}/chat/completions`, {
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           method: 'POST',
           headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
@@ -301,10 +303,11 @@ export class OpenRouterCustomerRegistrationClient
     const models = [this.config.model, this.config.fallbackModel].filter(
       (model, index, all): model is string => Boolean(model) && all.indexOf(model) === index,
     );
+    const chat = createOpenRouterFetch({ feature: 'endereco', logger: this.logger });
 
     for (const model of models) {
       try {
-        const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+        const response = await chat(`${this.config.baseUrl}/chat/completions`, {
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           method: 'POST',
           headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
@@ -341,7 +344,8 @@ export class OpenRouterCustomerRegistrationClient
     budget: ImageBudget,
     model: string = this.config.model,
   ): Promise<CustomerRegistrationData | undefined> {
-    const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+    const chat = createOpenRouterFetch({ feature: input.otherPersonOf ? 'cadastro-conjuge' : 'cadastro', logger: this.logger });
+    const response = await chat(`${this.config.baseUrl}/chat/completions`, {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       method: 'POST',
       headers: {

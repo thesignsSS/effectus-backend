@@ -241,7 +241,12 @@ export function buildApp(): WhatsAppController {
     caixaAgreementLetter,
     checkRegistrationCep,
     new OpenRouterSimulationReader(
-      { apiKey: env.openRouterApiKey, model: env.openRouterModel, baseUrl: env.openRouterBaseUrl },
+      {
+        apiKey: env.openRouterApiKey,
+        model: env.openRouterLightModel,
+        fallbackModel: env.openRouterModel,
+        baseUrl: env.openRouterBaseUrl,
+      },
       logger,
     ),
   );
@@ -350,7 +355,8 @@ export function buildApp(): WhatsAppController {
     new OpenRouterNormativoQueryRewriter({
       apiKey: env.openRouterApiKey,
       baseUrl: env.openRouterBaseUrl,
-      model: env.openRouterModel,
+      model: env.openRouterLightModel,
+      fallbackModel: env.openRouterModel,
     }),
   );
   caixaRegistrationRoutes.setNormativos(
@@ -410,7 +416,12 @@ export function buildApp(): WhatsAppController {
       oneDriveService,
       extractDocumentInfo,
       new OpenRouterBankStatementReader(
-        { apiKey: env.openRouterApiKey, model: env.openRouterModel, baseUrl: env.openRouterBaseUrl },
+        {
+          apiKey: env.openRouterApiKey,
+          model: env.openRouterLightModel,
+          fallbackModel: env.openRouterModel,
+          baseUrl: env.openRouterBaseUrl,
+        },
         logger,
       ),
       logger,
