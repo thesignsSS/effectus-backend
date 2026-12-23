@@ -170,7 +170,13 @@ export async function registerClient(page: Page, job: RobotJob, dryRun: boolean)
   page.on('dialog', onDialog);
 
   try {
-    return await runCadastro(page, job, dryRun, dialogs);
+    const result = await runCadastro(page, job, dryRun, dialogs);
+
+    if (!dryRun && result.status === 'failed' && isSpouseLinkError(result.message) && hasSpouse(job.data)) {
+      return await relinkSpouse(page, job, dialogs, result.message);
+    }
+
+    return result;
   } catch (error) {
     if (error instanceof SessionLostError) {
       return { status: 'session_lost', message: 'A sessão do CAIXA Aqui caiu durante o cadastro.' };
@@ -183,6 +189,54 @@ export async function registerClient(page: Page, job: RobotJob, dryRun: boolean)
   }
 }
 
+/** Erro do SICLI ao gravar o vínculo com o cônjuge (PROP-614). */
+export function isSpouseLinkError(message: string): boolean {
+  return /VINCULO/i.test(message) && /CLITBF14|ERRO NA ALTERA/i.test(message);
+}
+
+function hasSpouse(data: Record<string, string>): boolean {
+  return Boolean(data['CPF do Cônjuge']) && /^(CASAD|UNI[AÃ]O)/i.test(data['Estado Civil'] ?? '');
+}
+
+/**
+ * Procedimento do escritório para o erro de vínculo do SICLI (PROP-614):
+ * desvincula o cônjuge (deixa como solteiro) e conclui; depois coloca o cônjuge
+ * de novo e conclui. Nas duas voltas, comprovante com menos de 60 dias não para
+ * o robô (foi ele mesmo que acabou de gravar).
+ */
+async function relinkSpouse(page: Page, job: RobotJob, dialogs: string[], firstError: string): Promise<CadastroResult> {
+  const intro = `O CAIXA Aqui recusou o vínculo com o cônjuge (${firstError.replace(/^\[|\]$/g, '').trim()}).`;
+  console.log(`[${new Date().toLocaleString('pt-BR')}]   erro de vínculo do cônjuge: concluindo como solteiro e depois com o cônjuge`);
+  const single = Object.fromEntries(Object.entries(job.data).filter(([key]) => !/C[ôo]njuge/i.test(key)));
+  single['Estado Civil'] = 'SOLTEIRO (A)';
+
+  const alone = await runCadastro(page, { ...job, data: single }, false, dialogs, undefined, true);
+
+  if (alone.status !== 'completed') {
+    return {
+      status: alone.status === 'session_lost' ? 'session_lost' : 'needs_review',
+      message: `${intro} Tentei desvincular o cônjuge e concluir como solteiro, mas não deu: ${alone.message}`,
+    };
+  }
+
+  const together = await runCadastro(page, job, false, dialogs, undefined, true);
+
+  if (together.status === 'completed') {
+    return {
+      status: 'completed',
+      message:
+        `${intro} Desvinculei o cônjuge, deixei como solteiro e concluí; depois coloquei o cônjuge de novo e concluí. ${together.message}`,
+    };
+  }
+
+  return {
+    status: together.status === 'session_lost' ? 'session_lost' : 'needs_review',
+    message:
+      `${intro} Desvinculei o cônjuge e concluí como solteiro, mas ao colocar o cônjuge de novo: ${together.message} ` +
+      'ATENÇÃO: o cadastro está como SOLTEIRO no CAIXA Aqui. Confira e coloque o cônjuge.',
+  };
+}
+
 async function runCadastro(
   page: Page,
   job: RobotJob,
@@ -193,6 +247,8 @@ async function runCadastro(
    * nada, só põe a agência da Effectus e conclui. O texto é o comprovante achado.
    */
   keepOnly?: string,
+  /** Voltas do procedimento do vínculo do cônjuge: comprovante recente não para o robô. */
+  relinkRetry = false,
 ): Promise<CadastroResult> {
   const data = job.data;
   const cpf = (data['CPF do Cliente'] || job.clientCpf).replace(/\D/g, '');
@@ -252,6 +308,7 @@ async function runCadastro(
   const filler = new Filler(page, data, dialogs);
   filler.prefilled = prefilled;
   filler.keepOnly = keepOnly;
+  filler.relinkRetry = relinkRetry;
 
   for (let part = 0; part < 8; part += 1) {
     console.log(`[${new Date().toLocaleString('pt-BR')}]   preenchendo a parte ${part + 1} do formulário`);
@@ -537,6 +594,11 @@ class Filler {
   recentProof = false;
   /** Modo "não altera nada": só a agência (regra do escritório para cadastro recente). */
   keepOnly?: string;
+  /**
+   * Volta do procedimento do vínculo do cônjuge: o comprovante recente pode ser o que o
+   * próprio robô acabou de gravar; não para e não mexe na renda que já está lá.
+   */
+  relinkRetry = false;
   /** No modo keepOnly: a agência apareceu na tela / foi trocada para a da Effectus. */
   agencySeen = false;
   agencyChanged = false;
@@ -1321,7 +1383,7 @@ class Filler {
       );
       const shown = `${month.trim().padStart(2, '0')}/${year.trim()}`;
 
-      if (month.trim() && year.trim() && isRecentProof(Number(month), Number(year), today)) {
+      if (month.trim() && year.trim() && isRecentProof(Number(month), Number(year), today) && !this.relinkRetry) {
         this.keptAsIs = `comprovante de residência de ${shown} (menos de 60 dias)`;
         this.recentProof = true;
         return true;
@@ -1358,6 +1420,12 @@ class Filler {
     this.done.add('rendas-conferidas');
     const months = findProofMonths(existing.text);
     const recent = months.find((proof) => isRecentProof(proof.month, proof.year, today));
+
+    if (recent && this.relinkRetry) {
+      this.done.add('renda-formal');
+      this.done.add('renda-informal');
+      return false;
+    }
 
     if (recent) {
       this.keptAsIs = `comprovante de renda de ${String(recent.month).padStart(2, '0')}/${recent.year} (menos de 60 dias)`;
