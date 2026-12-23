@@ -12,7 +12,8 @@ import {
 } from '../domain/constants/caixa-registration-rules.js';
 import { Document } from '../domain/entities/document.entity.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
-import { findDocumentIssues, informalIncomeIssues } from '../domain/constants/document-checklist.js';
+import { findDocumentIssues, informalIncomeIssues,
+  notAcceptedBenefitIssues } from '../domain/constants/document-checklist.js';
 import { pngToA4Pdf } from '../infra/pdf/image-to-pdf.js';
 import type { OpenRouterSimulationReader } from '../infra/llm/openrouter-simulation.reader.js';
 import {
@@ -1342,6 +1343,11 @@ export class CaixaRegistrationService {
         }),
         // Renda informal pela metade: pede ao corretor o que falta (atividade, início, valor).
         ...informalIncomeIssues(missingFields),
+        // Renda só de BPC/LOAS ou Bolsa Família: a Caixa não aceita.
+        ...notAcceptedBenefitIssues(registrationData, {
+          texts: readings.map((reading) => reading.text),
+          attachedKinds: readings.map((reading) => documentKinds[reading.originalName]!),
+        }),
         ...people.flatMap((person) =>
           informalIncomeIssues(
             person.missingFields,
