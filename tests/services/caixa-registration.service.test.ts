@@ -1467,7 +1467,7 @@ describe('CaixaRegistrationService', () => {
     });
   });
 
-  it('ler de novo com "Faltam dados" e ficar completo: para em "Conferir", não entra na fila do robô', async () => {
+  it('ler de novo com "Faltam dados" e ficar completo: vai sozinho para a fila do robô', async () => {
     const store = new MemoryStore();
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
     await store.update(job.id, { status: 'missing_data', resultMessage: null });
@@ -1507,8 +1507,9 @@ describe('CaixaRegistrationService', () => {
     const after = (await store.getByProposalId('p1'))!;
     expect(after.documentIssues).toEqual([]);
     expect(after.missingFields).toEqual([]);
-    expect(after.status).toBe('needs_review');
-    expect(after.resultMessage).toContain('Salvar e enviar ao robô');
+    // Sem pendência nem dado faltando: vai sozinho para a fila do robô.
+    expect(after.status).toBe('queued');
+    expect(after.resultMessage).toContain('enviado sozinho para o robô');
   });
 
   it('limite da leitura cresce com o número de documentos', () => {
