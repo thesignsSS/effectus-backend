@@ -53,11 +53,24 @@ describe('documentos que faltam ou estão vencidos', () => {
       { 'Tipo de Fonte': 'JURÍDICA' },
       { hasCivilCertificate: false, documentsRead: 1, now: NOW },
     );
-    expect(issues).toHaveLength(4);
+    expect(issues).toHaveLength(3);
     expect(issues[0]).toMatch(/^Documento de identidade/);
     expect(issues[1]).toMatch(/^Comprovante de endereço: não encontrei/);
     expect(issues[2]).toMatch(/^Comprovante de renda \(contracheque/);
-    expect(issues[3]).toMatch(/^Certidão de nascimento ou casamento.*SOLTEIRO/);
+  });
+
+  it('sem certidão e nada indicando outro estado civil: vai como solteiro, sem pendência', () => {
+    expect(findDocumentIssues(OK, { hasCivilCertificate: false, documentsRead: 3, now: NOW, civilStatusHints: ['', 'cliente quer financiar'] })).toEqual([]);
+    expect(findDocumentIssues(OK, { hasCivilCertificate: false, documentsRead: 3, now: NOW, civilStatusHints: ['SOLTEIRO (A)'] })).toEqual([]);
+  });
+
+  it('sem certidão, mas casado/divorciado em algum lugar ou com cônjuge: pede a certidão', () => {
+    const casado = findDocumentIssues(OK, { hasCivilCertificate: false, documentsRead: 3, now: NOW, civilStatusHints: ['CASADO (A) COM COMUNHÃO PARCIAL DE BENS'] });
+    expect(casado).toHaveLength(1);
+    expect(casado[0]).toMatch(/^Certidão de casamento .*os documentos indicam outro estado civil.*SOLTEIRO/);
+    expect(findDocumentIssues(OK, { hasCivilCertificate: false, documentsRead: 3, now: NOW, civilStatusHints: ['', 'cliente é divorciada'] })).toHaveLength(1);
+    expect(findDocumentIssues(OK, { hasCivilCertificate: false, documentsRead: 3, now: NOW, hasSpouse: true })[0]).toContain('a proposta tem cônjuge');
+    expect(findDocumentIssues(OK, { hasCivilCertificate: true, documentsRead: 3, now: NOW, hasSpouse: true })).toEqual([]);
   });
 
   it('comprovante de endereço com mais de 60 dias (contando do fim do mês)', () => {

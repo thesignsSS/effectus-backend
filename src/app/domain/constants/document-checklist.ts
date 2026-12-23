@@ -33,6 +33,9 @@ export function informalIncomeIssues(missingFields: string[], who = 'do cliente'
   return [`Renda informal ${who}: falta informar ${list}.`];
 }
 
+/** Estado civil que não é solteiro: casado, união estável, divorciado, separado, viúvo. */
+const NOT_SINGLE = /\b(?:casad[oa]s?|uni[ãa]o\s+est[áa]vel|divorciad[oa]|separad[oa]|vi[úu]v[oa]|amasiad[oa]|convivente)\b/i;
+
 /** Benefícios que a Caixa não aceita como renda (normativo de renda). */
 const NOT_ACCEPTED_BENEFITS: Array<{ name: string; pattern: RegExp }> = [
   {
@@ -86,6 +89,13 @@ export function findDocumentIssues(
   data: Partial<CustomerRegistrationData>,
   context: {
     hasCivilCertificate: boolean;
+    /**
+     * Onde mais aparece o estado civil (leitura dos documentos, informações da
+     * proposta) e se há cônjuge na proposta. Sem certidão e sem nada disso
+     * indicando outro estado civil, o cadastro vai como solteiro sem pendência.
+     */
+    civilStatusHints?: string[];
+    hasSpouse?: boolean;
     documentsRead: number;
     now?: Date;
     /**
@@ -174,9 +184,13 @@ export function findDocumentIssues(
     }
   }
 
-  if (!context.hasCivilCertificate) {
+  // Sem certidão: só pede quando algo indica que não é solteiro (regra do escritório).
+  const notSingle = (context.civilStatusHints ?? []).find((hint) => NOT_SINGLE.test(hint));
+  if (!context.hasCivilCertificate && (notSingle || context.hasSpouse)) {
     issues.push(
-      'Certidão de nascimento ou casamento: não encontrei. Sem ela o cadastro vai como SOLTEIRO(A); se o cliente for casado(a), divorciado(a) ou viúvo(a), mande a certidão.',
+      `Certidão de casamento (ou de nascimento com averbação): ${
+        context.hasSpouse ? 'a proposta tem cônjuge' : 'os documentos indicam outro estado civil'
+      }, mas não encontrei a certidão. Sem ela o cadastro vai como SOLTEIRO(A); mande a certidão do estado civil atual.`,
     );
   }
 

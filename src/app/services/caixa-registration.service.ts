@@ -1336,6 +1336,9 @@ export class CaixaRegistrationService {
         ),
         ...findDocumentIssues(registrationData, {
         hasCivilCertificate: civilCertificate,
+        // Estado civil lido dos documentos (antes da regra do solteiro) e o que o corretor escreveu.
+        civilStatusHints: [extracted['Estado Civil'] ?? '', input.form.additionalInfo ?? ''],
+        hasSpouse: arranged.second?.role === 'conjuge',
         documentsRead: readings.length,
         // Tudo que vai para o CAIXA Aqui precisa do documento anexado para conferir.
         attachedKinds: readings.map((reading) => documentKinds[reading.originalName]!),
