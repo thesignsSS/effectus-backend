@@ -539,6 +539,8 @@ export async function consultarLaudo(
 ): Promise<{ status: LaudoResultStatus; message: string; result?: LaudoResult; screenshot?: Buffer }> {
   // Página onde o fluxo está (o espelho pode abrir numa janela nova).
   let view: Page = page;
+  // Abriu pelo espelho do imóvel (na mesma aba ou numa janela nova).
+  let viaEspelho = false;
 
   try {
     await buscarImovel(page, job);
@@ -577,6 +579,7 @@ export async function consultarLaudo(
       }
 
       view = await openEspelho(page, espelho.call);
+      viaEspelho = true;
 
       if (await isPermissionDenied(view)) {
         throw new Outcome('needs_review', 'O SIOPI não permite ao nosso perfil ver este imóvel, nem pelo espelho. Consulte com a agência.');
@@ -584,7 +587,6 @@ export async function consultarLaudo(
     }
 
     // O espelho do imóvel já traz a lista de avaliações; o detalhe precisa do botão "Avaliação do Imóvel".
-    const viaEspelho = view !== page;
     let osRows = viaEspelho ? await readRows(view, 'detalharOrdemServico') : [];
 
     if (osRows.length === 0) {
