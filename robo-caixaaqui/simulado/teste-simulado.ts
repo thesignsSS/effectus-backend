@@ -114,6 +114,13 @@ async function rodar(cenario: Cenario, dryRun: boolean, data = dados) {
   return { resultado, registro };
 }
 
+// PROP-614: erro de vínculo do SICLI → conclui como solteiro e depois com o cônjuge.
+const vinculo = await rodar('vinculo_conjuge', false);
+assert.equal(vinculo.resultado.status, 'completed');
+assert.equal(vinculo.registro.campos.concluiuCivil, '2,1,2');
+assert.equal(vinculo.registro.campos.civil, '2');
+assert.match(vinculo.resultado.message, /Desvinculei o cônjuge, deixei como solteiro e concluí; depois coloquei o cônjuge de novo e concluí/);
+
 const novo = await rodar('novo', false);
 assert.equal(novo.resultado.status, 'completed');
 assert.equal(novo.registro.concluido, true);

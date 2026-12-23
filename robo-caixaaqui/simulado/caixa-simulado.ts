@@ -30,7 +30,9 @@ export type Cenario =
   /** Cadastro antigo sem "tipo de logradouro": a Caixa não deixa avançar da parte 1 sem ele. */
   | 'ja_cadastrado_sem_tipo_logradouro'
   /** CEP geral da cidade (PROP-600): a Caixa não traz a rua nem o tipo de logradouro e exige o tipo. */
-  | 'cep_geral_cidade';
+  | 'cep_geral_cidade'
+  /** PROP-614: o SICLI recusa o vínculo com o cônjuge até o cadastro ser concluído como solteiro. */
+  | 'vinculo_conjuge';
 
 const hoje = new Date();
 const MES_ATUAL = String(hoje.getMonth() + 1).padStart(2, '0');
@@ -411,6 +413,18 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
         registro.campos.rendaRemovida = String(Number(registro.campos.rendaRemovida ?? 0) + 1);
         return html(parte2());
       case '/concluir':
+        if (cenario === 'vinculo_conjuge') {
+          // O estado civil vem da parte 1 (já guardado no registro).
+          const civil = url.searchParams.get('civil') ?? registro.campos.civil ?? '';
+          registro.campos.concluiuCivil = [registro.campos.concluiuCivil, civil].filter(Boolean).join(',');
+
+          if ((civil === '2' || civil === '3') && !registro.campos.concluiuCivil.split(',').includes('1')) {
+            return html(
+              pagina('<p>[Manutencao com erro de critica do SICLI: SICLI - Manutenção com Erro de CRITICA - VINCULO - ERRO NA ALTERACAO DA CLITBF14]</p>'),
+            );
+          }
+        }
+
         Object.assign(registro.campos, Object.fromEntries(url.searchParams));
         registro.concluido = true;
         registro.rendaSalva = url.searchParams.get('bruta') !== null;
