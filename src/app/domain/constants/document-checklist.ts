@@ -36,6 +36,46 @@ export function informalIncomeIssues(missingFields: string[], who = 'do cliente'
 /** Estado civil que não é solteiro: casado, união estável, divorciado, separado, viúvo. */
 const NOT_SINGLE = /\b(?:casad[oa]s?|uni[ãa]o\s+est[áa]vel|divorciad[oa]|separad[oa]|vi[úu]v[oa]|amasiad[oa]|convivente)\b/i;
 
+/** Benefícios que a Caixa não aceita como renda (normativo de renda). */
+const NOT_ACCEPTED_BENEFITS: Array<{ name: string; pattern: RegExp }> = [
+  {
+    name: 'BPC/LOAS (benefício assistencial)',
+    pattern: /esp[ée]cie\s*:?\s*(?:8[78])\b|presta[çc][ãa]o\s+continuada|amparo\s+(?:social|assistencial)|\bLOAS\b|\bBPC\b/i,
+  },
+  { name: 'Bolsa Família / Auxílio Brasil', pattern: /bolsa\s+fam[íi]lia|aux[íi]lio\s+brasil/i },
+];
+
+/** Documentos que comprovam renda aceita (fora benefício do INSS e extrato). */
+const ACCEPTED_INCOME_KINDS = ['contracheque', 'imposto_renda', 'pj', 'darf'];
+
+/**
+ * Renda só de benefício que a Caixa não aceita (BPC/LOAS, Bolsa Família): avisa o
+ * corretor logo, junto com as outras pendências, em vez de o operador descobrir
+ * depois. Com outra renda (contracheque, IR, pró-labore, renda informal) não pede
+ * nada: o benefício só não conta.
+ */
+export function notAcceptedBenefitIssues(
+  data: Partial<CustomerRegistrationData>,
+  context: { texts: string[]; attachedKinds?: string[] },
+): string[] {
+  const sources = [data['Alertas da Renda'] ?? '', ...context.texts];
+  const found = NOT_ACCEPTED_BENEFITS.filter((benefit) => sources.some((text) => benefit.pattern.test(text))).map(
+    (benefit) => benefit.name,
+  );
+
+  if (found.length === 0) return [];
+
+  const otherIncome =
+    (context.attachedKinds ?? []).some((kind) => ACCEPTED_INCOME_KINDS.includes(kind)) ||
+    CAIXA_INFORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
+
+  if (otherIncome) return [];
+
+  return [
+    `Renda: ${found.join(' e ')} não é aceito pela Caixa como renda. Informe outra renda do cliente (contracheque, pró-labore, aposentadoria/pensão do INSS ou renda informal com a atividade); sem outra renda, a proposta não pode seguir.`,
+  ];
+}
+
 /** A Caixa aceita comprovante de residência de até 60 dias. */
 const RESIDENCE_PROOF_MAX_DAYS = 60;
 const DAY_MS = 24 * 60 * 60 * 1000;

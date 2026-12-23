@@ -432,16 +432,34 @@ export class CaixaAgreementLetterService {
    * Põe a proposta em Pendente com o pedido (vira comentário de pendência para
    * o corretor e o "Motivo atual da pendência") e avisa o corretor no sino.
    * Já pendente: troca o motivo pelo pedido novo. Mesmo pedido: não repete.
+   * Reenviado sem resolver (mesmo pedido do robô de antes): manda só um aviso
+   * curto apontando o pedido anterior, em vez da lista inteira de novo.
    */
   private async markPending(
     proposalId: string,
     adminUserId: string,
-    proposal: { status: string; pendingReason?: string; comments: Array<{ message: string }> },
-    reason: string,
+    proposal: {
+      status: string;
+      pendingReason?: string;
+      comments: Array<{ message: string; type?: string; authorName?: string; createdAt?: string }>;
+    },
+    fullReason: string,
   ): Promise<void> {
+    const previous = [...proposal.comments]
+      .reverse()
+      .find(
+        (comment) =>
+          comment.type === 'pending_reason' && comment.authorName === ROBOT_NAME && !comment.message.startsWith(REPEATED_PENDING_PREFIX),
+      );
+    const repeated = previous?.message === fullReason;
+    const reason = repeated ? buildRepeatedPendingReason(fullReason, previous?.createdAt) : fullReason;
+
     if (
       proposal.status === 'pendente' &&
-      (proposal.pendingReason === reason || proposal.comments.at(-1)?.message === reason)
+      (proposal.pendingReason === reason ||
+        proposal.pendingReason === fullReason ||
+        proposal.comments.at(-1)?.message === reason ||
+        proposal.comments.at(-1)?.message === fullReason)
     ) {
       return;
     }
@@ -471,6 +489,36 @@ export class CaixaAgreementLetterService {
         );
     }
   }
+}
+
+/** Começo do aviso curto quando o corretor reenvia sem resolver o pedido anterior. */
+export const REPEATED_PENDING_PREFIX = 'Reenviado, mas continua faltando o mesmo do pedido anterior';
+
+/**
+ * Aviso curto para pedido repetido: só os títulos do que falta (o texto completo
+ * está no pedido anterior). Mantém o pedido da carta, que o sistema acompanha.
+ */
+export function buildRepeatedPendingReason(fullReason: string, previousAt?: string): string {
+  const when = previousAt ? new Date(previousAt) : undefined;
+  const shown =
+    when && !Number.isNaN(when.getTime())
+      ? ` (${when.toLocaleString('pt-BR', { timeZone: 'America/Fortaleza', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})`
+      : '';
+  const titles = fullReason
+    .split('\n')
+    .filter((line) => line.startsWith('- '))
+    .map((line) => line.slice(2).split(':')[0]!.replace(/\s*\(.*$/, '').trim())
+    .filter((title, index, all) => title && all.indexOf(title) === index);
+  // O texto da carta fica: o sistema acompanha por ele se a proposta espera a carta.
+  const letter = fullReason.includes(MISSING_LETTER_MARKER)
+    ? [MISSING_LETTER_MARKER + '.']
+    : [];
+
+  return [
+    `${REPEATED_PENDING_PREFIX}${shown}: ${titles.join('; ') || 'veja o pedido anterior'}.`,
+    ...letter,
+    'Confira o pedido anterior, anexe o que falta e reenvie para análise.',
+  ].join('\n');
 }
 
 export const MISSING_LETTER_PENDING_REASON =
