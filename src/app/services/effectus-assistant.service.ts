@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Logger } from '../domain/interfaces/logger.interface.js';
+import { createOpenRouterFetch } from '../infra/llm/openrouter-fetch.js';
 import { EFFECTUS_ASSISTANT_KNOWLEDGE } from '../domain/constants/effectus-assistant-knowledge.js';
 import { isStatementAverageRequest } from './bank-statement-average.service.js';
 import { referenciaTrecho } from '../domain/normativos/normativo-chunker.js';
@@ -219,7 +220,8 @@ export class EffectusAssistantService {
 
     const policy = await this.readPolicy();
     const normativoContext = await this.normativoContext(input, question);
-    const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+    const chat = createOpenRouterFetch({ feature: 'assistente', logger: this.logger });
+    const response = await chat(`${this.config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.config.apiKey}`,

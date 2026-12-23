@@ -1,3 +1,4 @@
+import { createOpenRouterFetch } from './openrouter-fetch.js';
 import {
   CUSTOMER_REGISTRATION_FIELDS,
   CustomerRegistrationData,
@@ -15,6 +16,8 @@ export interface OpenRouterCustomerRegistrationClientConfig {
   model: string;
   /** Usado quando o modelo principal recusa ou falha em todas as tentativas. */
   fallbackModel?: string;
+  /** Modelo mais barato para as perguntas pequenas (filiação, endereço). */
+  lightModel?: string;
   baseUrl: string;
 }
 
@@ -73,7 +76,8 @@ type ExtractionDocument = CustomerRegistrationExtractionInput['documentTexts'][n
 type ExtractionImage = ExtractionDocument['visionInputs'][number];
 
 /** Primeira tentativa: cabe com folga no limite de envio da IA. */
-const IMAGE_BUDGET: ImageBudget = { images: 14, bytes: 14_000_000 };
+// 10 imagens (eram 14): identidade e fotos vão primeiro; PDF com texto já manda o texto.
+const IMAGE_BUDGET: ImageBudget = { images: 10, bytes: 10_000_000 };
 /** Texto de um documento que vai para a IA (PDF longo é cortado). */
 const MAX_DOCUMENT_TEXT_CHARS = 15_000;
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -232,13 +236,14 @@ export class OpenRouterCustomerRegistrationClient
       content.push({ type: 'image_url', image_url: { url: image.dataUrl } });
     }
 
-    const models = [this.config.model, this.config.fallbackModel].filter(
+    const models = [this.config.lightModel, this.config.model, this.config.fallbackModel].filter(
       (model, index, all): model is string => Boolean(model) && all.indexOf(model) === index,
     );
+    const chat = createOpenRouterFetch({ feature: 'filiacao', logger: this.logger });
 
     for (const model of models) {
       try {
-        const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+        const response = await chat(`${this.config.baseUrl}/chat/completions`, {
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           method: 'POST',
           headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
@@ -298,13 +303,14 @@ export class OpenRouterCustomerRegistrationClient
       content.push({ type: 'image_url', image_url: { url: image.dataUrl } });
     }
 
-    const models = [this.config.model, this.config.fallbackModel].filter(
+    const models = [this.config.lightModel, this.config.model, this.config.fallbackModel].filter(
       (model, index, all): model is string => Boolean(model) && all.indexOf(model) === index,
     );
+    const chat = createOpenRouterFetch({ feature: 'endereco', logger: this.logger });
 
     for (const model of models) {
       try {
-        const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+        const response = await chat(`${this.config.baseUrl}/chat/completions`, {
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           method: 'POST',
           headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
@@ -341,7 +347,8 @@ export class OpenRouterCustomerRegistrationClient
     budget: ImageBudget,
     model: string = this.config.model,
   ): Promise<CustomerRegistrationData | undefined> {
-    const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+    const chat = createOpenRouterFetch({ feature: input.otherPersonOf ? 'cadastro-conjuge' : 'cadastro', logger: this.logger });
+    const response = await chat(`${this.config.baseUrl}/chat/completions`, {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       method: 'POST',
       headers: {

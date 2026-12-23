@@ -36,6 +36,7 @@ export interface Env {
   openRouterApiKey?: string;
   openRouterModel: string;
   openRouterFallbackModel: string;
+  openRouterLightModel: string;
   openRouterBaseUrl: string;
   caixaRobotEnabled: boolean;
   caixaRobotApiKey?: string;
@@ -89,6 +90,12 @@ export const env: Env = {
   openRouterModel:
     process.env.OPENROUTER_MODEL ?? 'google/gemini-3.8-flash',
   openRouterFallbackModel: process.env.OPENROUTER_FALLBACK_MODEL ?? 'openai/gpt-4.1-mini',
+  /**
+   * Modelo mais barato (cerca de 1/3 do preço) para as perguntas pequenas: carta de
+   * cancelamento, simulação, extrato, filiação, endereço e busca nos normativos.
+   * A leitura principal do cadastro fica no openRouterModel. Falhou: usa o principal.
+   */
+  openRouterLightModel: process.env.OPENROUTER_LIGHT_MODEL ?? 'google/gemini-3.1-flash-lite',
   openRouterBaseUrl:
     process.env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1',
   caixaRobotEnabled:

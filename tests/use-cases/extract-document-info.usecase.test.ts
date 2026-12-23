@@ -83,7 +83,7 @@ describe('ExtractDocumentInfoUseCase com PDF', () => {
     expect(result?.visionInputs).toHaveLength(1);
   });
 
-  it('não roda OCR em PDF com bastante texto, mas manda as primeiras páginas como imagem para a IA', async () => {
+  it('não roda OCR em PDF com bastante texto, mas manda a 1ª página como imagem para a IA', async () => {
     pdf.total = 5;
     pdf.text = 'EXTRATO DE CONTA CORRENTE 123456 '.repeat(80);
     const { useCase, ocr } = makeUseCase();
@@ -91,12 +91,8 @@ describe('ExtractDocumentInfoUseCase com PDF', () => {
     const result = await readPdf(useCase);
 
     expect(ocr.extractText).not.toHaveBeenCalled();
-    expect(pdf.screenshotCalls[0]).toMatchObject({ first: 3 });
-    expect(result?.visionInputs.map((input) => input.filename)).toEqual([
-      'doc.pdf_pagina_1.png',
-      'doc.pdf_pagina_2.png',
-      'doc.pdf_pagina_3.png',
-    ]);
+    expect(pdf.screenshotCalls[0]).toMatchObject({ first: 1 });
+    expect(result?.visionInputs.map((input) => input.filename)).toEqual(['doc.pdf_pagina_1.png']);
     expect(result?.visionInputs[0].dataUrl).toMatch(/^data:image\/png;base64,/);
   });
 

@@ -23,7 +23,8 @@ export interface DocumentVisionInput {
  */
 const MIN_PDF_TEXT_CHARS_PER_PAGE = 300;
 /** Páginas de um PDF com texto que vão como imagem para a IA conferir. */
-const MAX_PDF_VISION_PAGES = 3;
+// PDF que já tem texto: só a 1ª página vai como imagem (eram 3); o texto vai inteiro.
+const MAX_PDF_VISION_PAGES = 1;
 /**
  * Páginas de um PDF escaneado que passam pelo OCR e vão como imagem. Documento
  * de cartório com dezenas de páginas derrubava o servidor por falta de memória

@@ -1,5 +1,6 @@
 import { CreditKind, StatementCredit, StatementReading } from '../../domain/constants/bank-statement-average.js';
 import { Logger } from '../../domain/interfaces/logger.interface.js';
+import { createOpenRouterFetch } from './openrouter-fetch.js';
 
 const KINDS: CreditKind[] = ['renda', 'transferencia_propria', 'estorno', 'resgate_aplicacao', 'emprestimo', 'outro_nao_renda'];
 const MAX_TEXT = 60_000;
@@ -21,7 +22,7 @@ const SYSTEM_PROMPT = [
 /** Lê as entradas de um extrato pela IA (a média é calculada fora). */
 export class OpenRouterBankStatementReader {
   constructor(
-    private readonly config: { apiKey?: string; model: string; baseUrl: string },
+    private readonly config: { apiKey?: string; model: string; fallbackModel?: string; baseUrl: string },
     private readonly logger: Logger,
   ) {}
 
@@ -30,7 +31,8 @@ export class OpenRouterBankStatementReader {
   }
 
   async read(input: { filename: string; text: string; clientName: string }): Promise<StatementReading> {
-    const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+    const chat = createOpenRouterFetch({ feature: 'extrato', logger: this.logger, fallbackModel: this.config.fallbackModel });
+    const response = await chat(`${this.config.baseUrl}/chat/completions`, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
       method: 'POST',
       headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },

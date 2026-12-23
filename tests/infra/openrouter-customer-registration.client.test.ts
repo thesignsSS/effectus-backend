@@ -82,7 +82,7 @@ describe('selectImages', () => {
 describe('Leitura do cadastro pela IA', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('11 PDFs escaneados: manda no máximo 14 imagens', async () => {
+  it('11 PDFs escaneados: manda no máximo 10 imagens', async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,
       status: 200,
@@ -95,7 +95,7 @@ describe('Leitura do cadastro pela IA', () => {
 
     expect(data?.['CPF do Cliente']).toBe('61910533394');
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(sentImages(fetchMock.mock.calls[0])).toHaveLength(14);
+    expect(sentImages(fetchMock.mock.calls[0])).toHaveLength(10);
   });
 
   it('se a IA recusar, tenta de novo com menos imagens e depois só com o texto', async () => {
@@ -114,7 +114,7 @@ describe('Leitura do cadastro pela IA', () => {
     const data = await new OpenRouterCustomerRegistrationClient(config, logger).extract(input(docs));
 
     expect(data?.Sexo).toBe('FEMININO');
-    expect(fetchMock.mock.calls.map((call) => sentImages(call).length)).toEqual([14, 6, 0]);
+    expect(fetchMock.mock.calls.map((call) => sentImages(call).length)).toEqual([10, 6, 0]);
   });
 
   it('se todas as tentativas falharem, o erro diz o motivo de cada uma', async () => {
@@ -125,7 +125,7 @@ describe('Leitura do cadastro pela IA', () => {
 
     await expect(
       new OpenRouterCustomerRegistrationClient(config, logger).extract(input([document('a.pdf', 2)])),
-    ).rejects.toThrow(/14 imagens: IA recusou \(413: payload too large\).*0 imagens/);
+    ).rejects.toThrow(/10 imagens: IA recusou \(413: payload too large\).*0 imagens/);
   });
 
   it('texto muito longo de um documento é cortado', async () => {

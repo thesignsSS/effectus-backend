@@ -1,8 +1,11 @@
 import { Logger } from '../../domain/interfaces/logger.interface.js';
+import { createOpenRouterFetch } from './openrouter-fetch.js';
 
 export interface OpenRouterAgreementLetterClassifierConfig {
   apiKey?: string;
   model: string;
+  /** Modelo usado se o principal falhar. */
+  fallbackModel?: string;
   baseUrl: string;
 }
 
@@ -24,7 +27,8 @@ export class OpenRouterAgreementLetterClassifier {
     }
 
     try {
-      const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
+      const chat = createOpenRouterFetch({ feature: 'carta', logger: this.logger, fallbackModel: this.config.fallbackModel });
+      const response = await chat(`${this.config.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${this.config.apiKey}`,

@@ -11,18 +11,27 @@ const SYSTEM_PROMPT = [
   'Não responda a dúvida, não explique, não use aspas.',
 ].join('\n');
 
+import { createOpenRouterFetch } from './openrouter-fetch.js';
+
 const TIMEOUT_MS = 5000;
+const SILENT = { info: () => undefined, warn: () => undefined };
 
 export class OpenRouterNormativoQueryRewriter {
   constructor(
-    private readonly config: { apiKey?: string; baseUrl: string; model: string },
+    private readonly config: { apiKey?: string; baseUrl: string; model: string; fallbackModel?: string },
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
   async rewrite(question: string): Promise<string> {
     if (!this.config.apiKey) return '';
 
-    const response = await this.fetchImpl(`${this.config.baseUrl}/chat/completions`, {
+    const chat = createOpenRouterFetch({
+      feature: 'normativos',
+      logger: SILENT,
+      fallbackModel: this.config.fallbackModel,
+      baseFetch: (url, init) => this.fetchImpl(url, init),
+    });
+    const response = await chat(`${this.config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
