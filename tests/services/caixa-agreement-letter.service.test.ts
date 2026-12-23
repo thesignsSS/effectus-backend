@@ -7,6 +7,7 @@ import {
   isOtherAgreementBlock,
   looksLikeAgreementLetter,
   MISSING_LETTER_PENDING_REASON,
+  REPEATED_PENDING_PREFIX,
   RESOLVED_PENDING_COMMENT,
 } from '../../src/app/services/caixa-agreement-letter.service.js';
 
@@ -212,6 +213,50 @@ describe('documentos que faltam: pendência para o corretor', () => {
     const approved = setup({ status: 'aprovado' });
     await approved.service.requestDocuments('p1', issues);
     expect(approved.proposalStore.update).not.toHaveBeenCalled();
+  });
+
+  it('reenviado sem resolver: aviso curto apontando o pedido anterior, sem repetir a lista', async () => {
+    const full = buildPendingReason(issues, false);
+    const { service, proposalStore } = setup({
+      documents: [doc('d1', 'RG.pdf')],
+      status: 'em_analise',
+      comments: [
+        { type: 'pending_reason', authorName: 'Robô CAIXA', createdAt: '2026-12-22T19:46:00Z', message: full },
+        { type: 'resubmission', authorName: 'Corretor', createdAt: '2026-12-23T11:00:00Z', message: 'Reenviada' },
+      ],
+    });
+    await service.requestDocuments('p1', issues);
+
+    const reason = proposalStore.update.mock.calls[0][0].pendingReason as string;
+    expect(reason.startsWith(REPEATED_PENDING_PREFIX)).toBe(true);
+    expect(reason).toContain('(22/12, 16:46)');
+    expect(reason).toContain(issues[0].split(':')[0]);
+    expect(reason).not.toContain(issues[0]);
+  });
+
+  it('pedido diferente do anterior: manda a lista completa', async () => {
+    const { service, proposalStore } = setup({
+      documents: [doc('d1', 'RG.pdf')],
+      comments: [{ type: 'pending_reason', authorName: 'Robô CAIXA', createdAt: '2026-12-22T19:46:00Z', message: 'Outro pedido' }],
+    });
+    await service.requestDocuments('p1', issues);
+    expect(proposalStore.update.mock.calls[0][0].pendingReason).toBe(buildPendingReason(issues, false));
+  });
+
+  it('aviso curto já dado e reenviado de novo: compara com o pedido completo e não volta a lista', async () => {
+    const full = buildPendingReason(issues, true);
+    const { service, proposalStore } = setup({
+      documents: [doc('d1', 'RG.pdf')],
+      comments: [
+        { type: 'pending_reason', authorName: 'Robô CAIXA', createdAt: '2026-12-22T19:46:00Z', message: full },
+        { type: 'pending_reason', authorName: 'Robô CAIXA', createdAt: '2026-12-23T11:00:00Z', message: REPEATED_PENDING_PREFIX + ': x.' },
+      ],
+    });
+    await service.requestDocuments('p1', issues);
+    const reason = proposalStore.update.mock.calls[0][0].pendingReason as string;
+    expect(reason.startsWith(REPEATED_PENDING_PREFIX)).toBe(true);
+    // A proposta continua esperando a carta: o texto que o sistema acompanha fica.
+    expect(reason).toContain('Anexe na proposta a carta de cancelamento');
   });
 
   it('documento que não está nos anexos: explica como mandar de novo', () => {
