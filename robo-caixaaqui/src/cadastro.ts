@@ -664,7 +664,19 @@ class Filler {
     await this.select('Nacionalidade', { label: '^Nacionalidade$' });
     await this.select('Naturalidade UF', { label: '^Naturalidade$' }, 0);
     await this.select('Naturalidade Município', { label: '^Naturalidade$' }, 1);
-    await this.text('Nome do Pai', { label: '^Nome do Pai$' }, 0, false);
+    if (d('Nome do Pai').trim()) {
+      await this.text('Nome do Pai', { label: '^Nome do Pai$' }, 0, false);
+    } else {
+      // Documento sem o nome do pai (regra do escritório): "NC". Só em campo vazio:
+      // pai que a Caixa já tem fica como está.
+      this.data['Nome do Pai'] = 'NC';
+
+      try {
+        await this.text('Nome do Pai', { label: '^Nome do Pai$' }, 0, false, true);
+      } finally {
+        this.data['Nome do Pai'] = '';
+      }
+    }
     await this.text('Nome da Mãe', { label: '^Nome da M[ãa]e$' });
     await this.select('Grau de Instrução', { label: '^Grau de Instru[çc][ãa]o$' });
     await this.text('PIS/NIS', { label: '^PIS/NIS$' }, 0, false);
