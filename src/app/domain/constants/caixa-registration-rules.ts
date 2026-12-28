@@ -2,12 +2,15 @@ import {
   CUSTOMER_REGISTRATION_FIELDS,
   CustomerRegistrationData,
   CustomerRegistrationField,
+  EXTRA_INCOME_FIELDS,
+  EXTRA_INCOME_NUMBERS,
   emptyCustomerRegistrationData,
 } from './customer-registration-fields.constants.js';
 
 import { closestFormalOccupation, findIncomeIssues } from './caixa-income-rules.js';
 import { applyInformalIncomeRules } from './caixa-informal-income.js';
 import { findConsistencyIssues, fixOccupationByType } from './caixa-consistency.js';
+import { extraIncomeKey, readExtraIncomes, writeExtraIncomes, type FormalIncome } from './caixa-extra-incomes.js';
 /**
  * Regras do cadastro de cliente no CAIXA Aqui
  * (Serviços ao Cliente → Negócios → Cadastro de Clientes).
@@ -71,6 +74,16 @@ export const CAIXA_INFORMAL_INCOME_FIELDS: CustomerRegistrationField[] = [
   'Renda Informal Líquida Mensal',
 ];
 
+/** O que a Caixa pede em cada renda formal além da principal. */
+const EXTRA_INCOME_REQUIRED_FIELDS = [
+  'Tipo de Fonte',
+  'CPF/CNPJ da Fonte Pagadora',
+  'Ocupação da Renda Formal',
+  'Data de Admissão',
+  'Renda Bruta',
+  'Renda Líquida',
+] as const;
+
 /** Casado sem regime de bens: o CAIXA Aqui tem uma opção por regime. */
 export const MISSING_MARITAL_REGIME_LABEL = 'Estado Civil (regime de bens)';
 
@@ -116,7 +129,9 @@ export function findMissingCaixaFields(
   // Regras de renda da Caixa (comprovante vencido, ocupação fora da lista, alertas da leitura).
   missing.push(...findIncomeIssues(data));
 
-  const hasFormal = CAIXA_FORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
+  const extraIncomes = readExtraIncomes(data);
+  // Outra renda sem a principal: pede os dados da principal (o robô começa por ela).
+  const hasFormal = extraIncomes.length > 0 || CAIXA_FORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
   const hasInformal = CAIXA_INFORMAL_INCOME_FIELDS.some((field) => isFilled(data[field]));
 
   if (!hasFormal && !hasInformal) {
@@ -125,6 +140,12 @@ export function findMissingCaixaFields(
 
   if (hasFormal) {
     missing.push(...CAIXA_FORMAL_INCOME_FIELDS.filter((field) => !isFilled(data[field])));
+  }
+
+  for (const { number, income } of extraIncomes) {
+    missing.push(
+      ...EXTRA_INCOME_REQUIRED_FIELDS.filter((field) => !isFilled(income[field])).map((field) => extraIncomeKey(field, number)),
+    );
   }
 
   if (hasInformal) {
@@ -260,6 +281,8 @@ export function applyCaixaExtractionRules(
       closestFormalOccupation(result['Ocupação da Renda Formal']) ?? result['Ocupação da Renda Formal'];
   }
 
+  result = writeExtraIncomes(result, readExtraIncomes(result).map(({ income }) => tidyExtraIncome(income)));
+
   if (isFilled(result['Ocupação'])) {
     result['Ocupação'] = closestFormalOccupation(result['Ocupação'], true) ?? result['Ocupação'];
   }
@@ -273,6 +296,7 @@ export function applyCaixaExtractionRules(
     for (const field of [...CAIXA_FORMAL_INCOME_FIELDS, ...CAIXA_INFORMAL_INCOME_FIELDS, 'Nome da Fonte Pagadora', 'Ocupação da Renda Formal'] as CustomerRegistrationField[]) {
       result[field] = '';
     }
+    result = writeExtraIncomes(result, []);
     result['Característica da Renda'] = CAIXA_OPTION.withoutIncome;
     result['Ocupação'] = CAIXA_OPTION.withoutIncomeOccupation;
   } else {
@@ -312,6 +336,20 @@ export function applyCaixaExtractionRules(
   return fixOccupationByType(result);
 }
 
+/** Outra renda como a principal: CNPJ só com números, texto em maiúsculas e ocupação da lista da Caixa. */
+function tidyExtraIncome(income: FormalIncome): FormalIncome {
+  const occupation = (income['Ocupação da Renda Formal'] ?? '').toUpperCase();
+  const source = (income['Tipo de Fonte'] ?? '').toUpperCase();
+
+  return {
+    ...income,
+    'Tipo de Fonte': /F[IÍ]SIC/.test(source) ? 'FÍSICA' : /JUR[IÍ]DIC/.test(source) ? 'JURÍDICA' : source,
+    'CPF/CNPJ da Fonte Pagadora': onlyDigits(income['CPF/CNPJ da Fonte Pagadora']),
+    'Nome da Fonte Pagadora': (income['Nome da Fonte Pagadora'] ?? '').toUpperCase(),
+    'Ocupação da Renda Formal': closestFormalOccupation(occupation) ?? occupation,
+  };
+}
+
 /**
  * Completa o que a Caixa pede mas que não vem dos documentos.
  * Só preenche campos vazios: o que foi lido ou editado pelo admin prevalece.
@@ -320,7 +358,11 @@ export function applyCaixaDefaults(
   data: Partial<CustomerRegistrationData>,
   defaults: CaixaRegistrationDefaults,
 ): CustomerRegistrationData {
-  const result = { ...emptyCustomerRegistrationData(), ...data };
+  // Renda extra apagada no site não deixa buraco: a 3ª vira a 2ª.
+  const result = writeExtraIncomes(
+    { ...emptyCustomerRegistrationData(), ...data },
+    readExtraIncomes(data).map(({ income }) => income),
+  );
   const setIfEmpty = (field: CustomerRegistrationField, value: string | undefined) => {
     if (!isFilled(result[field]) && value) {
       result[field] = value;
@@ -404,6 +446,17 @@ export function sanitizeRegistrationData(
     }
   }
 
+  for (const number of EXTRA_INCOME_NUMBERS) {
+    for (const field of EXTRA_INCOME_FIELDS) {
+      const key = extraIncomeKey(field, number);
+      const value = input[key];
+
+      if (typeof value === 'string') {
+        result[key] = value.trim().slice(0, 500);
+      }
+    }
+  }
+
   return result;
 }
 
@@ -476,16 +529,20 @@ function moneyValue(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Renda mensal usada para escolher o proponente principal: bruta (ou líquida) + informal. */
+/** Renda mensal usada para escolher o proponente principal: todas as formais (bruta ou líquida) + informal. */
 export function monthlyIncome(data: Partial<CustomerRegistrationData>): number {
-  return (
-    (moneyValue(data['Renda Bruta']) || moneyValue(data['Renda Líquida'])) +
-    moneyValue(data['Renda Informal Líquida Mensal'])
+  const formal = [data as FormalIncome, ...readExtraIncomes(data).map(({ income }) => income)].reduce(
+    (total, income) => total + (moneyValue(income['Renda Bruta']) || moneyValue(income['Renda Líquida'])),
+    0,
   );
+  return formal + moneyValue(data['Renda Informal Líquida Mensal']);
 }
 
 function hasIncome(data: Partial<CustomerRegistrationData>): boolean {
-  return [...CAIXA_FORMAL_INCOME_FIELDS, ...CAIXA_INFORMAL_INCOME_FIELDS].some((field) => isFilled(data[field]));
+  return (
+    readExtraIncomes(data).length > 0 ||
+    [...CAIXA_FORMAL_INCOME_FIELDS, ...CAIXA_INFORMAL_INCOME_FIELDS].some((field) => isFilled(data[field]))
+  );
 }
 
 /**

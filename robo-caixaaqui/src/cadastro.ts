@@ -1440,6 +1440,10 @@ class Filler {
     }
 
     if (recent) {
+      const extra = extraIncomeNumbers(this.data).length;
+      if (extra > 0) {
+        this.note(`a proposta tem ${extra + 1} rendas formais e o robô não mexeu nas rendas; confira no CAIXA Aqui se todas estão lá`);
+      }
       this.keptAsIs = `comprovante de renda de ${String(recent.month).padStart(2, '0')}/${recent.year} (menos de 60 dias)`;
       this.recentProof = true;
       return true;
@@ -1523,6 +1527,21 @@ class Filler {
       return this.saveFormalIncome(dryRun);
     }
 
+    if (!(await this.fillFormalIncome())) {
+      return;
+    }
+    const problemsBefore = this.problems.length;
+    await this.saveFormalIncome(dryRun);
+
+    if (this.problems.length === problemsBefore) {
+      await this.extraFormalIncomes(dryRun);
+    }
+  }
+
+  /** Preenche a Renda Formal com os dados atuais. Falso: comprovante sem data válida (parou). */
+  private async fillFormalIncome(): Promise<boolean> {
+    const section = '^Renda Formal$';
+    await this.select('Característica da Renda', { label: '^Caracter[íi]stica da Renda$', after: section });
     await this.select('Tipo de Fonte', { label: '^Tipo de Fonte$', after: section });
     await this.textWithConsult('CPF/CNPJ da Fonte Pagadora', { label: '^(CPF|CNPJ)$', after: section });
     await this.select('Ocupação da Renda Formal', { label: '^Ocupa[çc][ãa]o$', after: section }, 0, anyOccupation);
@@ -1532,9 +1551,85 @@ class Filler {
     if (!(await this.incomeProof())) {
       // Comprovante sem data válida: não salva a renda e para o cadastro aqui.
       this.stopped = true;
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Outras rendas formais da pessoa (ex.: contracheques de empresas diferentes): a Caixa
+   * cadastra cada fonte pagadora em separado. Usa o mesmo formulário da 1ª renda, uma por
+   * vez, e só segue quando a renda aparece na lista. Os dados vêm nos mesmos campos com
+   * "(2ª renda)", "(3ª renda)"...
+   */
+  private async extraFormalIncomes(dryRun: boolean): Promise<void> {
+    const numbers = extraIncomeNumbers(this.data);
+
+    if (numbers.length === 0) {
       return;
     }
-    await this.saveFormalIncome(dryRun);
+
+    const principal = Object.fromEntries(FORMAL_INCOME_FIELDS.map((field) => [field, this.data[field] ?? '']));
+    const saved = [this.value('CPF/CNPJ da Fonte Pagadora')];
+
+    try {
+      for (const number of numbers) {
+        const problemsBefore = this.problems.length;
+
+        for (const field of FORMAL_INCOME_FIELDS) {
+          this.data[field] = this.data[`${field} (${number}ª renda)`] ?? '';
+          this.done.delete(field);
+        }
+        this.done.delete('Característica da Renda');
+
+        // Campo vazio deixaria na tela o dado da renda anterior.
+        const missing = FORMAL_INCOME_REQUIRED.filter((field) => !this.value(field));
+        if (missing.length > 0) {
+          this.problem(`${number}ª renda formal: falta ${missing.join(', ')}`);
+          return;
+        }
+
+        await this.oneFormalIncome(dryRun, number);
+
+        if (this.stopped || this.problems.length > problemsBefore) {
+          return;
+        }
+        saved.push(this.value('CPF/CNPJ da Fonte Pagadora'));
+      }
+
+      this.note(`cadastrei ${saved.length} rendas formais separadas (fontes pagadoras ${saved.join(', ')})`);
+    } finally {
+      Object.assign(this.data, principal);
+    }
+  }
+
+  /** Preenche e salva uma renda formal além da principal. */
+  private async oneFormalIncome(dryRun: boolean, number: number): Promise<void> {
+    const problemsBefore = this.problems.length;
+
+    if (!(await this.fillFormalIncome())) {
+      return;
+    }
+
+    const notFilled = FORMAL_INCOME_REQUIRED.filter((field) => !this.done.has(field));
+    const source = this.value('CPF/CNPJ da Fonte Pagadora');
+    const query: LabelQuery = { label: '^(CPF|CNPJ)$', after: '^Renda Formal$' };
+    const index = await this.visibleIndex('conferir-fonte-pagadora', query, 0);
+    const shown = (await this.read('conferir-fonte-pagadora', query, index, (element) => (element as HTMLInputElement).value ?? ''))?.result ?? '';
+
+    // Não salva com a fonte pagadora (ou outro dado) da renda anterior ainda na tela.
+    if (notFilled.length > 0 || onlyDigits(shown) !== onlyDigits(source)) {
+      this.problem(
+        `${number}ª renda formal: o CAIXA Aqui não aceitou ${notFilled.length > 0 ? notFilled.join(', ') : `a fonte pagadora ${source}`}; não salvei essa renda`,
+      );
+      return;
+    }
+
+    if (this.problems.length > problemsBefore) {
+      return;
+    }
+
+    await this.saveFormalIncome(dryRun, number);
   }
 
   /**
@@ -1587,13 +1682,14 @@ class Filler {
     return true;
   }
 
-  private async saveFormalIncome(dryRun: boolean): Promise<void> {
+  private async saveFormalIncome(dryRun: boolean, number = 1): Promise<void> {
     this.done.add('renda-formal');
+    const listedBefore = countFormalIncomes(await bodyText(this.page));
 
     // Salva também no modo teste: sem a renda na lista a Caixa não deixa avançar.
     // O cadastro continua sem ser concluído.
     if (!(await markButton(this.page, 'salvar-renda-formal', /^Salvar$/i, /^Renda Formal$/i))) {
-      this.problem('não encontrei o botão "Salvar" da Renda Formal');
+      this.problem(`não encontrei o botão "Salvar" da Renda Formal${number > 1 ? ` (${number}ª renda)` : ''}`);
       return;
     }
 
@@ -1601,7 +1697,20 @@ class Filler {
     await clickAndWait(this.page, '[data-robo="salvar-renda-formal"]');
     await ensureLoggedIn(this.page);
 
-    if (!/Lista de Rendas Formais[\s\S]*(Jur[ií]dica|F[ií]sica|Sem Renda)/i.test(await bodyText(this.page))) {
+    const listed = await bodyText(this.page);
+
+    // Da 2ª renda em diante a lista já tinha linhas: tem de aparecer mais uma.
+    if (number > 1) {
+      if (countFormalIncomes(listed) <= listedBefore) {
+        const shown = this.dialogs.slice(dialogsBefore).join(' / ');
+        this.problem(
+          `cliquei em "Salvar" na ${number}ª renda formal, mas ela não apareceu na lista` + (shown ? ` (a Caixa disse: ${shown})` : ''),
+        );
+      }
+      return;
+    }
+
+    if (!/Lista de Rendas Formais[\s\S]*(Jur[ií]dica|F[ií]sica|Sem Renda)/i.test(listed)) {
       const shown = this.dialogs.slice(dialogsBefore).join(' / ');
 
       // "Cliente cadastrado como 'sem renda' possui renda ativa!": o CPF já tem renda (ex.:
@@ -1692,6 +1801,32 @@ const INCOME_LINKS = () => {
   groups.informal.text = Array.from(tables.informal).map((table) => (table as HTMLElement).innerText).join('\n');
   return groups;
 };
+
+/** Dados de uma renda formal; as outras rendas repetem estes campos com "(2ª renda)"... */
+const FORMAL_INCOME_REQUIRED = [
+  'Tipo de Fonte',
+  'CPF/CNPJ da Fonte Pagadora',
+  'Ocupação da Renda Formal',
+  'Data de Admissão',
+  'Renda Bruta',
+  'Renda Líquida',
+];
+const FORMAL_INCOME_FIELDS = [...FORMAL_INCOME_REQUIRED, 'Documento de Comprovante de Renda', 'Data do Comprovante de Renda'];
+
+/** Números das outras rendas formais que vieram na proposta (2, 3...). */
+export function extraIncomeNumbers(data: Record<string, string>): number[] {
+  const numbers = Object.entries(data).flatMap(([key, value]) => {
+    const found = value?.trim() ? key.match(/ \((\d+)ª renda\)$/) : null;
+    return found ? [Number(found[1])] : [];
+  });
+  return [...new Set(numbers)].sort((a, b) => a - b);
+}
+
+/** Quantas rendas a "Lista de Rendas Formais" mostra (cada uma começa por Jurídica ou Física). */
+export function countFormalIncomes(text: string): number {
+  const list = text.split(/Lista de Rendas Formais/i)[1]?.split(/Renda Informal|Rendas Informais/i)[0] ?? '';
+  return (list.match(/Jur[ií]dica|F[ií]sica/gi) ?? []).length;
+}
 
 /** Mostra no terminal do robô o campo que demorou (para achar o que deixa o cadastro lento). */
 function logIfSlow(field: string, started: number): void {

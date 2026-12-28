@@ -1,3 +1,4 @@
+import { readExtraIncomes, writeExtraIncomes } from '../domain/constants/caixa-extra-incomes.js';
 import { FileExtension } from '../domain/constants/file.constants.js';
 import {
   CUSTOMER_REGISTRATION_FIELDS,
@@ -287,7 +288,8 @@ export class GenerateCustomerRegistrationReportUseCase {
     const pis = [primary['PIS/NIS'], fallback['PIS/NIS']].find((value) => isValidPis(value));
     merged['PIS/NIS'] = pis ? pis.replace(/\D/g, '') : '';
 
-    return merged;
+    // Outras rendas formais: só a IA separa (a leitura local acha uma renda só).
+    return writeExtraIncomes(merged, readExtraIncomes(primary).map(({ income }) => income));
   }
 
   private normalizeData(data: CustomerRegistrationData): CustomerRegistrationData {
@@ -467,6 +469,9 @@ export class GenerateCustomerRegistrationReportUseCase {
       '',
       'Campos do formulário:',
       ...CUSTOMER_REGISTRATION_FIELDS.map((field) => `${field}: ${data[field]}`),
+      ...readExtraIncomes(data).flatMap(({ number, income }) =>
+        Object.entries(income).map(([field, value]) => `${field} (${number}ª renda): ${value}`),
+      ),
       '',
       'Mensagens adicionais:',
       session.additionalMessages.length > 0

@@ -1,4 +1,5 @@
 import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
+import { readExtraIncomes, type FormalIncome } from './caixa-extra-incomes.js';
 import { isFilled, isWithoutIncome } from './caixa-registration-rules.js';
 
 /** Valores da simulação, em reais, para a validação de renda. */
@@ -102,25 +103,31 @@ function firstName(data: Partial<CustomerRegistrationData>): string {
   return (data['Nome do Cliente Completo'] ?? '').trim().split(/\s+/)[0] ?? '';
 }
 
+function describeFormalIncome(income: FormalIncome): string {
+  const occupation = (income['Ocupação da Renda Formal'] ?? '').trim();
+  const employer = (income['Nome da Fonte Pagadora'] ?? '').trim();
+  const admission = (income['Data de Admissão'] ?? '').trim();
+
+  if (!isFilled(income['Renda Bruta']) && !employer && !isFilled(income['CPF/CNPJ da Fonte Pagadora'])) {
+    return '';
+  }
+
+  return [
+    occupation || 'Renda formal',
+    employer ? ` na ${employer}` : '',
+    admission ? `, desde ${admission}` : '',
+  ].join('');
+}
+
 function describePerson(data: Partial<CustomerRegistrationData>): string[] {
   if (isWithoutIncome(data)) {
     return [];
   }
 
-  const parts: string[] = [];
-  const occupation = (data['Ocupação da Renda Formal'] || data['Ocupação'] || '').trim();
-  const employer = (data['Nome da Fonte Pagadora'] ?? '').trim();
-  const admission = (data['Data de Admissão'] ?? '').trim();
-
-  if (isFilled(data['Renda Bruta']) || isFilled(employer) || isFilled(data['CPF/CNPJ da Fonte Pagadora'])) {
-    parts.push(
-      [
-        occupation || 'Renda formal',
-        employer ? ` na ${employer}` : '',
-        admission ? `, desde ${admission}` : '',
-      ].join(''),
-    );
-  }
+  const parts = [
+    describeFormalIncome({ ...data, 'Ocupação da Renda Formal': data['Ocupação da Renda Formal'] || data['Ocupação'] }),
+    ...readExtraIncomes(data).map(({ income }) => describeFormalIncome(income)),
+  ].filter(Boolean);
 
   const informal = (data['Atividade da Renda Informal'] ?? '').trim();
 

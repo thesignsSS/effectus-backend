@@ -70,10 +70,30 @@ export const CUSTOMER_REGISTRATION_FIELDS = [
   'Alertas do Cadastro',
 ] as const;
 
+/** Campos de cada renda formal além da principal (ver caixa-extra-incomes.ts). */
+export const EXTRA_INCOME_FIELDS = [
+  'Tipo de Fonte',
+  'CPF/CNPJ da Fonte Pagadora',
+  'Nome da Fonte Pagadora',
+  'Ocupação da Renda Formal',
+  'Data de Admissão',
+  'Renda Bruta',
+  'Renda Líquida',
+  'Documento de Comprovante de Renda',
+  'Data do Comprovante de Renda',
+] as const;
+
+/** Até 5 rendas formais por pessoa: a principal e estas. */
+export const EXTRA_INCOME_NUMBERS = [2, 3, 4, 5] as const;
+
+export type ExtraIncomeField = (typeof EXTRA_INCOME_FIELDS)[number];
+export type ExtraIncomeNumber = (typeof EXTRA_INCOME_NUMBERS)[number];
+
 export type CustomerRegistrationField =
   (typeof CUSTOMER_REGISTRATION_FIELDS)[number];
 
-export type CustomerRegistrationData = Record<CustomerRegistrationField, string>;
+export type CustomerRegistrationData = Record<CustomerRegistrationField, string> &
+  Partial<Record<`${ExtraIncomeField} (${ExtraIncomeNumber}ª renda)`, string>>;
 
 export function emptyCustomerRegistrationData(): CustomerRegistrationData {
   return CUSTOMER_REGISTRATION_FIELDS.reduce((data, field) => {

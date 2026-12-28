@@ -4,6 +4,8 @@ import {
   CAIXA_INFORMAL_ACTIVITIES,
 } from './caixa-option-lists.js';
 import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
+import { EXTRA_INCOME_FIELDS, EXTRA_INCOME_NUMBERS } from './customer-registration-fields.constants.js';
+import { EXTRA_INCOMES_READING_KEY, readExtraIncomes, repeatedIncomeIssues } from './caixa-extra-incomes.js';
 
 /**
  * Regras de constatação de renda da Caixa para correspondentes CAIXA Aqui
@@ -14,7 +16,7 @@ import type { CustomerRegistrationData } from './customer-registration-fields.co
 
 /** Declaração de imposto de renda (DIRPF): como achar a renda mensal. */
 const IR_RULES_PROMPT: string[] = [
-  '- Declaração de imposto de renda: documento DECLARAÇÃO DE IMPOSTO DE RENDA. Vale a declaração do último ano-calendário com o recibo de entrega (enquanto a Receita ainda recebe a do ano, a do ano anterior vale até o fim do prazo). Toda renda anual achada abaixo é dividida por 12 e vai igual em Renda Bruta e Renda Líquida. Só contam rendimentos do próprio ano-calendário e que continuam (renda que parou no ano não entra). Cada fonte pagadora é uma renda separada (some só o que for da mesma fonte e mesma ocupação); como a ficha guarda uma renda, use a de maior valor e, se houver outras rendas aceitas, escreva em Alertas da Renda "a declaração tem outras rendas aceitas: <fonte e valor mensal de cada>".',
+  `- Declaração de imposto de renda: documento DECLARAÇÃO DE IMPOSTO DE RENDA. Vale a declaração do último ano-calendário com o recibo de entrega (enquanto a Receita ainda recebe a do ano, a do ano anterior vale até o fim do prazo). Toda renda anual achada abaixo é dividida por 12 e vai igual em Renda Bruta e Renda Líquida. Só contam rendimentos do próprio ano-calendário e que continuam (renda que parou no ano não entra). Cada fonte pagadora é uma renda separada (some só o que for da mesma fonte e mesma ocupação); a de maior valor vai nos campos principais e as outras aceitas em ${EXTRA_INCOMES_READING_KEY}`,
   '  · Salário/pró-labore: "Rendimentos tributáveis recebidos de pessoa jurídica pelo titular", valor de cada fonte (CNPJ e nome da fonte pagadora).',
   '  · Autônomo/profissional liberal: total de "Rendimentos tributáveis recebidos de pessoa física e do exterior pelo titular" (trabalho não assalariado, aluguéis e exterior; o item "Outros" não conta), tipo de fonte FÍSICA e fonte pagadora = CPF do cliente. Aluguéis dessa aba vão na ocupação PROPRIETARIO DE IMOVEL, RECEBENDO RENDIMENTO DE ALUGUEL.',
   '  · Livro caixa: tire as deduções de livro caixa dos rendimentos de pessoa física. Se o livro caixa for maior, o que sobrar dele sai das fontes pessoa jurídica, começando pela de maior valor e seguindo para a próxima; a renda que sobra fica no CNPJ da primeira fonte usada (as fontes não tocadas continuam com seus valores).',
@@ -31,6 +33,7 @@ const IR_RULES_PROMPT: string[] = [
 /** Instruções de renda para a leitura de documentos (IA). */
 export const INCOME_RULES_PROMPT: string[] = [
   'RENDA: identifique o tipo de comprovante e calcule a renda mensal como a Caixa manda:',
+  `- Mais de uma renda formal da MESMA pessoa (ex.: contracheques de empresas diferentes): cada fonte pagadora é uma renda separada, NUNCA some nem misture dados de fontes diferentes. A de maior Renda Bruta vai nos campos principais, todos do mesmo comprovante. As outras vão em "${EXTRA_INCOMES_READING_KEY}": uma lista de até ${EXTRA_INCOME_NUMBERS.length} objetos, cada um com as chaves ${EXTRA_INCOME_FIELDS.join('; ')}, com as mesmas regras dos campos principais. Mesma fonte pagadora com ocupações diferentes também vai separada. Não repita ali a renda principal, nem outro mês do mesmo emprego, nem outro comprovante da mesma renda (ex.: contracheque e declaração de IR da mesma empresa). Só rendas da pessoa cliente: renda do cônjuge ou de outro proponente nunca entra. Com uma renda só, devolva a lista vazia.`,
   '- Contracheque/holerite: Renda Bruta e Renda Líquida do último contracheque mensal. Se o mesmo mês vier em mais de um contracheque da mesma empresa, some. Imposto de 13º, férias e PLR não entram. Contracheque só com auxílios (alimentação, transporte, moradia, PLR, bônus) não vale como renda. Empregado doméstico: só vale contracheque do eSocial (ocupação EMPREGADO DOMESTICO).',
   '- Pró-labore de sócio/dirigente: documento CONTRACHEQUE/HOLLERITH e ocupação PROPRIETARIO DE ESTABELECIMENTO (COMERCIAL, INDUSTRIAL, DE PRESTACAO DE SERVICOS ou AGRICOLA DA PECUARIA FLORESTAL, conforme a empresa). Pró-labore de MEI ou com distribuição de lucros não vale. Acima de 8,5 salários mínimos precisa do DARF do imposto.',
   '- Quatro contracheques seguidos porque o imposto retido está ausente ou incoerente: documento HISTORICO DE CONTRACHEQUE, use o mês de MENOR renda bruta (empate: o mais recente).',
@@ -134,21 +137,9 @@ const INFORMAL_SET = new Set(CAIXA_INFORMAL_ACTIVITIES.map(plain));
 
 const filled = (value: string | undefined) => Boolean(value && value.trim());
 
-/**
- * O que, pela norma da Caixa, impede mandar a renda como está para o robô.
- * Cada item aparece no site como um dado a conferir.
- */
-export function findIncomeIssues(
-  data: Partial<CustomerRegistrationData>,
-  today = new Date(),
-): string[] {
+/** Problemas de uma renda formal (comprovante vencido ou sem data, ocupação fora da lista). */
+function findFormalIncomeIssues(data: Partial<CustomerRegistrationData>, today: Date): string[] {
   const issues: string[] = [];
-  const alert = data['Alertas da Renda']?.trim();
-
-  if (alert) {
-    issues.push(`Renda: ${alert}`);
-  }
-
   const hasFormal = filled(data['Renda Bruta']) || filled(data['Renda Líquida']);
 
   if (hasFormal) {
@@ -166,6 +157,31 @@ export function findIncomeIssues(
       issues.push(`Ocupação da Renda Formal "${occupation?.trim()}" não está na lista da Caixa`);
     }
   }
+
+  return issues;
+}
+
+/**
+ * O que, pela norma da Caixa, impede mandar a renda como está para o robô.
+ * Cada item aparece no site como um dado a conferir.
+ */
+export function findIncomeIssues(
+  data: Partial<CustomerRegistrationData>,
+  today = new Date(),
+): string[] {
+  const issues: string[] = [];
+  const alert = data['Alertas da Renda']?.trim();
+
+  if (alert) {
+    issues.push(`Renda: ${alert}`);
+  }
+
+  issues.push(...findFormalIncomeIssues(data, today));
+
+  for (const { number, income } of readExtraIncomes(data)) {
+    issues.push(...findFormalIncomeIssues(income, today).map((issue) => `${number}ª renda: ${issue}`));
+  }
+  issues.push(...repeatedIncomeIssues(data));
 
   const activity = data['Atividade da Renda Informal'];
   if (filled(activity) && !INFORMAL_SET.has(plain(activity ?? ''))) {
