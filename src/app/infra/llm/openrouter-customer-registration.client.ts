@@ -4,6 +4,7 @@ import {
   CustomerRegistrationData,
   emptyCustomerRegistrationData,
 } from '../../domain/constants/customer-registration-fields.constants.js';
+import { EXTRA_INCOMES_READING_KEY, parseExtraIncomes, writeExtraIncomes } from '../../domain/constants/caixa-extra-incomes.js';
 import { INCOME_RULES_PROMPT } from '../../domain/constants/caixa-income-rules.js';
 import {
   CustomerRegistrationExtractionInput,
@@ -454,7 +455,10 @@ export class OpenRouterCustomerRegistrationClient
 
     return [
       'Preencha estes campos com base em todos os textos dos documentos e mensagens:',
-      JSON.stringify(CUSTOMER_REGISTRATION_FIELDS.filter((field) => field !== 'Alertas do Cadastro')),
+      JSON.stringify([
+        ...CUSTOMER_REGISTRATION_FIELDS.filter((field) => field !== 'Alertas do Cadastro'),
+        EXTRA_INCOMES_READING_KEY,
+      ]),
       '',
       ...(other
         ? [
@@ -490,7 +494,8 @@ export class OpenRouterCustomerRegistrationClient
         )
         .join('\n\n---\n\n'),
       '',
-      'Retorne um objeto JSON único em que cada chave é um dos campos e cada valor é uma string.',
+      'Retorne um objeto JSON único em que cada chave é um dos campos e cada valor é uma string'
+        + ` (só "${EXTRA_INCOMES_READING_KEY}" é uma lista de objetos).`,
     ].join('\n');
   }
 
@@ -513,6 +518,6 @@ export class OpenRouterCustomerRegistrationClient
           : '';
     }
 
-    return data;
+    return writeExtraIncomes(data, parseExtraIncomes(output[EXTRA_INCOMES_READING_KEY], data));
   }
 }

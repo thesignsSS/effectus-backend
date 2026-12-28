@@ -4,6 +4,8 @@ import type {
   CustomerRegistrationField,
 } from './customer-registration-fields.constants.js';
 
+import { readExtraIncomes } from './caixa-extra-incomes.js';
+
 /**
  * Renda informal (cliente sem comprovante de renda), regra do escritório:
  * - a atividade é a da lista do CAIXA Aqui mais parecida com a função que o
@@ -187,7 +189,9 @@ export function applyInformalIncomeRules(
   const startDate = formatDeclaredStartDate(declared.startDate);
   // Renda formal: veio de um comprovante (contracheque, extrato...) ou tem fonte pagadora.
   const hasFormal =
-    filled(result['Documento de Comprovante de Renda']) || filled(result['CPF/CNPJ da Fonte Pagadora']);
+    filled(result['Documento de Comprovante de Renda']) ||
+    filled(result['CPF/CNPJ da Fonte Pagadora']) ||
+    readExtraIncomes(result).length > 0;
   const isInformal =
     filled(result['Atividade da Renda Informal']) ||
     filled(result['Renda Informal Líquida Mensal']) ||

@@ -1,3 +1,4 @@
+import { readExtraIncomes, type FormalIncome } from './caixa-extra-incomes.js';
 import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
 import { findIncomeIssues } from './caixa-income-rules.js';
 
@@ -126,6 +127,30 @@ const plain = (text: string | undefined) =>
 /** O que conferir na renda de uma pessoa (problemas do dado lido primeiro). */
 export function incomeChecksFor(data: Partial<CustomerRegistrationData>, today = new Date()): IncomeCheck[] {
   const problems: IncomeCheck[] = findIncomeIssues(data, today).map((text) => ({ text, reference: '', problem: true }));
+  const extraIncomes = readExtraIncomes(data);
+  const checks: IncomeCheck[] = [data, ...extraIncomes.map(({ income }) => income)].flatMap(formalIncomeChecks);
+
+  if (extraIncomes.length > 0) {
+    checks.push({
+      text: `${extraIncomes.length + 1} rendas formais: cada fonte pagadora é cadastrada em separado, sem somar.`,
+      reference: 'MO43062, item 3.5.4.1',
+    });
+  }
+
+  if (data['Atividade da Renda Informal']?.trim()) {
+    checks.push({
+      text: 'Renda informal: atividade da lista da Caixa, data de início e a renda líquida mensal informada pelo cliente.',
+      reference: 'MO43062, item 3.5.5; Anexo VI',
+    });
+  }
+
+  // Dois contracheques pedem a mesma conferência: mostra uma vez só.
+  const unique = checks.filter((check, index) => checks.findIndex((other) => other.text === check.text) === index);
+  return [...problems, ...unique];
+}
+
+/** O que conferir no comprovante de uma renda formal. */
+function formalIncomeChecks(data: FormalIncome): IncomeCheck[] {
   const document = plain(data['Documento de Comprovante de Renda']);
   const occupation = plain(data['Ocupação da Renda Formal']);
   const checks: IncomeCheck[] = [];
@@ -147,14 +172,7 @@ export function incomeChecksFor(data: Partial<CustomerRegistrationData>, today =
     });
   }
 
-  if (data['Atividade da Renda Informal']?.trim()) {
-    checks.push({
-      text: 'Renda informal: atividade da lista da Caixa, data de início e a renda líquida mensal informada pelo cliente.',
-      reference: 'MO43062, item 3.5.5; Anexo VI',
-    });
-  }
-
-  return [...problems, ...checks];
+  return checks;
 }
 
 /** Por pessoa do cadastro (principal e cônjuge / 2º proponente); quem não tem nada fica de fora. */

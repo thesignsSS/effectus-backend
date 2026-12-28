@@ -5,6 +5,8 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import {
+  countFormalIncomes,
+  extraIncomeNumbers,
   findProofMonths,
   incomeProofMonth,
   incomeProofProblem,
@@ -151,6 +153,49 @@ assert.equal(c.cnpjFonte, '11222333000181', 'CNPJ da fonte pagadora no campo "CN
   assert.equal(c.irRetido, '0,00');
 }
 assert.equal(c.agencia, '9');
+
+// Mais de uma renda formal: cada fonte pagadora é salva em separado, com os seus dados.
+{
+  const outraRenda = (numero: number, cnpj: string, bruta: string) => ({
+    [`Tipo de Fonte (${numero}ª renda)`]: 'JURÍDICA',
+    [`CPF/CNPJ da Fonte Pagadora (${numero}ª renda)`]: cnpj,
+    [`Ocupação da Renda Formal (${numero}ª renda)`]: 'VENDEDOR',
+    [`Data de Admissão (${numero}ª renda)`]: '01/02/2024',
+    [`Renda Bruta (${numero}ª renda)`]: bruta,
+    [`Renda Líquida (${numero}ª renda)`]: '1000,00',
+    [`Data do Comprovante de Renda (${numero}ª renda)`]: MES_PASSADO,
+  });
+  const principal = `11222333000181|ELETRICISTA E ASSEMELHADOS|06/10/2025|2969,39|2025,37|${MES_PASSADO};`;
+
+  const varias = await rodar('novo', false, { ...dados, ...outraRenda(2, '99888777000166', '1200,00'), ...outraRenda(3, '55444333000122', '1100') });
+  assert.equal(varias.resultado.status, 'completed', varias.resultado.message);
+  assert.equal(
+    varias.registro.campos.rendasSalvas,
+    `${principal}99888777000166|VENDEDOR|01/02/2024|1200,00|1000,00|${MES_PASSADO};55444333000122|VENDEDOR|01/02/2024|1100,00|1000,00|${MES_PASSADO};`,
+  );
+  assert.match(varias.resultado.message, /3 rendas formais separadas/);
+
+  // A Caixa recusou a 2ª: não conclui e diz qual foi.
+  const recusada = await rodar('novo', false, { ...dados, ...outraRenda(2, '11222333000181', '1200,00') });
+  assert.equal(recusada.resultado.status, 'needs_review');
+  assert.match(recusada.resultado.message, /2ª renda formal, mas ela não apareceu na lista \(a Caixa disse: Renda já cadastrada/);
+  assert.equal(recusada.registro.concluido, false);
+
+  // Falta dado da 2ª: não salva com o que sobrou da 1ª na tela.
+  const incompleta = await rodar('novo', false, { ...dados, ...outraRenda(2, '99888777000166', '1200,00'), 'Data de Admissão (2ª renda)': '' });
+  assert.equal(incompleta.resultado.status, 'needs_review');
+  assert.match(incompleta.resultado.message, /2ª renda formal: falta Data de Admissão/);
+  assert.equal(incompleta.registro.concluido, false);
+
+  // Rendas antigas saem e as duas novas entram.
+  const trocadas = await rodar('ja_cadastrado_antigo', false, { ...dados, ...outraRenda(2, '99888777000166', '1200,00') });
+  assert.equal(trocadas.resultado.status, 'completed', trocadas.resultado.message);
+  assert.equal(trocadas.registro.campos.rendaRemovida, '1');
+  assert.equal(trocadas.registro.campos.rendasSalvas, `${principal}99888777000166|VENDEDOR|01/02/2024|1200,00|1000,00|${MES_PASSADO};`);
+
+  assert.deepEqual(extraIncomeNumbers({ 'Renda Bruta': '1', 'Renda Bruta (3ª renda)': '1', 'Renda Bruta (2ª renda)': '1', 'Renda Bruta (4ª renda)': '' }), [2, 3]);
+  assert.equal(countFormalIncomes('Tipo de Fonte JURÍDICA Lista de Rendas Formais Jurídica 1 Física 2 Renda Informal Física'), 2);
+}
 
 const teste = await rodar('novo', true);
 assert.equal(teste.resultado.status, 'needs_review');

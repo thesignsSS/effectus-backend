@@ -251,6 +251,7 @@ function parte2(existente = '', informalExistente = ''): string {
   </table>
   <input type="button" value="Salvar" onclick="salvarRendaInformal()">
   <table id="listaInformal"><tr><th class="titulo">Lista de Rendas Informais</th></tr></table>${informalExistente}
+  <input type="hidden" name="rendasSalvas" id="rendasSalvas" value="">
   <input type="hidden" name="informalSalva" id="informalSalva" value="">
   <h2>Cadastro de Clientes</h2>
   <table><tr><th class="titulo" colspan="2">Número de dependentes</th></tr>
@@ -275,6 +276,12 @@ function parte2(existente = '', informalExistente = ''): string {
       // Como na Caixa: renda COMPROVADA só salva com o comprovante e a data MM/AAAA.
       if (!semRenda && !document.forms[0].comprovante.value) { alert('Selecione um comprovante de renda.'); return; }
       if (!semRenda && !/^\\d{2}\\/\\d{4}$/.test(document.forms[0].dtRefCompr.value)) { alert('Preencha a data de referencia do comprovante.'); return; }
+      // Mesma fonte pagadora duas vezes: a cópia recusa, para testar a renda que não entra na lista.
+      if (!semRenda && document.getElementById('lista').textContent.includes(document.forms[0].cnpjFonte.value)) { alert('Renda já cadastrada para esta fonte pagadora.'); return; }
+      if (!semRenda) {
+        var f = document.forms[0];
+        document.getElementById('rendasSalvas').value += [f.cnpjFonte.value, f.ocupRenda.options[f.ocupRenda.selectedIndex].text, f.admissao.value, f.bruta.value, f.liquida.value, f.dtRefCompr.value].join('|') + ';';
+      }
       linha.innerHTML = semRenda ? '<td>Sem Renda</td><td></td>' : '<td>Jurídica</td><td>' + document.forms[0].cnpjFonte.value + '</td>';
       document.getElementById('lista').appendChild(linha);
     }
