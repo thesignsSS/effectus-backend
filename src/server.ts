@@ -28,6 +28,8 @@ import { NormativosHttpRoutes } from './app/infra/http/normativos-http.routes.js
 import { IncidentsHttpRoutes, deriveIncidentAgentKey } from './app/infra/http/incidents-http.routes.js';
 import { SupabaseIncidentStore } from './app/infra/supabase/supabase-incident.store.js';
 import { IncidentMonitorService } from './app/services/incident-monitor.service.js';
+import { DatabaseCheckService } from './app/services/database-check.service.js';
+import { SupabaseDatabaseStructureReader } from './app/infra/supabase/supabase-database-structure.reader.js';
 import { IncidentReflexService } from './app/services/incident-reflex.service.js';
 import { IncidentWeeklyReportService } from './app/services/incident-weekly-report.service.js';
 import { SupabaseIncidentReflexStore } from './app/infra/supabase/supabase-incident-reflex.store.js';
@@ -294,7 +296,14 @@ export function buildApp(): WhatsAppController {
     notificationService,
     logger,
   );
-  incidentMonitor.setHooks({ reflexes: incidentReflexes, weeklyReport: incidentWeeklyReport });
+  incidentMonitor.setHooks({
+    reflexes: incidentReflexes,
+    weeklyReport: incidentWeeklyReport,
+    database: new DatabaseCheckService(
+      new SupabaseDatabaseStructureReader({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+      logger,
+    ),
+  });
   incidentMonitor.start();
   // Segurança (fase A): confere o token do Supabase que o site manda; sem token ainda passa.
   const callerIdentity = new CallerIdentityService(

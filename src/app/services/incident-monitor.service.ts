@@ -20,6 +20,8 @@ export interface IncidentMonitorHooks {
     shouldSkip(occurrence: Pick<IncidentOccurrence, 'kind' | 'message'>): boolean;
   };
   weeklyReport?: { maybeSend(): Promise<boolean> };
+  /** SQLs que faltam rodar no banco. */
+  database?: { check(): Promise<IncidentOccurrence | undefined> };
 }
 
 export interface IncidentNotifier {
@@ -154,6 +156,8 @@ export class IncidentMonitorService {
     if (offline) found.push(offline);
     const email = this.fromEmail();
     if (email) found.push(email);
+    const database = await this.hooks.database?.check();
+    if (database) found.push(database);
     return found;
   }
 
