@@ -1,0 +1,64 @@
+# Confere cada mudança antes do merge: tipos, lint e testes do servidor, e os
+# tipos do robô. Não publica nada e não usa segredos.
+# O simulado completo do robô continua sendo rodado à parte (demora demais aqui).
+name: Verificação
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verificacao-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  servidor:
+    name: Servidor (${{ matrix.nome }})
+    # Sempre em máquina do GitHub, nunca no servidor de produção.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nome: tipos
+            comando: npm run typecheck
+          - nome: lint
+            comando: npm run lint
+          - nome: testes
+            comando: npm test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: ${{ matrix.comando }}
+
+  robo:
+    name: Robô (tipos)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: robo-caixaaqui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: robo-caixaaqui/package-lock.json
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - run: npm run typecheck
