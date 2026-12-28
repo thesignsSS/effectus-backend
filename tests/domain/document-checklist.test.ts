@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   findDocumentIssues,
+  incompleteDocumentIssues,
   informalIncomeIssues,
   notAcceptedBenefitIssues,
 } from '../../src/app/domain/constants/document-checklist.js';
@@ -166,7 +167,7 @@ describe('comprovante de endereço anexado com nome ou tipo que não diz (PROP-6
     ).toEqual([]);
   });
 
-  it('comprovante anexado sem mês/ano lido: não vira pedido ao corretor (o admin confere)', () => {
+  it('comprovante anexado sem mês/ano lido: não diz que falta (incompleteDocumentIssues pede inteiro)', () => {
     const noDate = { ...OK, 'Mês do Comprovante de Residência': '', 'Ano do Comprovante de Residência': '' };
     const attached = ['identidade', 'comprovante_residencia', 'contracheque', 'certidao'];
     expect(
@@ -179,5 +180,42 @@ describe('comprovante de endereço anexado com nome ou tipo que não diz (PROP-6
     expect(
       findDocumentIssues(noDate, { hasCivilCertificate: true, documentsRead: 4, now: NOW, attachedKinds: kinds, dataFromAttachments: true }),
     ).toEqual(['Comprovante de endereço (conta de luz, água, telefone ou internet): não está nos anexos.']);
+  });
+});
+
+describe('documento pela metade ou ilegível (PROP-618)', () => {
+  const all = { identity: true, residence: true, payslip: true };
+
+  it('CNH só com a parte de cima: pede o documento inteiro e a cidade de nascimento', () => {
+    expect(incompleteDocumentIssues(['Naturalidade Município', 'Data de Emissão'], all)).toEqual([
+      'Documento de identidade (RG ou CNH): está pela metade ou não deu para ler. Falta: data de emissão. Confira e mande a foto do documento aberto, inteiro (frente e verso) e legível.',
+      'Cidade de nascimento: não aparece nos documentos anexados. Mande o RG (frente e verso) ou a certidão de nascimento ou casamento.',
+    ]);
+  });
+
+  it('comprovante de endereço e contracheque cortados, inclusive da 2ª renda', () => {
+    const issues = incompleteDocumentIssues(['CEP', 'Mês do Comprovante de Residência', 'Renda Bruta', 'Data de Admissão (2ª renda)'], all, 'de JOAO TESTE');
+    expect(issues[0]).toMatch(/^Comprovante de endereço de JOAO TESTE: .*Falta: CEP, mês da conta\./);
+    expect(issues[1]).toMatch(/^Contracheque de JOAO TESTE: .*Falta: renda bruta, data de admissão \(2ª renda\)\./);
+  });
+
+  it('documento que nem está anexado não é pedido duas vezes; nada faltando, nada a pedir', () => {
+    expect(incompleteDocumentIssues(['Data de Emissão', 'CEP', 'Renda Bruta'], { identity: false, residence: false, payslip: false })).toEqual([]);
+    expect(incompleteDocumentIssues(['Grau de Instrução'], all)).toEqual([]);
+  });
+
+  it('foto da CNH com nome do WhatsApp, lida pela IA: não diz que falta a identidade', () => {
+    const cnh = { ...OK, 'Data da 1ª Habilitação': '10/06/2002', 'Data Fim Validade': '29/07/2030' };
+    const context = { hasCivilCertificate: true, documentsRead: 3, now: NOW, dataFromAttachments: true };
+    const kinds = ['outro', 'comprovante_residencia', 'contracheque'];
+    expect(findDocumentIssues(cnh, { ...context, attachedKinds: kinds })).toEqual([]);
+    // Só o número (pode vir de outro papel), sem arquivo desconhecido ou com a ficha da Caixa: continua pedindo.
+    for (const [data, attachedKinds] of [
+      [OK, kinds],
+      [cnh, kinds.slice(1)],
+      [cnh, [...kinds, 'ficha_cadastro']],
+    ] as const) {
+      expect(findDocumentIssues(data, { ...context, attachedKinds: [...attachedKinds] })[0]).toMatch(/^Documento de identidade/);
+    }
   });
 });

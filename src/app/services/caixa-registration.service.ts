@@ -12,8 +12,14 @@ import {
 } from '../domain/constants/caixa-registration-rules.js';
 import { Document } from '../domain/entities/document.entity.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
-import { findDocumentIssues, informalIncomeIssues,
-  notAcceptedBenefitIssues } from '../domain/constants/document-checklist.js';
+import {
+  findDocumentIssues,
+  hasIdentityDocument,
+  hasResidenceDocument,
+  incompleteDocumentIssues,
+  informalIncomeIssues,
+  notAcceptedBenefitIssues,
+} from '../domain/constants/document-checklist.js';
 import { pngToA4Pdf } from '../infra/pdf/image-to-pdf.js';
 import type { OpenRouterSimulationReader } from '../infra/llm/openrouter-simulation.reader.js';
 import {
@@ -1285,7 +1291,7 @@ export class CaixaRegistrationService {
       const otherExtracted = await this.extractOtherPerson(session, clientData, input.proposalId);
       const otherData = otherExtracted
         ? applyCaixaDefaults(
-            applyCaixaExtractionRules(otherExtracted, { hasCivilCertificate: civilCertificate }),
+            applyCaixaExtractionRules(otherExtracted, { hasCivilCertificate: civilCertificate, otherPerson: true }),
             this.config.defaults,
           )
         : undefined;
@@ -1329,6 +1335,21 @@ export class CaixaRegistrationService {
         [DOCUMENT_KINDS_VERSION_KEY]: DOCUMENT_KINDS_VERSION,
       };
       const simulationValues = await this.readSimulationValues(readings, documentKinds);
+      const attachedKinds = readings.map((reading) => documentKinds[reading.originalName]!);
+      // Documento anexado pela metade ou ilegível: pede inteiro. Depois do cadastro
+      // concluído não: a releitura é só para o admin conferir.
+      const incompleteIssues = (data: typeof registrationData, missing: string[], who?: string) =>
+        input.previousResult || readings.length === 0
+          ? []
+          : incompleteDocumentIssues(
+              missing,
+              {
+                identity: hasIdentityDocument(data, attachedKinds),
+                residence: hasResidenceDocument(data, attachedKinds),
+                payslip: attachedKinds.includes('contracheque'),
+              },
+              who,
+            );
       const documentIssues = [
         ...protectedFiles.map(
           (name) =>
@@ -1341,19 +1362,30 @@ export class CaixaRegistrationService {
         hasSpouse: arranged.second?.role === 'conjuge',
         documentsRead: readings.length,
         // Tudo que vai para o CAIXA Aqui precisa do documento anexado para conferir.
-        attachedKinds: readings.map((reading) => documentKinds[reading.originalName]!),
+        attachedKinds,
           dataFromAttachments: true,
         }),
+        ...incompleteIssues(registrationData, missingFields),
         // Renda informal pela metade: pede ao corretor o que falta (atividade, início, valor).
         ...informalIncomeIssues(missingFields),
         // Renda só de BPC/LOAS ou Bolsa Família: a Caixa não aceita.
         ...notAcceptedBenefitIssues(registrationData, {
           texts: readings.map((reading) => reading.text),
-          attachedKinds: readings.map((reading) => documentKinds[reading.originalName]!),
+          attachedKinds,
         }),
         ...people.flatMap((person) =>
           informalIncomeIssues(
             person.missingFields,
+            person.registrationData['Nome do Cliente Completo']
+              ? `de ${person.registrationData['Nome do Cliente Completo']}`
+              : 'do 2º proponente',
+          ),
+        ),
+        ...people.flatMap((person) =>
+          incompleteIssues(
+            person.registrationData as typeof registrationData,
+            // O endereço do 2º proponente é o do principal: não pede duas vezes.
+            person.missingFields.filter((field) => !missingFields.includes(field) || !/^(CEP|Endereço|Número|Bairro)$|Comprovante de Residência$/.test(field)),
             person.registrationData['Nome do Cliente Completo']
               ? `de ${person.registrationData['Nome do Cliente Completo']}`
               : 'do 2º proponente',
@@ -1381,6 +1413,12 @@ export class CaixaRegistrationService {
         ? 'Faltam documentos nos anexos (veja "Documentos pendentes"): o pedido foi para o corretor e o robô só cadastra depois que ele anexar.'
         : input.previousResult
         ? `Documentos lidos de novo depois do cadastro. Confira os dados e, se quiser atualizar no CAIXA Aqui, use "Tentar cadastrar de novo no CAIXA Aqui". Cadastro anterior: ${input.previousResult}`
+        : input.reread && missing
+          ? `Documentos lidos de novo, mas ainda faltam dados: o pedido não foi para o robô. ${
+              missingDocuments
+                ? 'O que falta foi pedido ao corretor (veja "Documentos pendentes").'
+                : 'Confira os campos destacados.'
+            }`
         : input.reread
           ? 'Documentos lidos de novo e sem pendências: enviado sozinho para o robô cadastrar no CAIXA Aqui.'
           : null;
