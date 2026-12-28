@@ -8,6 +8,7 @@ import {
   countFormalIncomes,
   extraIncomeNumbers,
   findProofMonths,
+  incomeSourcesIn,
   incomeProofMonth,
   incomeProofProblem,
   isForeignIdentityCard,
@@ -193,6 +194,35 @@ assert.equal(c.agencia, '9');
   assert.equal(trocadas.registro.campos.rendaRemovida, '1');
   assert.equal(trocadas.registro.campos.rendasSalvas, `${principal}99888777000166|VENDEDOR|01/02/2024|1200,00|1000,00|${MES_PASSADO};`);
 
+  // Cadastro recente que só tem uma das rendas → inclui a que falta, sem excluir nada.
+  const daCaixa = { ...dados, 'CPF/CNPJ da Fonte Pagadora': '07316197000898' };
+  const completada = await rodar('ja_cadastrado_renda_recente', false, { ...daCaixa, ...outraRenda(2, '99888777000166', '1200,00') });
+  assert.equal(completada.resultado.status, 'already_registered', completada.resultado.message);
+  assert.match(completada.resultado.message, /mantive o que já estava lá .* Incluí a renda formal que faltava \(fonte pagadora 99888777000166\)/);
+  assert.doesNotMatch(completada.resultado.message, /não fiz nenhuma alteração/);
+  assert.equal(completada.registro.campos.rendasSalvas, `99888777000166|VENDEDOR|01/02/2024|1200,00|1000,00|${MES_PASSADO};`);
+  assert.equal(completada.registro.campos.rendaRemovida, undefined, 'não exclui a que já estava');
+  assert.equal(completada.registro.campos.fh, 'false', 'parte 1 sem alteração');
+  assert.equal(completada.registro.concluido, true);
+
+  // A que falta é a principal da proposta.
+  const faltaPrincipal = await rodar('ja_cadastrado_renda_recente', false, { ...dados, ...outraRenda(2, '07316197000898', '1200,00') });
+  assert.equal(faltaPrincipal.resultado.status, 'already_registered', faltaPrincipal.resultado.message);
+  assert.equal(faltaPrincipal.registro.campos.rendasSalvas, principal);
+
+  // Nenhuma fonte da proposta está na Caixa: não mexe e avisa.
+  const outroEmprego = await rodar('ja_cadastrado_renda_recente', false, { ...dados, ...outraRenda(2, '99888777000166', '1200,00') });
+  assert.equal(outroEmprego.resultado.status, 'already_registered');
+  assert.match(outroEmprego.resultado.message, /nenhuma das fontes pagadoras está no CAIXA Aqui: não mexi nas rendas/);
+  assert.equal(outroEmprego.registro.campos.rendasSalvas, '');
+
+  // Falta dado da que seria incluída: não conclui.
+  const semAdmissao = await rodar('ja_cadastrado_renda_recente', false, { ...daCaixa, ...outraRenda(2, '99888777000166', '1200,00'), 'Data de Admissão (2ª renda)': '' });
+  assert.equal(semAdmissao.resultado.status, 'needs_review');
+  assert.match(semAdmissao.resultado.message, /2ª renda formal: falta Data de Admissão/);
+  assert.equal(semAdmissao.registro.concluido, false);
+
+  assert.deepEqual(incomeSourcesIn('Jurídica\t07316197000898\nBruta\t2087,76\nFísica 111.444.777-35'), ['7316197000898', '11144477735']);
   assert.deepEqual(extraIncomeNumbers({ 'Renda Bruta': '1', 'Renda Bruta (3ª renda)': '1', 'Renda Bruta (2ª renda)': '1', 'Renda Bruta (4ª renda)': '' }), [2, 3]);
   assert.equal(countFormalIncomes('Tipo de Fonte JURÍDICA Lista de Rendas Formais Jurídica 1 Física 2 Renda Informal Física'), 2);
 }
