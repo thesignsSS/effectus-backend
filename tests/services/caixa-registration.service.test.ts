@@ -1375,6 +1375,66 @@ describe('CaixaRegistrationService', () => {
     expect(agreementLetter.requestDocuments).toHaveBeenCalled();
   });
 
+  it.each([undefined, 'Cadastro concluído.'])('CNH pela metade e renda sem valor (PROP-618), cadastro anterior: %s', async (previous) => {
+    const store = new MemoryStore();
+    const { 'Característica da Renda': _c, 'Renda Bruta': _r, 'Data do Comprovante de Renda': _d, ...base } = COMPLETE_DATA;
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({
+        data: {
+          ...base,
+          'Tipo de Documento de Identificação': 'CNH - CARTEIRA NACIONAL DE HABILITAÇÃO',
+          'Número da Carteira Nacional de Habilitação': '123456788900',
+          'Data da 1ª Habilitação': '10/06/2002',
+          'Data Fim Validade': '29/07/2030',
+          'Data de Emissão': '',
+          'Característica da Renda': 'SEM RENDA',
+          'Atividade da Renda Informal': 'CUIDADOR DE IDOSOS',
+        },
+        extractionEngine: 'OpenRouter + Local',
+      })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const agreementLetter = { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined), clearRobotPending: vi.fn() };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      { execute: vi.fn().mockResolvedValue({ text: '', confidence: 1, visionInputs: [] }) } as never,
+      extractor as never,
+      { notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]), notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]), listAdminUserIds: vi.fn().mockResolvedValue([]) } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      brokerUserId: 'corretor-1',
+      clientName: 'MARIA TESTE',
+      brokerName: 'CORRETOR',
+      form: { additionalInfo: 'autonoma cuidadora' } as never,
+      documents: [{ filename: 'WhatsApp Image.jpeg', buffer: Buffer.from('x') }, { filename: 'conta de luz.jpeg', buffer: Buffer.from('x') }] as never,
+      reread: true,
+      previousResult: previous,
+    } as never);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const job = (await store.getByProposalId('p1'))!;
+    const issues = job.documentIssues!.join('\n');
+    expect(issues).not.toContain('não está nos anexos');
+    expect(issues).toContain('desde quando tem essa renda (mês e ano) e quanto ganha por mês com ela');
+    expect(job.status).toBe('missing_data');
+    if (previous) {
+      expect(issues).not.toContain('pela metade');
+      return;
+    }
+    expect(issues).toContain('Falta: número do documento, data de emissão.');
+    expect(job.resultMessage).toContain('ainda faltam dados: o pedido não foi para o robô');
+    expect(job.resultMessage).not.toContain('sem pendências');
+    expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
+  });
+
   it('ler de novo depois de cadastrado: lê e para em "Conferir", sem voltar sozinho ao robô', async () => {
     const store = new MemoryStore();
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });

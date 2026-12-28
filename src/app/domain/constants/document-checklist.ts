@@ -1,8 +1,10 @@
 import { CEP_WITHOUT_VALID_STREET, REGISTRATION_ALERT_FIELD } from './caixa-consistency.js';
-import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
+import { extraIncomeKey } from './caixa-extra-incomes.js';
+import { EXTRA_INCOME_NUMBERS, type CustomerRegistrationData } from './customer-registration-fields.constants.js';
 import {
   CAIXA_FORMAL_INCOME_FIELDS,
   CAIXA_INFORMAL_INCOME_FIELDS,
+  isCnh,
   isFilled,
   isWithoutIncome,
 } from './caixa-registration-rules.js';
@@ -31,6 +33,118 @@ export function informalIncomeIssues(missingFields: string[], who = 'do cliente'
   if (!questions.length) return [];
   const list = questions.length === 1 ? questions[0] : `${questions.slice(0, -1).join(', ')} e ${questions.at(-1)}`;
   return [`Renda informal ${who}: falta informar ${list}.`];
+}
+
+/** O que cada documento traz: faltou na leitura com o documento anexado = foto pela metade ou ilegível. */
+const IDENTITY_FIELDS: Record<string, string> = {
+  'Número da Carteira Nacional de Habilitação': 'número do documento',
+  'Órgão Emissor': 'órgão emissor',
+  'UF do Documento': 'UF do documento',
+  'Data de Emissão': 'data de emissão',
+  'Data da 1ª Habilitação': 'data da 1ª habilitação',
+  'Data Fim Validade': 'validade',
+  'Data de Nascimento': 'data de nascimento',
+  'Nome da Mãe': 'nome da mãe',
+};
+const RESIDENCE_FIELDS: Record<string, string> = {
+  CEP: 'CEP',
+  Endereço: 'rua',
+  Número: 'número',
+  Bairro: 'bairro',
+  'Mês do Comprovante de Residência': 'mês da conta',
+  'Ano do Comprovante de Residência': 'ano da conta',
+};
+const PAYSLIP_FIELDS = {
+  'CPF/CNPJ da Fonte Pagadora': 'CNPJ da empresa',
+  'Data de Admissão': 'data de admissão',
+  'Renda Bruta': 'renda bruta',
+  'Renda Líquida': 'renda líquida',
+} as const;
+
+/**
+ * Documento anexado mas pela metade ou ilegível (ex.: só a parte de cima da CNH):
+ * pede ao corretor para conferir e mandar inteiro (regra do escritório). Documento
+ * que nem está nos anexos já é pedido em findDocumentIssues.
+ */
+export function incompleteDocumentIssues(
+  missingFields: string[],
+  attached: { identity: boolean; residence: boolean; payslip: boolean },
+  who = '',
+): string[] {
+  const issues: string[] = [];
+  const of = who ? ` ${who}` : '';
+  const missingFrom = (fields: Record<string, string>) =>
+    Object.keys(fields)
+      .filter((field) => missingFields.includes(field))
+      .map((field) => fields[field]!)
+      .join(', ');
+
+  if (attached.identity) {
+    const missing = missingFrom(IDENTITY_FIELDS);
+    if (missing) {
+      issues.push(
+        `Documento de identidade (RG ou CNH)${of}: está pela metade ou não deu para ler. Falta: ${missing}. Confira e mande a foto do documento aberto, inteiro (frente e verso) e legível.`,
+      );
+    }
+    if (missingFields.includes('Naturalidade Município') || missingFields.includes('Naturalidade UF')) {
+      issues.push(
+        `Cidade de nascimento${of}: não aparece nos documentos anexados. Mande o RG (frente e verso) ou a certidão de nascimento ou casamento.`,
+      );
+    }
+  }
+
+  if (attached.residence) {
+    const missing = missingFrom(RESIDENCE_FIELDS);
+    if (missing) {
+      issues.push(
+        `Comprovante de endereço${of}: está pela metade ou não deu para ler. Falta: ${missing}. Confira e mande o comprovante inteiro e legível.`,
+      );
+    }
+  }
+
+  if (attached.payslip) {
+    const missing = [
+      missingFrom(PAYSLIP_FIELDS),
+      ...EXTRA_INCOME_NUMBERS.map((number) => {
+        const extra = (Object.keys(PAYSLIP_FIELDS) as Array<keyof typeof PAYSLIP_FIELDS>)
+          .filter((field) => missingFields.includes(extraIncomeKey(field, number)))
+          .map((field) => PAYSLIP_FIELDS[field]);
+        return extra.length ? `${extra.join(', ')} (${number}ª renda)` : '';
+      }),
+    ]
+      .filter(Boolean)
+      .join(', ');
+    if (missing) {
+      issues.push(
+        `Contracheque${of}: está pela metade ou não deu para ler. Falta: ${missing}. Confira e mande o contracheque inteiro e legível; se a data de admissão não aparece nele, mande também a carteira de trabalho.`,
+      );
+    }
+  }
+
+  return issues;
+}
+
+/**
+ * RG ou CNH anexado? Pelo tipo dos arquivos ou, quando a foto não disse o que é
+ * (nome do WhatsApp, foto deitada), pelos dados que só saem de um documento de
+ * identidade. Com a ficha da Caixa anexada não dá para saber: ela traz os mesmos dados.
+ */
+export function hasIdentityDocument(data: Partial<CustomerRegistrationData>, kinds: string[]): boolean {
+  if (kinds.includes('identidade')) return true;
+  if (!kinds.includes('outro') || kinds.includes('ficha_cadastro')) return false;
+  return isCnh(data)
+    ? isFilled(data['Data da 1ª Habilitação']) && isFilled(data['Data Fim Validade'])
+    : isFilled(data['Número da Carteira Nacional de Habilitação']) &&
+        isFilled(data['Data de Emissão']) &&
+        isFilled(data['Órgão Emissor']);
+}
+
+/** Comprovante de endereço anexado? Pelo tipo ou pelo mês/ano, que só sai dele (PROP-611). */
+export function hasResidenceDocument(data: Partial<CustomerRegistrationData>, kinds: string[]): boolean {
+  return (
+    kinds.includes('comprovante_residencia') ||
+    (isFilled(data['Mês do Comprovante de Residência']) && isFilled(data['Ano do Comprovante de Residência']))
+  );
 }
 
 /** Estado civil que não é solteiro: casado, união estável, divorciado, separado, viúvo. */
@@ -122,7 +236,10 @@ export function findDocumentIssues(
   const kinds = context.attachedKinds;
   const attached = (...wanted: string[]) => !kinds || kinds.some((kind) => wanted.includes(kind));
 
-  if (!attached('identidade')) {
+  const hasIdentity =
+    attached('identidade') || (Boolean(context.dataFromAttachments) && hasIdentityDocument(data, kinds ?? []));
+
+  if (!hasIdentity) {
     issues.push(`Documento de identidade com foto (RG ou CNH): ${NOT_ATTACHED}`);
   } else if (
     !kinds &&
@@ -144,9 +261,8 @@ export function findDocumentIssues(
   if (!hasResidenceProof) {
     issues.push(`Comprovante de endereço (conta de luz, água, telefone ou internet): ${NOT_ATTACHED}`);
   } else if (!residenceDated) {
-    // Anexado, mas a leitura não achou o mês/ano: quem confere é o admin (campo
-    // que falta no cadastro), não vira pedido ao corretor. Sem a lista dos tipos
-    // anexados (leitura antiga), continua avisando.
+    // Anexado, mas sem o mês/ano: incompleteDocumentIssues pede o comprovante
+    // inteiro. Sem a lista dos tipos anexados (leitura antiga), avisa aqui.
     if (!kinds) issues.push('Comprovante de endereço: não encontrei.');
   } else {
     // Conta do último dia do mês do comprovante: só avisa quando vencido com certeza.

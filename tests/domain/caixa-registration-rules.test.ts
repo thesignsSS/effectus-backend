@@ -340,3 +340,42 @@ describe('PIS/NIS', () => {
     expect(isValidPis('')).toBe(false);
   });
 });
+
+describe('leitura que chutou (PROP-618)', () => {
+  const context = { hasCivilCertificate: false };
+  const number = 'Número da Carteira Nacional de Habilitação';
+
+  it('nº da CNH com dígito a mais ou trocado fica vazio; certo e nº de RG ficam', () => {
+    const cnh = (value: string, type = 'CNH - CARTEIRA NACIONAL DE HABILITAÇÃO') =>
+      applyCaixaExtractionRules({ 'Tipo de Documento de Identificação': type, [number]: value }, context)[number];
+    expect(cnh('12345678900')).toBe('12345678900');
+    expect(cnh('123456788900')).toBe('');
+    expect(cnh('12345678911')).toBe('');
+    expect(cnh('2007123456', 'RG - REGISTRO GERAL')).toBe('2007123456');
+  });
+
+  const guessed = {
+    'Característica da Renda': 'SEM RENDA',
+    'Tipo de Fonte': 'JURÍDICA',
+    'CPF/CNPJ da Fonte Pagadora': '11222333000181',
+    'Nome da Fonte Pagadora': 'REEMBOLSO PIX EMPRESA TESTE',
+    'Atividade da Renda Informal': 'CUIDADOR DE IDOSOS',
+  };
+
+  it('autônoma marcada SEM RENDA pela leitura: vira renda informal e pede o valor e o início', () => {
+    const result = applyCaixaExtractionRules(guessed, { ...context, additionalInfo: 'autonoma cuidadora' });
+    expect(result['Característica da Renda']).toBe('');
+    expect(result['CPF/CNPJ da Fonte Pagadora']).toBe('');
+    expect(result['Tipo de Ocupação']).toBe('INFORMAL');
+    const missing = findMissingCaixaFields(result);
+    expect(missing).toEqual(expect.arrayContaining(['Data de Início da Renda Informal', 'Renda Informal Líquida Mensal']));
+    expect(missing).not.toContain('Renda Bruta');
+  });
+
+  it('SEM RENDA continua quando o corretor escreveu ou é o 2º proponente; com contracheque vira COMPROVADA', () => {
+    const of = (data: object, extra: object) => applyCaixaExtractionRules(data, { ...context, ...extra })['Característica da Renda'];
+    expect(of(guessed, { additionalInfo: 'cliente sem renda' })).toBe('SEM RENDA');
+    expect(of({ 'Característica da Renda': 'SEM RENDA' }, { otherPerson: true })).toBe('SEM RENDA');
+    expect(of({ ...guessed, 'Documento de Comprovante de Renda': 'CONTRACHEQUE', 'Renda Bruta': '2000,00' }, {})).toBe('COMPROVADA');
+  });
+});

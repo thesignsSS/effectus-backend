@@ -253,6 +253,53 @@ export function clearImpossibleDocumentDates(
   return result;
 }
 
+/** Nº de registro da CNH: 11 números com dígitos verificadores. */
+export function isValidCnhNumber(value: string | undefined): boolean {
+  const digits = onlyDigits(value);
+  if (digits.length !== 11 || /^(\d)\1+$/.test(digits)) return false;
+
+  const sum = (weight: (index: number) => number) =>
+    [...digits.slice(0, 9)].reduce((total, digit, index) => total + Number(digit) * weight(index), 0) % 11;
+  const first = sum((index) => 9 - index);
+  const second = sum((index) => index + 1);
+  // 1º dígito 10 vira 0 e desconta 2 do 2º (que dá a volta se ficar negativo).
+  const discounted = (second - (first >= 10 ? 2 : 0) + 11) % 11;
+  const firstDigit = first >= 10 ? 0 : first;
+
+  return (
+    digits.slice(9) === `${firstDigit}${discounted >= 10 ? 0 : discounted}` ||
+    // Há cálculo que zera o 2º antes do desconto: na dúvida, aceita.
+    (second >= 10 && digits.slice(9) === `${firstDigit}0`)
+  );
+}
+
+/**
+ * A leitura marcou SEM RENDA, mas ninguém escreveu isso na proposta: não vale
+ * (só o corretor diz que o cliente não tem renda). Com comprovante lido, a renda
+ * é COMPROVADA; sem comprovante, limpa a fonte pagadora que a leitura pegou por
+ * engano (ex.: quem mandou um Pix) e o que falta da renda é pedido ao corretor.
+ */
+function dropGuessedWithoutIncome(data: Partial<CustomerRegistrationData>): Partial<CustomerRegistrationData> {
+  if (!isWithoutIncome(data)) return data;
+
+  const proven =
+    readExtraIncomes(data).length > 0 ||
+    (isFilled(data['Documento de Comprovante de Renda']) && (isFilled(data['Renda Bruta']) || isFilled(data['Renda Líquida'])));
+  if (proven) return { ...data, 'Característica da Renda': 'COMPROVADA' };
+
+  const result = { ...data };
+  for (const field of [
+    ...CAIXA_FORMAL_INCOME_FIELDS,
+    'Nome da Fonte Pagadora',
+    'Ocupação da Renda Formal',
+    'Documento de Comprovante de Renda',
+    'Data do Comprovante de Renda',
+  ] as CustomerRegistrationField[]) {
+    result[field] = '';
+  }
+  return result;
+}
+
 export function applyCaixaExtractionRules(
   data: Partial<CustomerRegistrationData>,
   context: {
@@ -261,11 +308,22 @@ export function applyCaixaExtractionRules(
     /** Renda mensal e início da atividade informal que o cliente declarou ao corretor. */
     declaredInformalIncome?: string;
     declaredInformalStart?: string;
+    /** Cônjuge / 2º proponente: pode ir como SEM RENDA sem o corretor escrever. */
+    otherPerson?: boolean;
     /** Data de hoje (testes); padrão: agora. */
     today?: Date;
   },
 ): Partial<CustomerRegistrationData> {
   let result = clearImpossibleDocumentDates({ ...data }, context.today ?? new Date());
+
+  // Nº da CNH lido errado (dígito a mais, a menos ou trocado): fica vazio para pedir, não vai errado à Caixa.
+  if (
+    isCnh(result) &&
+    isFilled(result['Número da Carteira Nacional de Habilitação']) &&
+    !isValidCnhNumber(result['Número da Carteira Nacional de Habilitação'])
+  ) {
+    result['Número da Carteira Nacional de Habilitação'] = '';
+  }
 
   if (isFilled(result['Nome do Cliente Completo'])) {
     result['Nome do Cliente Reduzido'] = buildReducedName(result['Nome do Cliente Completo'] ?? '');
@@ -300,6 +358,7 @@ export function applyCaixaExtractionRules(
     result['Característica da Renda'] = CAIXA_OPTION.withoutIncome;
     result['Ocupação'] = CAIXA_OPTION.withoutIncomeOccupation;
   } else {
+    if (!context.otherPerson) result = dropGuessedWithoutIncome(result);
     result = {
       ...result,
       ...applyInformalIncomeRules(result, {
