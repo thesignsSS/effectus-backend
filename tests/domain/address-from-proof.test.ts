@@ -5,6 +5,7 @@ import {
   isWithoutNumber,
   parseAddressFromText,
   rankAddressProofs,
+  withoutFutureProofDate,
 } from '../../src/app/domain/constants/address-from-proof.js';
 import { emptyCustomerRegistrationData } from '../../src/app/domain/constants/customer-registration-fields.constants.js';
 import { GenerateCustomerRegistrationReportUseCase } from '../../src/app/use-cases/generate-customer-registration-report.usecase.js';
@@ -81,6 +82,33 @@ describe('endereço pelo comprovante', () => {
     } as never);
     expect(data['Número']).toBe('42');
     expect(data['Endereço']).toBe('BOA VISTA');
+  });
+
+  it('vencimento em mês que ainda não chegou: vale o mês da emissão (PROP-625)', () => {
+    const today = new Date('2026-12-29T20:00:00Z');
+    const bill = (issue: string) =>
+      ['NOTA FISCAL FATURA', issue, 'FULANA TESTE DE SOUSA', 'REFERÊNCIA (ANO/MÊS):', 'VENCIMENTO: 10/01/2027', 'TOTAL A PAGAR: 169,97'].join('\n');
+    const date = (data: object) => [
+      (data as Record<string, string>)['Mês do Comprovante de Residência'],
+      (data as Record<string, string>)['Ano do Comprovante de Residência'],
+    ];
+    const read = { 'Mês do Comprovante de Residência': '01', 'Ano do Comprovante de Residência': '2027' };
+    const fix = (text: string, data: object = read, now = today) =>
+      date(withoutFutureProofDate(data, [{ filename: 'contrato.pdf', text: 'DATA DE EMISSÃO: 02/11/2026' }, { filename: 'conta.pdf', text }], now));
+
+    const issued = bill('DATA DE EMISSÃO: 23/12/2026');
+    expect(fix(issued)).toEqual(['12', '2026']);
+    expect(date(parseAddressFromText(issued, '', today))).toEqual(['12', '2026']);
+    // Em janeiro o vencimento já chegou: volta a valer o mês do vencimento.
+    const january = new Date('2027-01-05T15:00:00Z');
+    expect(fix(issued, read, january)).toEqual(['01', '2027']);
+    expect(date(parseAddressFromText(issued, '', january))).toEqual(['01', '2027']);
+    // Vencimento no mês atual, mesmo em dia que ainda não chegou: não muda.
+    const thisMonth = { 'Mês do Comprovante de Residência': '12', 'Ano do Comprovante de Residência': '2026' };
+    expect(fix(issued, thisMonth)).toEqual(['12', '2026']);
+    // Sem emissão, ou com uma data antiga que não é da conta: não inventa.
+    expect(fix(bill(''))).toEqual(['', '']);
+    expect(fix(bill('CONTRATO EMITIDO EM 05/03/2020'))).toEqual(['', '']);
   });
 
   it('lê o bloco do destinatário perto do nome do cliente, não o da empresa', () => {

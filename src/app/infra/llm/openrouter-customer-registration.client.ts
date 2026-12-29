@@ -4,6 +4,7 @@ import {
   CustomerRegistrationData,
   emptyCustomerRegistrationData,
 } from '../../domain/constants/customer-registration-fields.constants.js';
+import { currentProofMonth } from '../../domain/constants/address-from-proof.js';
 import { EXTRA_INCOMES_READING_KEY, parseExtraIncomes, writeExtraIncomes } from '../../domain/constants/caixa-extra-incomes.js';
 import { INCOME_RULES_PROMPT } from '../../domain/constants/caixa-income-rules.js';
 import {
@@ -289,7 +290,8 @@ export class OpenRouterCustomerRegistrationClient
       `Documento: ${input.document.originalName || input.document.filename}. Cliente: ${input.clientName}.`,
       'É um comprovante de residência (conta de luz, água, telefone, internet, gás, boleto ou similar).',
       'Leia o endereço do destinatário/titular (normalmente no cabeçalho, perto do nome do cliente; não o da empresa emissora) e a data do documento.',
-      'Responda só JSON com as chaves: "CEP" (8 dígitos), "Endereço" (tipo e nome do logradouro, sem número, com o tipo como está escrito: "TR DAS FLORES" fica "TR DAS FLORES"; TR e TV são travessa), "Número" (só o número, sem zeros à esquerda; "SN" só se estiver escrito S/N ou SN — conta da Enel rural: "Setor SAO JOSE 00167 00167" é logradouro "SETOR SAO JOSE" e número "167"), "Complemento", "Bairro", "Município", "UF do Endereço" (sigla), "Mês do Comprovante de Residência" (MM, do vencimento ou da emissão), "Ano do Comprovante de Residência" (AAAA).',
+      'Responda só JSON com as chaves: "CEP" (8 dígitos), "Endereço" (tipo e nome do logradouro, sem número, com o tipo como está escrito: "TR DAS FLORES" fica "TR DAS FLORES"; TR e TV são travessa), "Número" (só o número, sem zeros à esquerda; "SN" só se estiver escrito S/N ou SN — conta da Enel rural: "Setor SAO JOSE 00167 00167" é logradouro "SETOR SAO JOSE" e número "167"), "Complemento", "Bairro", "Município", "UF do Endereço" (sigla), "Mês do Comprovante de Residência" (MM, do vencimento; se o vencimento for num mês depois do atual, use o da emissão), "Ano do Comprovante de Residência" (AAAA, da mesma data).',
+      `Mês atual: ${currentProofMonth()}.`,
       'Campo que não aparece: string vazia. Não invente.',
       '',
       'Texto do documento:',
@@ -399,7 +401,8 @@ export class OpenRouterCustomerRegistrationClient
       ...INCOME_RULES_PROMPT,
       'Documento de estrangeiro (RNE, CRNM/RNM, carteira de registro nacional migratório): preencha Tipo de Documento de Identificação com CARTEIRA DE IDENTIDADE ESTRANGEIRA e Órgão Emissor com POLÍCIA FEDERAL.',
       'Use comprovante de residência para CEP, logradouro, endereço, número, complemento, bairro, município, UF e mês/ano do comprovante.',
-      'Conta de luz, água, gás, telefone, celular, internet ou TV (Claro, Vivo, TIM, Oi, Enel, Cagece etc.) é comprovante de residência: o endereço do cliente fica no bloco do destinatário, perto do nome dele (não use o endereço da empresa emissora); número SN = sem número (só quando está escrito S/N ou SN; na Enel rural "Setor SAO JOSE 00167 00167" o número é 167, e a linha seguinte é "BAIRRO CIDADE UF"); mês/ano do comprovante = o do vencimento.',
+      'Conta de luz, água, gás, telefone, celular, internet ou TV (Claro, Vivo, TIM, Oi, Enel, Cagece etc.) é comprovante de residência: o endereço do cliente fica no bloco do destinatário, perto do nome dele (não use o endereço da empresa emissora); número SN = sem número (só quando está escrito S/N ou SN; na Enel rural "Setor SAO JOSE 00167 00167" o número é 167, e a linha seguinte é "BAIRRO CIDADE UF"); mês/ano do comprovante = o do vencimento; se o vencimento for num mês depois do atual, use o mês/ano da emissão da conta.',
+      `Mês atual: ${currentProofMonth()}.`,
       'Se o documento for RG, o número principal de identidade geralmente aparece no topo, e órgão/UF podem aparecer como SSP/SP ou IIRGD/SSP.SP.',
       'Filiação no RG: são dois nomes em linhas seguidas abaixo de FILIAÇÃO, sem escrever "pai" e "mãe" — o primeiro é o Nome do Pai e o segundo é o Nome da Mãe (com um nome só, é a mãe). Preencha os dois. A foto do documento pode estar deitada: leia do mesmo jeito.',
       'Datas da CNH: Data de Emissão é o campo DATA EMISSÃO impresso na CNH; Data Fim Validade é o campo VALIDADE; Data da 1ª Habilitação é o campo 1ª HABILITAÇÃO. Nunca use a data em que a CNH digital foi exportada, impressa ou fotografada, nem datas de QR code, assinatura digital ou do nome do arquivo. Na CNH a validade é sempre posterior à emissão; se não conseguir ler uma data com segurança, deixe vazia.',

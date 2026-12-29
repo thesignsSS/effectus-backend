@@ -25,6 +25,7 @@ import {
   isAddressIncomplete,
   parseAddressFromText,
   rankAddressProofs,
+  withoutFutureProofDate,
 } from '../domain/constants/address-from-proof.js';
 import { CepAddressLookup } from '../infra/http/viacep.client.js';
 
@@ -55,14 +56,18 @@ export class GenerateCustomerRegistrationReportUseCase {
       : failure
         ? `Local (a leitura por IA falhou: ${failure.slice(0, 400)})`
         : 'Local';
-    const merged = openRouterData ? this.mergeData(openRouterData, localData) : localData;
+    // Conta que vence num mês que ainda não chegou: vale o mês da emissão (PROP-625).
+    const merged = withoutFutureProofDate(
+      openRouterData ? this.mergeData(openRouterData, localData) : localData,
+      session.documentReadings,
+    );
     // Endereço que só a leitura local achou (ela pega o 1º CEP do texto, às vezes o da empresa) pode ser trocado.
     const weak = new Set(
       ADDRESS_FIELDS.filter((field) => !openRouterData?.[field]?.trim() && localData[field]?.trim()),
     );
     const withAddress = await this.completeAddress(session, merged, weak);
     const withParents = await this.completeParents(session, withAddress.data);
-    const data = this.normalizeData(withParents.data);
+    const data = withoutFutureProofDate(this.normalizeData(withParents.data), session.documentReadings);
 
     return {
       data,
@@ -214,7 +219,7 @@ export class GenerateCustomerRegistrationReportUseCase {
       return undefined;
     }
 
-    const normalized = this.normalizeData(data);
+    const normalized = withoutFutureProofDate(this.normalizeData(data), session.documentReadings);
     const cpf = normalized['CPF do Cliente'];
 
     if (!cpf || cpf === principal.cpf.replace(/\D/g, '') || !normalized['Nome do Cliente Completo']) {
