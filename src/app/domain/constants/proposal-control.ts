@@ -1,5 +1,4 @@
 import type { ProposalStatus } from '../interfaces/proposal-store.interface.js';
-import { PROPOSAL_STATUS_OPTIONS } from '../interfaces/proposal-store.interface.js';
 import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
 import { readExtraIncomes } from './caixa-extra-incomes.js';
 import { parseMoney } from './simulation-values.js';
@@ -10,7 +9,7 @@ import { parseMoney } from './simulation-values.js';
  * escritório digita outro, vale o digitado (apagar volta para o da proposta).
  */
 export type ControlKind = 'clients' | 'used';
-export type ControlCellType = 'text' | 'money' | 'date' | 'yesno' | 'status';
+export type ControlCellType = 'text' | 'money' | 'date' | 'yesno' | 'status' | 'stage';
 export type ControlValue = string | number | boolean | null;
 
 export interface ControlColumn {
@@ -30,12 +29,19 @@ const column = (key: string, label: string, type: ControlCellType, editable = tr
   editable,
 });
 
+/**
+ * Etapa da proposta. O site muda pela rota da própria proposta (que avisa o corretor e
+ * pede o motivo da pendência), por isso não é uma célula digitada do controle.
+ */
+const STAGE_COLUMN = column('etapa', 'Etapa', 'stage', false);
+
 export const CONTROL_COLUMNS: Record<ControlKind, ControlColumn[]> = {
   clients: [
     column('data', 'Chegou em', 'date', false),
     column('corretor', 'Corretor', 'text', false),
     column('nome', 'Nome', 'text', false),
     column('cpf', 'CPF', 'text', false),
+    STAGE_COLUMN,
     column('restricao', 'Restrição', 'text'),
     column('documentacao', 'Documentação', 'text'),
     column('tresAnos', '3 anos', 'yesno'),
@@ -54,7 +60,7 @@ export const CONTROL_COLUMNS: Record<ControlKind, ControlColumn[]> = {
     column('nome', 'Cliente', 'text', false),
     column('corretor', 'Corretor', 'text', false),
     column('cpf', 'CPF', 'text', false),
-    column('situacao', 'Situação', 'text', false),
+    STAGE_COLUMN,
     column('detalhe', 'Detalhe', 'text'),
     column('conformidade', 'Conformidade', 'yesno'),
     column('valorFinanciado', 'Valor do financiamento', 'money'),
@@ -244,13 +250,13 @@ function automaticValues(kind: ControlKind, proposal: ControlProposal, data: Con
     corretor: proposal.brokerName,
     nome: proposal.clientName,
     cpf: proposal.clientCpf.replace(/\D/g, ''),
+    etapa: proposal.status,
   };
 
   if (kind === 'used') {
     const issued = toIsoDate(data.matriculaEmissao);
     return {
       ...base,
-      situacao: PROPOSAL_STATUS_OPTIONS.find((option) => option.value === proposal.status)?.label ?? proposal.status,
       conformidade: CONFORMITY_DONE.includes(proposal.status) ? true : null,
       valorFinanciado: financed,
       // A matrícula vale 30 dias a partir da emissão.

@@ -53,6 +53,14 @@ describe('controle de clientes', () => {
     expect(manual).toEqual([]);
   });
 
+  it('etapa da proposta nas duas abas, sem ser célula digitada', () => {
+    for (const kind of ['clients', 'used'] as const) {
+      expect(buildControlRow(kind, null, proposal({ status: 'itbi' }), TODAY).values.etapa).toBe('itbi');
+      expect(buildControlRow(kind, { id: 'c1', data: { etapa: 'aprovado' } }, proposal({ status: 'itbi' }), TODAY).values.etapa).toBe('itbi');
+    }
+    expect(() => applyControlEdit({}, 'etapa', 'itbi')).toThrow('Coluna inválida');
+  });
+
   it('status na linguagem da planilha', () => {
     const status = (changes: Partial<ControlProposal>) => buildControlRow('clients', null, proposal(changes), TODAY).values.status;
     expect(status({ status: 'pendente' })).toBe('AGUARDANDO DOC');
