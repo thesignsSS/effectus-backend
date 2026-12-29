@@ -151,22 +151,54 @@ function neededMonths(found: Set<number>, today: Date): number[] {
   return windows.reduce((best, window) => (missing(window) < missing(best) ? window : best));
 }
 
-/** Datas (MM/AAAA) escritas num texto: "03/2022", "10/03/2022", "março de 2022". */
-function monthsIn(text: string | undefined): Array<{ index: number; date: string; key: string }> {
-  const value = (text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+const upper = (text: string | undefined) => (text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+
+/** Datas escritas num texto: "03/2022", "10-03-2022", "03/22", "março de 2022", "mar/22". */
+function monthsIn(text: string | undefined): Array<{ index: number; end: number; date: string; key: string }> {
   const names = MONTHS.map((name) => `${name}|${name.slice(0, 3)}`).join('|');
-  const pattern = new RegExp(`(?:(\\d{1,2})/)?\\b(\\d{1,2})/(\\d{4})\\b|\\b(${names})\\.?(?: DE |/| )(\\d{4})\\b`, 'g');
-  return [...value.matchAll(pattern)].flatMap((match) => {
+  const pattern = new RegExp(
+    `(?<![\\d./-])(?:(\\d{1,2})[./-])?(\\d{1,2})[./-](\\d{4}|\\d{2})(?![./-]?\\d)|\\b(${names})\\.?(?: DE | ?[/-] ?| )(\\d{4}|\\d{2})(?!\\d)`,
+    'g',
+  );
+  return [...upper(text).matchAll(pattern)].flatMap((match) => {
     const month = match[4] ? MONTHS.findIndex((name) => name.startsWith(match[4]!.slice(0, 3))) + 1 : Number(match[2]);
-    const date = formatDeclaredStartDate(`${match[1] ? `${match[1]}/` : ''}${month}/${match[3] ?? match[5]}`);
-    return date && month >= 1 && month <= 12 ? [{ index: match.index, date, key: date.slice(3) }] : [];
+    const written = match[3] ?? match[5]!;
+    // "10/02" sozinho é dia e mês, não mês e ano.
+    if (!match[4] && !match[1] && written.length === 2 && Number(written) <= 12) return [];
+    const date = formatDeclaredStartDate(`${match[1] ? `${match[1]}/` : ''}${month}/${written.length === 2 ? `20${written}` : written}`);
+    return date && month >= 1 && month <= 12
+      ? [{ index: match.index, end: match.index + match[0].length, date, key: date.slice(3) }]
+      : [];
   });
 }
 
-/** "é uber desde 03/2022", "começou em março de 2022" → início; outras datas do texto não contam. */
-function startInText(text: string | undefined): string | undefined {
-  const value = (text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-  return monthsIn(text).find(({ index }) => /\b(DESDE|INICI\w*|COMECOU|COMECO)\b[^\d\n]{0,30}$/.test(value.slice(0, index)))?.date;
+/** Data que é de outra coisa, não do começo do trabalho. */
+const OTHER_DATE = /NASC|VALID|VENC|EMISS|EMITID|ADMISS|ADMITID|CARTEIRA|CLT|RESIDEN|ENDERECO|CONTA|EXTRATO|CONTRACHEQUE|CASAD|CASAMENTO/;
+
+/**
+ * Início do trabalho que o corretor escreveu, mesmo chamando a renda de "informal"
+ * (regra do escritório): "desde 03/2022", "começou em março de 2022", "uber, renda
+ * informal, 03/2022" ou a resposta que é só a data. Outras datas do texto não contam.
+ */
+function startInText(text: string | undefined, today: Date): string | undefined {
+  const value = upper(text);
+  // Aplicativo não existia antes de 2009, e o início não pode ser no futuro.
+  const found = monthsIn(text).filter(({ date }) => {
+    const [, month, year] = date.split('/').map(Number) as [number, number, number];
+    return year >= 2009 && new Date(year, month - 1, 1) <= today;
+  });
+  const lineOf = (index: number) => value.slice(value.lastIndexOf('\n', index - 1) + 1, index);
+
+  const said = found.find(({ index }) => /\b(DESDE|INICI\w*|COMECOU|COMECO|A PARTIR)\b[^\d\n]{0,30}$/.test(lineOf(index)) && !OTHER_DATE.test(lineOf(index).slice(-30)));
+  if (said) return said.date;
+
+  return found.find(({ index, end }) => {
+    const before = lineOf(index);
+    const rest = value.slice(end).split('\n')[0]!;
+    const alone = !rest.replace(/[\s.,;!]/g, '') && (!before.trim() || /^RESPOSTA DO CORRETOR:\s*$/.test(before));
+    const only = monthsIn(before + value.slice(index, end) + rest).length === 1;
+    return alone || (only && /\b(INFORMAL|UBER|99|IFOOD|APLICATIVO|APP|MOTORISTA)\b/.test(before) && !OTHER_DATE.test(before));
+  })?.date;
 }
 
 export interface AppDriverContext {
@@ -210,7 +242,7 @@ export function applyAppDriverIncome<T extends Data>(data: T, context: AppDriver
   const keepsInformal = !isDriverActivity && (!saidDriver || otherWork === activity);
   const start =
     (keepsInformal ? '' : formatDeclaredStartDate(context.declaredStart) || formatDeclaredStartDate(data['Data de Início da Renda Informal'])) ||
-    startInText(context.additionalInfo);
+    startInText(context.additionalInfo, context.today ?? new Date());
   const tracedDates = new Set(monthsIn(context.additionalInfo).map(({ key }) => key));
 
   const who = context.who ?? 'do cliente';
