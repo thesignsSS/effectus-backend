@@ -233,7 +233,22 @@ describe('regras do escritório', () => {
     expect(result['CPF/CNPJ da Fonte Pagadora']).toBe('');
     expect(result['Nome da Fonte Pagadora']).toBe('');
     expect(result['Ocupação']).toBe('DO LAR');
-    expect(findMissingCaixaFields(result)).toEqual([]);
+    expect(findMissingCaixaFields(applyCaixaDefaults(result, {}))).toEqual([]);
+  });
+
+  it('agência lida dos documentos não vale: fica a do escritório; a trocada à mão continua (PROP-622)', () => {
+    const agency = {
+      'Agência de Relacionamento UF': 'SP',
+      'Agência de Relacionamento Município': 'SAO PAULO',
+      'Código e Nome da Agência': '4581 - PAPICU, CE',
+    };
+    const read = applyCaixaDefaults(applyCaixaExtractionRules(agency, { hasCivilCertificate: false }), {});
+    expect(read['Agência de Relacionamento UF']).toBe('CE');
+    expect(read['Agência de Relacionamento Município']).toBe('FORTALEZA');
+    expect(read['Código e Nome da Agência']).toBe('4551');
+
+    // Salvar na tela só passa por applyCaixaDefaults.
+    expect(applyCaixaDefaults(agency, {})).toMatchObject(agency);
   });
 
   it('agência padrão 4551 / FORTALEZA / CE quando o servidor não define outra', () => {

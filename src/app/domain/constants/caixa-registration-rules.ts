@@ -343,6 +343,12 @@ export function applyCaixaExtractionRules(
   result['Grau de Instrução'] = CAIXA_OPTION.education;
   result['Ocupação do Imóvel'] = CAIXA_OPTION.propertyOccupancyOther;
 
+  // A agência é sempre a do escritório (applyCaixaDefaults preenche): a lida de uma ficha
+  // anexada pode vir errada (PROP-622: "4581" no lugar de "4551"). Trocar, só à mão na tela.
+  result['Agência de Relacionamento UF'] = '';
+  result['Agência de Relacionamento Município'] = '';
+  result['Código e Nome da Agência'] = '';
+
   // Cargo fora da lista da Caixa (ex.: "SERVICOS GERAIS"): usa a opção mais próxima.
   // Em "Ocupação" só pela tabela de cargos (a lista dela também tem DO LAR, ESTUDANTE...).
   if (isFilled(result['Ocupação da Renda Formal'])) {
