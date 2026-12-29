@@ -47,6 +47,19 @@ describe('arrangeRegistrationPeople', () => {
     expect(second?.data['Característica da Renda']).toBe('SEM RENDA');
   });
 
+  it('cônjuge sem renda: ocupação DO LAR; profissão lida, com renda ou não casado não muda (PROP-619)', () => {
+    const occupation = (client: object, other: object) => {
+      const { second } = arrangeRegistrationPeople({ ...maria, ...client }, { ...joao, 'Renda Bruta': '', ...other });
+      return [second?.data['Tipo de Ocupação'], second?.data['Ocupação']];
+    };
+    expect(occupation({}, {})).toEqual(['FORMAL', 'DO LAR']);
+    expect(occupation({}, { 'Tipo de Ocupação': 'INFORMAL', 'Ocupação': 'dona de casa' })).toEqual(['FORMAL', 'DO LAR']);
+    expect(occupation({}, { 'Tipo de Ocupação': 'FORMAL', 'Ocupação': 'PROFESSOR' })).toEqual(['FORMAL', 'PROFESSOR']);
+    expect(occupation({}, { 'Renda Bruta': '900,00' })).toEqual([undefined, undefined]);
+    const single = { 'Estado Civil': 'SOLTEIRO (A)' };
+    expect(occupation(single, single)).toEqual([undefined, undefined]);
+  });
+
   it('não casados: segundo proponente', () => {
     const { second } = arrangeRegistrationPeople(
       { ...maria, 'Estado Civil': 'SOLTEIRO (A)' },
