@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyIncomeTaxProofDate,
   findIncomeIssues,
   INCOME_RULES_PROMPT,
   proofDateProblem,
@@ -48,6 +49,31 @@ describe('regras de renda da Caixa', () => {
         today,
       ),
     ).toEqual([]);
+  });
+
+  it('declaração de IR: a data vira o mês do cadastro e a entrega atrasada vira alerta (PROP-621)', () => {
+    const ir = {
+      'Renda Bruta': '5000,00',
+      'Renda Líquida': '5000,00',
+      'Documento de Comprovante de Renda': 'DECLARAÇÃO DE IMPOSTO DE RENDA',
+      'Data do Comprovante de Renda': '07/2026',
+    };
+    const second = Object.fromEntries(Object.entries(ir).map(([field, value]) => [`${field} (2ª renda)`, value]));
+
+    const late = applyIncomeTaxProofDate({ ...ir, ...second } as never, today);
+    expect(late['Data do Comprovante de Renda']).toBe('12/2026');
+    expect(late['Data do Comprovante de Renda (2ª renda)' as never]).toBe('12/2026');
+    // As duas rendas são da mesma declaração: um alerta só.
+    expect(findIncomeIssues(late, today).filter((issue) => /Declaração|Data do/.test(issue))).toEqual([
+      expect.stringMatching(/^Renda: Declaração de imposto de renda entregue em 07\/2026/),
+    ]);
+
+    const amended = applyIncomeTaxProofDate({ ...ir, 'Alertas da Renda': 'veio retificadora sem a original' }, today);
+    expect(amended['Alertas da Renda']).toBe('veio retificadora sem a original');
+    expect(applyIncomeTaxProofDate({ ...ir, 'Data do Comprovante de Renda': '05/2026' }, today)['Alertas da Renda']).toBeUndefined();
+
+    const payslip = { ...ir, 'Documento de Comprovante de Renda': 'CONTRACHEQUE/HOLLERITH' };
+    expect(applyIncomeTaxProofDate(payslip, today)['Data do Comprovante de Renda']).toBe('07/2026');
   });
 
   it('pede comprovante atual quando o de renda está vencido', () => {

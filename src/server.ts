@@ -51,6 +51,7 @@ import { BaileysClient } from './app/infra/whatsapp/baileys.client.js';
 import { DocumentProcessingQueueService } from './app/services/document-processing-queue.service.js';
 import { lookupViaCep } from './app/infra/http/viacep.client.js';
 import { checkRegistrationCep } from './app/infra/http/correios-cep.js';
+import { findCompanyOpening } from './app/infra/http/company-opening.client.js';
 import { EffectusAssistantService } from './app/services/effectus-assistant.service.js';
 import { BankStatementAverageService } from './app/services/bank-statement-average.service.js';
 import { OpenRouterBankStatementReader } from './app/infra/llm/openrouter-bank-statement.reader.js';
@@ -251,6 +252,7 @@ export function buildApp(): WhatsAppController {
       },
       logger,
     ),
+    findCompanyOpening,
   );
   // Agência respondeu "Desbloquear cadastro" dizendo que desbloqueou: volta para Em análise e tenta de novo.
   proposalEmailReplySyncService.setReplyListener((reply) => caixaRegistrationService.handleAgencyReply(reply));
