@@ -29,6 +29,8 @@ export type Cenario =
   | 'ja_cadastrado_renda_ativa'
   /** Cadastro antigo sem "tipo de logradouro": a Caixa não deixa avançar da parte 1 sem ele. */
   | 'ja_cadastrado_sem_tipo_logradouro'
+  /** Comprovante do mês atual, rua preenchida e tipo de logradouro vazio: a Caixa não avança sem ele. */
+  | 'ja_cadastrado_recente_sem_tipo_logradouro'
   /** CEP geral da cidade (PROP-600): a Caixa não traz a rua nem o tipo de logradouro e exige o tipo. */
   | 'cep_geral_cidade'
   /** PROP-614: o SICLI recusa o vínculo com o cônjuge até o cadastro ser concluído como solteiro. */
@@ -374,6 +376,13 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
 
         if (cenario === 'cep_geral_cidade') {
           return html(parte1(false, 'nao').replace('<form', '<script>window.exigeTipoLog = true;</script><form'));
+        }
+        if (cenario === 'ja_cadastrado_recente_sem_tipo_logradouro') {
+          return html(
+            parte1(true, 'nao', [MES_ATUAL, ANO_ATUAL])
+              .replace('<form', '<script>window.exigeTipoLog = true;</script><form')
+              .replace('id="logradouro"', 'id="logradouro" value="DAS FLORES"'),
+          );
         }
         if (cenario === 'ja_cadastrado_sem_tipo_logradouro') {
           return html(parte1(true, 'nao', ['11', '2026']).replace('<form', '<script>window.exigeTipoLog = true;</script><form'));
