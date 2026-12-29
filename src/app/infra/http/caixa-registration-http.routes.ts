@@ -26,6 +26,7 @@ import type { ItbiService } from '../../services/itbi.service.js';
 import type { IncidentsHttpRoutes } from './incidents-http.routes.js';
 import type { LaudoConsultationHttpRoutes } from './laudo-consultation-http.routes.js';
 import type { MarketingHttpRoutes } from './marketing-http.routes.js';
+import type { ProposalControlHttpRoutes } from './proposal-control-http.routes.js';
 import type { NormativosHttpRoutes } from './normativos-http.routes.js';
 import type { OfficeStats } from '../supabase/supabase-office-stats.store.js';
 import { assertBodyIdentity, IdentityMismatchError } from './caller-identity.js';
@@ -80,6 +81,8 @@ export class CaixaRegistrationHttpRoutes {
 
   private marketing?: MarketingHttpRoutes;
 
+  private proposalControl?: ProposalControlHttpRoutes;
+
   private normativos?: NormativosHttpRoutes;
 
   private incidents?: IncidentsHttpRoutes;
@@ -97,6 +100,11 @@ export class CaixaRegistrationHttpRoutes {
   /** Marketing (imóveis para anúncios): mesma chave do site destas rotas. */
   setMarketing(routes: MarketingHttpRoutes): void {
     this.marketing = routes;
+  }
+
+  /** Controle de clientes e de usados (só admin): mesma chave do site destas rotas. */
+  setProposalControl(routes: ProposalControlHttpRoutes): void {
+    this.proposalControl = routes;
   }
 
   /** Consulta de laudo no SIOPI: mesmas chaves (robô e site) destas rotas. */
@@ -159,6 +167,16 @@ export class CaixaRegistrationHttpRoutes {
       }
 
       await this.normativos.handle(request, requestUrl, response);
+      return true;
+    }
+
+    if (this.proposalControl?.isSiteRoute(pathname)) {
+      if (!isSiteAuthorized()) {
+        sendJson(response, 401, { ok: false, error: 'Não autorizado' });
+        return true;
+      }
+
+      await this.proposalControl.handle(request, requestUrl, response);
       return true;
     }
 

@@ -223,6 +223,24 @@ export class NotificationService {
     ]);
   }
 
+  async notifyBrokerAboutMatricula(input: {
+    proposalId: string;
+    proposalCode: string;
+    brokerUserId: string;
+    message: string;
+  }): Promise<NotificationItem[]> {
+    return this.store.createMany([
+      {
+        userId: input.brokerUserId,
+        proposalId: input.proposalId,
+        // Tipo já aceito pela tabela de avisos (sem migration).
+        type: 'caixa_registration_attention',
+        title: `Atualize a matrícula da proposta ${input.proposalCode}`,
+        message: input.message,
+      },
+    ]);
+  }
+
   async notifyAdminsAboutCaixaRegistration(input: {
     proposalId: string;
     type: 'caixa_registration_completed' | 'caixa_registration_attention';
