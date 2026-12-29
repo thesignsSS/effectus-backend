@@ -1,3 +1,4 @@
+import { expiredCnhDate } from '../../src/app/domain/constants/caixa-registration-rules.js';
 import { describe, expect, it } from 'vitest';
 import {
   findDocumentIssues,
@@ -197,6 +198,20 @@ describe('documento pela metade ou ilegível (PROP-618)', () => {
     const issues = incompleteDocumentIssues(['CEP', 'Mês do Comprovante de Residência', 'Renda Bruta', 'Data de Admissão (2ª renda)'], all, 'de JOAO TESTE');
     expect(issues[0]).toMatch(/^Comprovante de endereço de JOAO TESTE: .*Falta: CEP, mês da conta\./);
     expect(issues[1]).toMatch(/^Contracheque de JOAO TESTE: .*Falta: renda bruta, data de admissão \(2ª renda\)\./);
+  });
+
+  it('CNH vencida: pede uma válida ou o RG, no lugar da foto melhor (PROP-618 e 619)', () => {
+    expect(
+      incompleteDocumentIssues(['Número da Carteira Nacional de Habilitação', 'Naturalidade Município'], { ...all, expiredCnh: '15/10/2016' }, 'de JOAO TESTE'),
+    ).toEqual([
+      'CNH de JOAO TESTE: venceu em 15/10/2016. Mande a CNH válida ou o RG (frente e verso), inteiro e legível.',
+      expect.stringMatching(/^Cidade de nascimento de JOAO TESTE/),
+    ]);
+    const cnh = { 'Tipo de Documento de Identificação': 'CNH - CARTEIRA NACIONAL DE HABILITAÇÃO', 'Data Fim Validade': '15/10/2026' };
+    expect(expiredCnhDate(cnh, new Date(2026, 9, 15, 18))).toBeUndefined();
+    expect(expiredCnhDate(cnh, new Date(2026, 9, 16, 1))).toBe('15/10/2026');
+    expect(expiredCnhDate({ ...cnh, 'Tipo de Documento de Identificação': 'RG - REGISTRO GERAL' }, new Date(2030, 0, 1))).toBeUndefined();
+    expect(expiredCnhDate({ ...cnh, 'Data Fim Validade': '' })).toBeUndefined();
   });
 
   it('documento que nem está anexado não é pedido duas vezes; nada faltando, nada a pedir', () => {
