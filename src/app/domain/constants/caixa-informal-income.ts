@@ -28,6 +28,8 @@ export interface DeclaredInformalIncome {
   startDate?: string;
   /** Texto livre do corretor, onde costuma vir a função do cliente. */
   additionalInfo?: string;
+  /** Há contracheque nos anexos (mesmo pela metade): a fonte pagadora lida é de verdade. */
+  payslipAttached?: boolean;
 }
 
 const plain = (text: string) =>
@@ -188,9 +190,14 @@ export function applyInformalIncomeRules(
   const income = formatDeclaredIncome(declared.income);
   const startDate = formatDeclaredStartDate(declared.startDate);
   // Renda formal: veio de um comprovante (contracheque, extrato...) ou tem fonte pagadora.
+  // Só a fonte, sem comprovante nem valor, é quem mandou um Pix no extrato (PROP-618).
   const hasFormal =
     filled(result['Documento de Comprovante de Renda']) ||
-    filled(result['CPF/CNPJ da Fonte Pagadora']) ||
+    (filled(result['CPF/CNPJ da Fonte Pagadora']) &&
+      (Boolean(declared.payslipAttached) ||
+        filled(result['Renda Bruta']) ||
+        filled(result['Renda Líquida']) ||
+        filled(result['Data de Admissão']))) ||
     readExtraIncomes(result).length > 0;
   const isInformal =
     filled(result['Atividade da Renda Informal']) ||
