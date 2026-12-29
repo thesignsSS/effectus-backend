@@ -650,6 +650,12 @@ export function arrangeRegistrationPeople(
     second['Característica da Renda'] = 'SEM RENDA';
   }
 
+  // Cônjuge sem renda e sem profissão lida: DO LAR, que está na lista FORMAL da Caixa (PROP-619).
+  if (spouses && isWithoutIncome(second) && /^(DO LAR|DONA DE CASA)?$/i.test((second['Ocupação'] ?? '').trim())) {
+    second['Tipo de Ocupação'] = 'FORMAL';
+    second['Ocupação'] = CAIXA_OPTION.withoutIncomeOccupation;
+  }
+
   return { principal, second: { role: spouses ? 'conjuge' : 'segundo_proponente', data: second } };
 }
 
