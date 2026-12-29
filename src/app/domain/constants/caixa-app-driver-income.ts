@@ -296,9 +296,10 @@ export function applyAppDriverIncome<T extends Data>(data: T, context: AppDriver
       income['Data do Comprovante de Renda'] = '';
     } else {
       const four = window.map((month) => byMonth.get(month)!);
+      // Corta na 2ª casa: a renda nunca vai maior que a média de verdade (4798,615 → 4798,61).
       const average = (pick: (item: AppStatement) => number | undefined) =>
         four.every((item) => pick(item) !== undefined)
-          ? money(Math.round(four.reduce((sum, item) => sum + pick(item)!, 0) / STATEMENTS_NEEDED))
+          ? money(Math.floor(four.reduce((sum, item) => sum + pick(item)!, 0) / STATEMENTS_NEEDED))
           : undefined;
       const newest = window.at(-1)!;
       income['Renda Bruta'] = average((item) => item.grossCents) ?? read?.['Renda Bruta'] ?? '';
