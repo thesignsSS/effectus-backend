@@ -79,6 +79,8 @@ import { env } from './config/env.js';
 import { CallerIdentityService, onBodyMismatch, supabaseTokenVerifier } from './app/infra/http/caller-identity.js';
 import { SecurityWatchService } from './app/services/security-watch.service.js';
 import { RateLimiter } from './app/infra/http/http-protection.js';
+import { ShortcutInboxHttpRoutes } from './app/infra/http/shortcut-inbox-http.routes.js';
+import { ShortcutInboxService } from './app/services/shortcut-inbox.service.js';
 
 export function buildApp(): WhatsAppController {
   const logger = new ConsoleLogger();
@@ -489,6 +491,11 @@ export function buildApp(): WhatsAppController {
   );
   formSubmissionServer.setSecurityWatch(securityWatch);
   formSubmissionServer.setRateLimiter(rateLimiter);
+  if (env.supabaseServiceRoleKey) {
+    const shortcutInbox = new ShortcutInboxService(env.supabaseServiceRoleKey);
+    shortcutInbox.start();
+    formSubmissionServer.setShortcutInbox(new ShortcutInboxHttpRoutes(shortcutInbox, profileStore, logger));
+  }
   formSubmissionServer.start();
   const remittanceSessionService = new RemittanceSessionService();
   const processIncomingDocument = new ProcessIncomingDocumentUseCase(

@@ -53,6 +53,7 @@ import {
   getFileExtension,
   isValidExtension,
 } from '../../utils/file-validator.js';
+import type { ShortcutInboxHttpRoutes } from './shortcut-inbox-http.routes.js';
 import {
   assertBodyIdentity,
   type CallerIdentityService,
@@ -130,6 +131,13 @@ export class FormSubmissionHttpServer {
   /** Fase D: limite de chamadas por endereço. */
   setRateLimiter(limiter: RateLimiter) {
     this.rateLimiter = limiter;
+  }
+
+  private shortcutInbox: ShortcutInboxHttpRoutes | null = null;
+
+  /** Documentos que chegam pelo Atalho do iPhone. */
+  setShortcutInbox(routes: ShortcutInboxHttpRoutes) {
+    this.shortcutInbox = routes;
   }
 
   setSecurityWatch(watch: Pick<SecurityWatchService, 'onBadKey' | 'onDocumentAccess'>) {
@@ -226,6 +234,19 @@ export class FormSubmissionHttpServer {
       this.caixaRegistrationRoutes &&
       (await this.caixaRegistrationRoutes.handle(request, requestUrl, response, () =>
         this.isAuthorized(request),
+      ))
+    ) {
+      return;
+    }
+
+    if (
+      this.shortcutInbox &&
+      (await this.shortcutInbox.handle(
+        request,
+        requestUrl,
+        response,
+        () => this.isAuthorized(request),
+        () => this.rateLimiter?.fail(ip),
       ))
     ) {
       return;
