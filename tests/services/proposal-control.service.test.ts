@@ -8,7 +8,7 @@ const ADMIN = { id: 'a1', name: 'Admin Teste' };
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 const proposal = (id: string, cpf: string, changes: Partial<ControlProposal> = {}): ControlProposal => ({
-  id, code: `PROP-${id}`, status: 'engenharia', brokerUserId: 'b1', brokerName: 'CORRETOR TESTE', clientName: `CLIENTE ${id}`,
+  id, code: `PROP-${id}`, status: 'conformidade', brokerUserId: 'b1', brokerName: 'CORRETOR TESTE', clientName: `CLIENTE ${id}`,
   clientCpf: cpf, propertyType: 'Usado', propertyCity: 'Fortaleza', createdAt: '2026-12-10T12:00:00Z', comments: [], registration: null, ...changes,
 });
 
@@ -93,6 +93,16 @@ describe('controle de clientes e de usados', () => {
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ brokerUserId: 'b1', message: expect.stringContaining('03/01/2027') }));
     expect(audit).toHaveBeenCalledTimes(1);
+  });
+
+  it('usado que sai das etapas some da lista e volta com os dados guardados', async () => {
+    const item = proposal('1', '11144477735');
+    const { service } = build([item]);
+    await service.edit('used', { proposalId: '1' }, 'observacao', 'falta o laudo', ADMIN);
+    item.status = 'renda_validada';
+    expect(await service.list('used', '')).toHaveLength(0);
+    item.status = 'validacao_renda';
+    expect((await service.list('used', ''))[0]!.values.observacao).toBe('falta o laudo');
   });
 
   it('vencida: só pelo botão', async () => {

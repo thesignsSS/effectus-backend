@@ -225,21 +225,21 @@ const CONFORMITY_DONE: ProposalStatus[] = [
 
 /** Situações em que a proposta de usado entra sozinha no controle de usados. */
 export const USED_STATUSES: ProposalStatus[] = [
-  'engenharia',
+  'validacao_renda',
   'formularios',
   'aguardando_reserva',
   'conformidade',
   'agendamento_agencia',
   'itbi',
   'assinatura_contrato',
-  'registro',
 ];
 
 export const isUsedProperty = (type: string) => /USADO/.test(plain(type));
 
 export function belongsToUsed(proposal: ControlProposal, data: ControlData): boolean {
-  if (typeof data.usados === 'boolean') return data.usados;
-  return isUsedProperty(proposal.propertyType) && USED_STATUSES.includes(proposal.status);
+  // Fora destas etapas a linha some da lista, também a importada; os dados ficam guardados e ela volta com a etapa.
+  if (!USED_STATUSES.includes(proposal.status)) return false;
+  return typeof data.usados === 'boolean' ? data.usados : isUsedProperty(proposal.propertyType);
 }
 
 function automaticValues(kind: ControlKind, proposal: ControlProposal, data: ControlData, today: string): ControlData {
