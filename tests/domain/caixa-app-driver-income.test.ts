@@ -46,13 +46,20 @@ describe('motorista de aplicativo (PROP-622)', () => {
     expect(data).toMatchObject({
       'Tipo de Ocupação': 'FORMAL',
       'Renda Bruta': '2000,00',
-      'Renda Líquida': '1450,01',
+      'Renda Líquida': '1450,00',
       'Data do Comprovante de Renda': '11/2026',
       'Documento de Comprovante de Renda': 'HISTORICO DE CONTRACHEQUE',
       'Data de Admissão': '01/03/2022',
       'Atividade da Renda Informal': '',
       'Renda Informal Líquida Mensal': '',
     });
+  });
+
+  it('média com três casas: corta, não arredonda para cima', () => {
+    const documents = [statement('Agosto', '1.000,00', '800,00'), statement('Setembro', '1.000,00', '800,00'), statement('Outubro', '1.000,00', '800,00'), statement('Novembro', '1.000,46', '800,47')];
+    const { data } = applyAppDriverIncome(read, { documents, declaredStart: '03/2022', today });
+    // 4000,46 ÷ 4 = 1000,115 e 3200,47 ÷ 4 = 800,1175
+    expect(data).toMatchObject({ 'Renda Bruta': '1000,11', 'Renda Líquida': '800,11' });
   });
 
   it('falta agosto e o início: pede o mês certo, não usa a média de 3 nem a admissão de outro emprego', () => {
