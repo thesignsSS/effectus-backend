@@ -72,6 +72,7 @@ export function onBodyMismatch(listener: typeof bodyMismatchListener) {
  * Rotas que não vêm do site e por isso não levam token de usuário:
  * - robô CAIXA Aqui: POST em /api/caixa-robot/* (menos live/input, que é do site);
  * - agentes de triagem e de segurança: /api/incident-agent/*;
+ * - Atalho do iPhone: POST em /api/atalho/documentos (chave do corretor);
  * - /api/elias (teste de vida).
  * Fora de /api/ (GET /, varreduras) segue o tratamento normal.
  */
@@ -79,6 +80,7 @@ export function requiresUserToken(method: string | undefined, pathname: string):
   if (!pathname.startsWith('/api/')) return false;
   if (pathname === '/api/elias') return false;
   if (pathname.startsWith('/api/incident-agent/')) return false;
+  if (method === 'POST' && pathname === '/api/atalho/documentos') return false;
   if (method === 'POST' && pathname.startsWith('/api/caixa-robot/') && pathname !== '/api/caixa-robot/live/input') {
     return false;
   }

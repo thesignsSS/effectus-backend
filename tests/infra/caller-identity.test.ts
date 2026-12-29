@@ -144,6 +144,11 @@ describe('routeKey', () => {
 describe('requiresUserToken (fase C)', () => {
   it('rotas do site exigem token', () => {
     expect(requiresUserToken('GET', '/api/notifications')).toBe(true);
+    // Atalho do iPhone: só a entrega dispensa o token; ver e apagar exigem.
+    expect(requiresUserToken('POST', '/api/atalho/documentos')).toBe(false);
+    expect(requiresUserToken('GET', '/api/atalho/documentos')).toBe(true);
+    expect(requiresUserToken('DELETE', '/api/atalho/documentos')).toBe(true);
+    expect(requiresUserToken('GET', '/api/atalho/chave')).toBe(true);
     expect(requiresUserToken('GET', '/api/invitations/pending-summary')).toBe(true);
     expect(requiresUserToken('GET', '/api/proposals/abc/documents/def/view')).toBe(true);
     expect(requiresUserToken('POST', '/api/assistant/chat')).toBe(true);
