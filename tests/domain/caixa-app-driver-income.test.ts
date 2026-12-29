@@ -91,6 +91,40 @@ describe('motorista de aplicativo (PROP-622)', () => {
     expect(start('uber, nascido em 10/03/1990')).toBe('');
   });
 
+  it('data que o corretor deu para a "renda informal" vale como início no aplicativo', () => {
+    const start = (additionalInfo: string, change = {}, declaredStart?: string) => {
+      const { data } = applyAppDriverIncome({ ...read, ...change }, { documents: four, additionalInfo, declaredStart, today });
+      expect(data).toMatchObject({ 'Tipo de Ocupação': 'FORMAL', 'Data de Início da Renda Informal': '', 'Renda Informal Líquida Mensal': '' });
+      return data['Data de Admissão'];
+    };
+    expect(start(uber, {}, '02/2023')).toBe('01/02/2023');
+    expect(start(uber, { 'Data de Início da Renda Informal': '10/02/2023' })).toBe('10/02/2023');
+    for (const text of [
+      'uber, renda informal desde 02/2023',
+      'uber, início da renda informal: 02/2023',
+      'uber, renda informal desde fev/23',
+      'uber informal desde 02/23',
+      'uber informal a partir de fevereiro de 2023',
+      'uber, renda informal de 2.800, 02/2023',
+      'ele é uber\nResposta do corretor: 02/2023',
+    ]) {
+      expect(start(text), text).toBe('01/02/2023');
+    }
+    for (const text of ['uber informal desde 10-02-2023', 'uber informal desde 10.02.2023', 'uber, renda informal 2800 data 10/02/2023']) {
+      expect(start(text), text).toBe('10/02/2023');
+    }
+    for (const text of [
+      'uber, extratos de 08/2026 a 11/2026',
+      'uber, cnh vence 10/02/2024',
+      'uber, admitido na empresa em 10/02/2023',
+      'uber informal desde 10/02',
+      'uber desde 02/2027',
+      'uber, cpf 529.982.247-25',
+    ]) {
+      expect(start(text), text).toBe('');
+    }
+  });
+
   it('emprego com contracheque continua principal e o aplicativo vira 2ª renda', () => {
     const job = { ...client, 'CPF/CNPJ da Fonte Pagadora': '11222333000181', 'Nome da Fonte Pagadora': 'EMPRESA TESTE LTDA', 'Renda Bruta': '2500,00', 'Data de Admissão': '25/07/2020', 'Ocupação': 'GERENTE' };
     const { data } = applyAppDriverIncome(job, { documents: four, additionalInfo: uber, declaredStart: '03/2022', today });
