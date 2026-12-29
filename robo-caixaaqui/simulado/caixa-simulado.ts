@@ -25,6 +25,10 @@ export type Cenario =
   | 'ja_cadastrado_antigo'
   /** Residência antiga e renda INFORMAL já cadastrada (PROP-598): fica como está. */
   | 'ja_cadastrado_informal'
+  /** Como a tela real (PROP-622): a renda informal antiga fica numa parte depois da formal. */
+  | 'ja_cadastrado_informal_separada'
+  /** O mesmo, com comprovante de residência do mês atual (menos de 60 dias). */
+  | 'ja_cadastrado_informal_separada_recente'
   /** Como a tela real da PROP-598: a renda ativa (informal) não aparece na parte da Renda Formal. */
   | 'ja_cadastrado_renda_ativa'
   /** Cadastro antigo sem "tipo de logradouro": a Caixa não deixa avançar da parte 1 sem ele. */
@@ -308,6 +312,38 @@ function parte2(existente = '', informalExistente = ''): string {
   </script>`);
 }
 
+const SETA = `<a href="#" onclick="document.forms[0].submit(); return false;"><img alt="" src="${BASE}/img/seta_direita.png" width="20" height="30"></a>`;
+const CONCLUIR = '<input type="submit" value="Concluir Cadastro">';
+const ENTRE_INFORMAL = /<table>\s*<tr><th class="titulo" colspan="2">Renda Informal<[\s\S]*?<input type="hidden" name="rendasSalvas"/;
+const DEPOIS_DAS_RENDAS = /<h2>Cadastro de Clientes<\/h2>[\s\S]*?(?=<input type="submit" value="Concluir)/;
+
+/** Só a Renda Formal, com a seta para a parte da informal. */
+function parteFormal(existente = ''): string {
+  return parte2(existente)
+    .replace(ENTRE_INFORMAL, '<input type="hidden" name="rendasSalvas"')
+    .replace(DEPOIS_DAS_RENDAS, '')
+    .replace(CONCLUIR, SETA)
+    .replace(`action="${BASE}/concluir"`, `action="${BASE}/cadastro_cliente_informal"`);
+}
+
+/** Última parte: dependentes, despesas e agência. */
+function parteFinal(): string {
+  return parte2().replace(/<table>\s*<tr><th class="titulo" colspan="4">Renda Formal[\s\S]*?(?=<h2>Cadastro de Clientes<\/h2>)/, '');
+}
+
+/** Parte da renda informal separada, como na tela real; a última parte (dependentes e agência) vem depois. */
+function parteInformal(existente: string): string {
+  return pagina(`<h1>Cadastro de Clientes</h1>
+  <form method="get" action="${BASE}/cadastro_cliente_final"><table>
+    <tr><th class="titulo" colspan="2">Renda Informal</th></tr>
+    <tr><td>Nome da Atividade</td><td><select name="atividade">${opcoes(['ACOUGUEIRO', 'VENDEDOR AUTONOMO'])}</select></td></tr>
+    <tr><td>Data de Início</td><td><input name="inicio"></td></tr>
+    <tr><td>Renda Líquida Mensal</td><td><input name="rendaInformal"></td></tr>
+  </table>
+  <table id="informal_topo"><tr><td class="header">Lista de Rendas Informais</td></tr></table>${existente}
+  ${SETA}</form>`);
+}
+
 /** Intercepta o endereço do CAIXA Aqui e responde com as telas simuladas. */
 export async function instalarCaixaSimulado(context: BrowserContext, cenario: Cenario): Promise<Registro> {
   const registro: Registro = { concluido: false, rendaSalva: false, campos: {} };
@@ -366,11 +402,11 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte1(true).replace('<form', `${aviso}<form`));
         }
 
-        if (cenario === 'ja_cadastrado_recente') {
+        if (cenario === 'ja_cadastrado_recente' || cenario === 'ja_cadastrado_informal_separada_recente') {
           return html(parte1(true, 'nao', [MES_ATUAL, ANO_ATUAL]));
         }
 
-        if (cenario === 'ja_cadastrado_renda_recente' || cenario === 'ja_cadastrado_antigo' || cenario === 'ja_cadastrado_informal' || cenario === 'ja_cadastrado_renda_ativa') {
+        if (cenario === 'ja_cadastrado_renda_recente' || cenario === 'ja_cadastrado_antigo' || cenario === 'ja_cadastrado_informal' || cenario === 'ja_cadastrado_informal_separada' || cenario === 'ja_cadastrado_renda_ativa') {
           return html(parte1(true, 'nao', ['01', '2025']));
         }
 
@@ -413,6 +449,10 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
           return html(parte2(rendaExistente('6/2026')));
         }
 
+        if (cenario.startsWith('ja_cadastrado_informal_separada')) {
+          return html(parteFormal(rendaExistente('6/2026')));
+        }
+
         if (cenario === 'ja_cadastrado_renda_ativa') {
           return html(parte2().replace('<form', '<script>window.rendaAtiva = true;</script><form'));
         }
@@ -424,9 +464,20 @@ export async function instalarCaixaSimulado(context: BrowserContext, cenario: Ce
         return html(parte2());
       case '/remove_renda_informal':
         registro.campos.informalRemovida = String(Number(registro.campos.informalRemovida ?? 0) + 1);
+        if (cenario.startsWith('ja_cadastrado_informal_separada')) {
+          return html(parteInformal(''));
+        }
         return html(parte2());
+      case '/cadastro_cliente_informal':
+        Object.assign(registro.campos, Object.fromEntries(url.searchParams));
+        return html(parteInformal(rendaInformalExistente));
+      case '/cadastro_cliente_final':
+        return html(parteFinal());
       case '/remove_renda_formal':
         registro.campos.rendaRemovida = String(Number(registro.campos.rendaRemovida ?? 0) + 1);
+        if (cenario.startsWith('ja_cadastrado_informal_separada')) {
+          return html(parteFormal());
+        }
         return html(parte2());
       case '/concluir':
         if (cenario === 'vinculo_conjuge') {

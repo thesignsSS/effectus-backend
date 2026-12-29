@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import {
   countFormalIncomes,
+  describeInformalIncomes,
   extraIncomeNumbers,
   findProofMonths,
   incomeSourcesIn,
@@ -354,6 +355,36 @@ assert.equal(informalJa.registro.campos.rendaRemovida, '1', 'renda formal antiga
 assert.equal(informalJa.registro.campos.mesComp, '11', 'endereço atualizado');
 assert.ok(!informalJa.registro.campos.rendaInformal, 'renda informal da proposta não foi digitada');
 assert.match(informalJa.resultado.message, /o cadastro ficou com a renda informal que já estava cadastrada no CAIXA Aqui/);
+
+// PROP-622: a proposta só tem renda formal e a Caixa ficou com uma informal antiga, numa parte
+// depois da formal (como na tela real). Cadastro com mais de 60 dias: troca a formal, exclui a
+// informal, diz qual era e conclui.
+const informalAntiga = await rodar('ja_cadastrado_informal_separada', false);
+assert.equal(informalAntiga.resultado.status, 'completed', informalAntiga.resultado.message);
+assert.equal(informalAntiga.registro.concluido, true);
+assert.equal(informalAntiga.registro.campos.rendaRemovida, '1');
+assert.equal(informalAntiga.registro.campos.informalRemovida, '1', 'renda informal antiga excluída');
+assert.match(informalAntiga.resultado.message, /excluí a renda informal antiga que não está na proposta \(CONFEITEIRO, R\$ 1500,00\)/);
+
+// Menos de 60 dias: não exclui nada, só avisa.
+const informalRecente = await rodar('ja_cadastrado_informal_separada_recente', false);
+assert.equal(informalRecente.resultado.status, 'already_registered', informalRecente.resultado.message);
+assert.equal(informalRecente.registro.campos.informalRemovida, undefined);
+assert.equal(informalRecente.registro.campos.rendaRemovida, undefined);
+assert.match(informalRecente.resultado.message, /renda informal que não está na proposta \(CONFEITEIRO, R\$ 1500,00\): não excluí, confira/);
+
+// A proposta também tem renda informal, ou é "sem renda": a da Caixa fica como está, e avisa.
+const ficaComInformal: Array<Record<string, string>> = [
+  { 'Atividade da Renda Informal': 'VENDEDOR AUTONOMO', 'Data de Início da Renda Informal': '01/01/2024', 'Renda Informal Líquida Mensal': '2000' },
+  { 'Característica da Renda': 'SEM RENDA', 'Renda Bruta': '', 'Renda Líquida': '', 'Data do Comprovante de Renda': '' },
+];
+for (const mudanca of ficaComInformal) {
+  const fica = await rodar('ja_cadastrado_informal_separada', false, { ...dados, ...mudanca });
+  assert.equal(fica.registro.campos.informalRemovida, undefined, 'renda informal da Caixa não foi excluída');
+  assert.match(fica.resultado.message, /renda informal que já estava cadastrada no CAIXA Aqui/);
+}
+assert.equal(describeInformalIncomes('Atividade\tVENDEDOR \nData Início\t06/02/2023\nRenda Liquida\t1414,59\nAlterar Excluir'), ' (VENDEDOR, R$ 1414,59)');
+assert.equal(describeInformalIncomes(''), '');
 
 // PROP-598 de verdade: proposta "SEM RENDA" e renda informal na Caixa. A Caixa recusa
 // "Sem Renda" com renda ativa: o robô não salva a renda formal e conclui com a informal.
