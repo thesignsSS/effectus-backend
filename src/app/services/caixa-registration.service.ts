@@ -4,6 +4,7 @@ import {
   applyCaixaExtractionRules,
   applyProposalFormOverrides,
   arrangeRegistrationPeople,
+  expiredCnhDate,
   hasCivilCertificate,
   registrationPersonLabel,
   CaixaRegistrationDefaults,
@@ -1351,6 +1352,7 @@ export class CaixaRegistrationService {
                 identity: hasIdentityDocument(data, attachedKinds),
                 residence: hasResidenceDocument(data, attachedKinds),
                 payslip: attachedKinds.includes('contracheque'),
+                expiredCnh: expiredCnhDate(data),
               },
               who,
             );

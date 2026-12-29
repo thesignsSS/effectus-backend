@@ -253,6 +253,15 @@ export function clearImpossibleDocumentDates(
   return result;
 }
 
+/** Validade da CNH, se já passou (vale até o fim do dia impresso); undefined quando está em dia ou é outro documento. */
+export function expiredCnhDate(data: Partial<CustomerRegistrationData>, now = new Date()): string | undefined {
+  const validity = isCnh(data) ? parseBrDate(data['Data Fim Validade']) : null;
+  if (!validity) return undefined;
+
+  validity.setDate(validity.getDate() + 1);
+  return now >= validity ? data['Data Fim Validade']?.trim() : undefined;
+}
+
 /** Nº de registro da CNH: 11 números com dígitos verificadores. */
 export function isValidCnhNumber(value: string | undefined): boolean {
   const digits = onlyDigits(value);
@@ -637,6 +646,18 @@ export function arrangeRegistrationPeople(
   for (const field of SHARED_WITH_SECOND_PERSON) {
     if (!isFilled(second[field]) && isFilled(principal[field])) {
       second[field] = principal[field];
+    }
+  }
+
+  // Mesmo endereço, mesmo imóvel: a leitura sem complemento chuta CASA (PROP-619).
+  const home = (person: Partial<CustomerRegistrationData>) =>
+    [onlyDigits(person.CEP), person['Número'], person['Complemento']].map((part) => (part ?? '').trim().toUpperCase()).join('|');
+  if (isFilled(second.CEP) && home(second) === home(principal)) {
+    const types = [principal['Tipo de Imóvel'], second['Tipo de Imóvel']];
+    const type = types.includes(CAIXA_OPTION.apartment) ? CAIXA_OPTION.apartment : types.find(isFilled);
+    if (type) {
+      principal['Tipo de Imóvel'] = type;
+      second['Tipo de Imóvel'] = type;
     }
   }
 

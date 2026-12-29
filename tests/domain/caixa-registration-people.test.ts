@@ -60,6 +60,19 @@ describe('arrangeRegistrationPeople', () => {
     expect(occupation(single, single)).toEqual([undefined, undefined]);
   });
 
+  it('mesmo endereço: o mesmo tipo de imóvel para os dois (PROP-619)', () => {
+    const types = (client: object, other: object) => {
+      const { principal, second } = arrangeRegistrationPeople(
+        { ...maria, 'Número': '120', 'Complemento': 'BL F AP 204', 'Tipo de Imóvel': 'APARTAMENTO', ...client },
+        { ...joao, 'Renda Bruta': '', 'Tipo de Imóvel': 'CASA', ...other },
+      );
+      return [principal['Tipo de Imóvel'], second?.data['Tipo de Imóvel']];
+    };
+    expect(types({}, {})).toEqual(['APARTAMENTO', 'APARTAMENTO']);
+    expect(types({ 'Tipo de Imóvel': 'CASA' }, { 'Tipo de Imóvel': 'APARTAMENTO' })).toEqual(['APARTAMENTO', 'APARTAMENTO']);
+    expect(types({}, { CEP: '61000000', 'Número': '9' })).toEqual(['APARTAMENTO', 'CASA']);
+  });
+
   it('não casados: segundo proponente', () => {
     const { second } = arrangeRegistrationPeople(
       { ...maria, 'Estado Civil': 'SOLTEIRO (A)' },

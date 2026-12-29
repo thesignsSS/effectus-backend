@@ -68,7 +68,13 @@ const PAYSLIP_FIELDS = {
  */
 export function incompleteDocumentIssues(
   missingFields: string[],
-  attached: { identity: boolean; residence: boolean; payslip: boolean },
+  attached: {
+    identity: boolean;
+    residence: boolean;
+    payslip: boolean;
+    /** Validade da CNH vencida (expiredCnhDate): pede outro documento, não a mesma foto melhor. */
+    expiredCnh?: string;
+  },
   who = '',
 ): string[] {
   const issues: string[] = [];
@@ -79,9 +85,13 @@ export function incompleteDocumentIssues(
       .map((field) => fields[field]!)
       .join(', ');
 
+  if (attached.expiredCnh) {
+    issues.push(`CNH${of}: venceu em ${attached.expiredCnh}. Mande a CNH válida ou o RG (frente e verso), inteiro e legível.`);
+  }
+
   if (attached.identity) {
     const missing = missingFrom(IDENTITY_FIELDS);
-    if (missing) {
+    if (missing && !attached.expiredCnh) {
       issues.push(
         `Documento de identidade (RG ou CNH)${of}: está pela metade ou não deu para ler. Falta: ${missing}. Confira e mande a foto do documento aberto, inteiro (frente e verso) e legível.`,
       );
