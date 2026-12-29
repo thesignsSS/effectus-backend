@@ -125,12 +125,17 @@ describe('controle de clientes', () => {
 });
 
 describe('controle de usados', () => {
-  it('entra sozinho em Engenharia; dá para tirar e pôr à mão', () => {
-    expect(belongsToUsed(proposal({ status: 'aprovado' }), {})).toBe(false);
-    expect(belongsToUsed(proposal({ status: 'engenharia' }), {})).toBe(true);
-    expect(belongsToUsed(proposal({ status: 'engenharia', propertyType: 'Novo' }), {})).toBe(false);
-    expect(belongsToUsed(proposal({ status: 'engenharia' }), { usados: false })).toBe(false);
-    expect(belongsToUsed(proposal(), { usados: true })).toBe(true);
+  it('só entra nas etapas do escritório, também a importada; dá para tirar à mão', () => {
+    const shown = ['validacao_renda', 'formularios', 'aguardando_reserva', 'conformidade', 'agendamento_agencia', 'itbi', 'assinatura_contrato'] as const;
+    const hidden = ['em_analise', 'pendente', 'aprovado', 'renda_validada', 'renda_nao_validada', 'engenharia', 'registro', 'finalizado'] as const;
+    for (const status of shown) expect(belongsToUsed(proposal({ status }), {}), status).toBe(true);
+    for (const status of hidden) {
+      expect(belongsToUsed(proposal({ status }), {}), status).toBe(false);
+      expect(belongsToUsed(proposal({ status }), { usados: true }), status).toBe(false);
+    }
+    expect(belongsToUsed(proposal({ status: 'conformidade', propertyType: 'Novo' }), {})).toBe(false);
+    expect(belongsToUsed(proposal({ status: 'conformidade', propertyType: 'Novo' }), { usados: true })).toBe(true);
+    expect(belongsToUsed(proposal({ status: 'conformidade' }), { usados: false })).toBe(false);
   });
 
   it('matrícula vale 30 dias da emissão; emissão nova troca o vencimento antigo', () => {
