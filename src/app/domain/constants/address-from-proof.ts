@@ -86,12 +86,72 @@ function splitStreetNumber(street: string): { street: string; number?: string } 
 }
 const CEP_LINE = /\b(\d{5})-?(\d{3})\b\s*[-–]?\s*([A-Z][A-Z .'-]{1,40}?)\s*[-/]?\s*\b([A-Z]{2})\b/;
 
+const MONTH_FIELD = 'Mês do Comprovante de Residência';
+const YEAR_FIELD = 'Ano do Comprovante de Residência';
+type ProofMonth = { month: string; year: string };
+const order = ({ month, year }: ProofMonth) => Number(year) * 12 + Number(month);
+
+/** Mês atual no horário do escritório ("12/2026"). */
+export function currentProofMonth(today = new Date()): string {
+  return today
+    .toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric', timeZone: 'America/Fortaleza' })
+    .replace(/\D/, '/');
+}
+
+const isFuture = (proof: ProofMonth, today: Date) => {
+  const [month, year] = currentProofMonth(today).split('/') as [string, string];
+  return order(proof) > order({ month, year });
+};
+
+const dueMonth = (text: string): ProofMonth | undefined => {
+  const due = plain(text).match(/VENCIMENTO[^\d]{0,40}(\d{2})\/(\d{2})\/(\d{4})/);
+  return due ? { month: due[2], year: due[3] } : undefined;
+};
+const referenceMonth = (text: string): ProofMonth | undefined => {
+  const reference = plain(text).match(/(?:REFERENCIA|MES REF|PERIODO)[^\d]{0,30}(\d{2})\/(\d{4})/);
+  return reference ? { month: reference[1], year: reference[2] } : undefined;
+};
+
+/** Mês de emissão (ou, sem ele, de referência) de uma conta que vence num mês que ainda não chegou. */
+function issuedMonth(text: string, due: ProofMonth, today: Date): ProofMonth | undefined {
+  const issued = [...plain(text).matchAll(/(?:EMISSAO|EMITID[AO])[^\d]{0,40}\d{2}\/(\d{2})\/(\d{4})/g)].map(
+    ([, month, year]) => ({ month: month!, year: year! }),
+  );
+  const reference = referenceMonth(text);
+  // A conta sai até 2 meses antes do vencimento: outra data (ex.: de um contrato) não serve.
+  return [...issued, ...(reference ? [reference] : [])].find(
+    (proof) => Number(proof.month) >= 1 && Number(proof.month) <= 12 && !isFuture(proof, today) && order(due) - order(proof) <= 2,
+  );
+}
+
+/**
+ * Regra do escritório (PROP-625): o mês do comprovante é o do vencimento, mas a Caixa
+ * recusa mês que ainda não chegou; aí vale o da emissão. Sem achar a emissão no texto,
+ * fica vazio (a leitura só do comprovante tenta de novo e, sem ela, o corretor é avisado).
+ */
+export function withoutFutureProofDate<T extends Partial<CustomerRegistrationData>>(
+  data: T,
+  documents: Array<{ filename: string; originalName?: string; text: string }>,
+  today = new Date(),
+): T {
+  const due = { month: (data[MONTH_FIELD] ?? '').trim(), year: (data[YEAR_FIELD] ?? '').trim() };
+  if (!/^\d{1,2}$/.test(due.month) || !/^\d{4}$/.test(due.year) || !isFuture(due, today)) return data;
+
+  const proofs = rankAddressProofs(documents);
+  const sameDue = proofs.filter(({ text }) => {
+    const found = dueMonth(text);
+    return found && order(found) === order(due);
+  });
+  const issued = (sameDue.length > 0 ? sameDue : proofs).map(({ text }) => issuedMonth(text, due, today)).find(Boolean);
+  return { ...data, [MONTH_FIELD]: issued?.month ?? '', [YEAR_FIELD]: issued?.year ?? '' };
+}
+
 /**
  * Endereço pelo texto do comprovante: o bloco do destinatário ("NOME / RUA ... /
  * COMPLEMENTO / BAIRRO / 00000-000 CIDADE UF"). Prefere o bloco perto do nome
  * do cliente. Devolve só o que achou.
  */
-export function parseAddressFromText(text: string, clientName = ''): AddressData {
+export function parseAddressFromText(text: string, clientName = '', today = new Date()): AddressData {
   const lines = plain(text)
     .split(/\r?\n/)
     .map((line) => line.replace(/\s+/g, ' ').trim())
@@ -161,15 +221,12 @@ export function parseAddressFromText(text: string, clientName = ''): AddressData
     }
   }
 
-  const due = plain(text).match(/VENCIMENTO[^\d]{0,40}(\d{2})\/(\d{2})\/(\d{4})/);
-  const reference = plain(text).match(/(?:REFERENCIA|MES REF|PERIODO)[^\d]{0,30}(\d{2})\/(\d{4})/);
+  const due = dueMonth(text);
+  const proof = due && isFuture(due, today) ? issuedMonth(text, due, today) : (due ?? referenceMonth(text));
 
-  if (due) {
-    result['Mês do Comprovante de Residência'] = due[2];
-    result['Ano do Comprovante de Residência'] = due[3];
-  } else if (reference) {
-    result['Mês do Comprovante de Residência'] = reference[1];
-    result['Ano do Comprovante de Residência'] = reference[2];
+  if (proof) {
+    result[MONTH_FIELD] = proof.month;
+    result[YEAR_FIELD] = proof.year;
   }
 
   return result;
