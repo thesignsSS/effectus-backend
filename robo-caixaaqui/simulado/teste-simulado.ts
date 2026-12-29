@@ -617,10 +617,10 @@ assert.equal(toMoney("0,00"), "0,00");
   assert.equal(incomeProofMonth('01/2027', hoje), '', 'mês futuro');
   assert.equal(incomeProofMonth('', hoje), '');
   const ir = 'DECLARAÇÃO DE IMPOSTO DE RENDA';
-  assert.equal(incomeProofMonth('05/2026', hoje, ir), '05/2026', 'IR do último ano-calendário');
-  assert.equal(incomeProofMonth('08/2026', hoje, ir), '', 'IR entregue fora do prazo');
-  assert.equal(incomeProofMonth('05/2025', hoje, ir), '', 'IR de ano antigo');
-  assert.match(incomeProofProblem('08/2026', ir, hoje), /30 dias depois do prazo/);
+  for (const entrega of ['05/2026', '08/2026', '']) {
+    assert.equal(incomeProofMonth(entrega, hoje, ir), '12/2026', 'IR: sempre o mês do cadastro (PROP-621)');
+  }
+  assert.match(incomeProofProblem('09/2026', '', hoje), /até 2 meses antes/);
   assert.equal(incomeProofMonth('01/2026', hoje, 'NOTAS FISCAIS DE VENDAS (ATIVIDADE RURAL)'), '01/2026', 'notas rurais: 12 meses');
 }
 
@@ -637,6 +637,19 @@ assert.equal(toMoney("0,00"), "0,00");
   assert.equal(comprovante.registro.campos.comprovante, '2');
   assert.equal(comprovante.registro.campos.dtRefCompr, mesAtual);
   assert.doesNotMatch(comprovante.resultado.message, /Comprovante de Renda/);
+}
+
+// Declaração de IR com o mês da entrega: vai com o mês do cadastro (PROP-621).
+{
+  const agora = new Date();
+  const mesAtual = `${String(agora.getMonth() + 1).padStart(2, '0')}/${agora.getFullYear()}`;
+  const declaracao = await rodar('novo', false, {
+    ...dados,
+    'Documento de Comprovante de Renda': 'DECLARAÇÃO DE IMPOSTO DE RENDA',
+    'Data do Comprovante de Renda': '07/2020',
+  });
+  assert.equal(declaracao.resultado.status, 'completed', declaracao.resultado.message);
+  assert.equal(declaracao.registro.campos.dtRefCompr, mesAtual);
 }
 
 // Comprovante de renda vencido (mais de 2 meses): norma da Caixa, não troca a data, para e avisa.

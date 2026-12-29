@@ -12,6 +12,11 @@ import {
   sanitizeRegistrationData,
 } from '../domain/constants/caixa-registration-rules.js';
 import { Document } from '../domain/entities/document.entity.js';
+import {
+  type CompanyOpeningLookup,
+  fillIncomeTaxAdmission,
+  incomeTaxAdmissionIssues,
+} from '../domain/constants/caixa-income-tax-admission.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
 import {
   findDocumentIssues,
@@ -347,6 +352,8 @@ export class CaixaRegistrationService {
     private readonly cepChecker?: RegistrationCepChecker,
     /** Lê os valores da simulação anexada, para a validação de renda. */
     private readonly simulationReader?: Pick<OpenRouterSimulationReader, 'read'>,
+    /** Abertura da empresa pelo CNPJ: Data de Admissão do sócio com imposto de renda (PROP-621). */
+    private readonly companyOpening?: CompanyOpeningLookup,
   ) {}
 
   /**
@@ -1275,7 +1282,7 @@ export class CaixaRegistrationService {
       );
 
       // Leitura nova: os alertas da Effectus recomeçam (o CEP é conferido de novo).
-      const clientData = await this.checkCep({
+      const checkedData = await this.checkCep({
         ...applyCaixaDefaults(
         applyCaixaExtractionRules(
           applyProposalFormOverrides(extracted, { ...input.form, name: input.clientName }),
@@ -1291,14 +1298,18 @@ export class CaixaRegistrationService {
         ),
         [REGISTRATION_ALERT_FIELD]: '',
       });
+      const clientData = await fillIncomeTaxAdmission(checkedData, {
+        declaredStart: input.form.informalStartDate,
+        companyOpening: this.companyOpening,
+      });
 
       // Cônjuge ou segundo proponente: o principal é quem tem a (maior) renda.
       const otherExtracted = await this.extractOtherPerson(session, clientData, input.proposalId);
       const otherData = otherExtracted
-        ? applyCaixaDefaults(
+        ? await fillIncomeTaxAdmission(applyCaixaDefaults(
             applyCaixaExtractionRules(otherExtracted, { hasCivilCertificate: civilCertificate, otherPerson: true, payslipAttached }),
             this.config.defaults,
-          )
+          ), { companyOpening: this.companyOpening })
         : undefined;
       const arranged = arrangeRegistrationPeople(clientData, otherData);
       const registrationData = arranged.principal;
@@ -1374,6 +1385,18 @@ export class CaixaRegistrationService {
         ...incompleteIssues(registrationData, missingFields),
         // Renda informal pela metade: pede ao corretor o que falta (atividade, início, valor).
         ...informalIncomeIssues(missingFields),
+        // Imposto de renda não traz a Data de Admissão: pergunta o que não foi achado.
+        ...(input.previousResult ? [] : incomeTaxAdmissionIssues(registrationData)),
+        ...(input.previousResult
+          ? []
+          : people.flatMap((person) =>
+              incomeTaxAdmissionIssues(
+                person.registrationData,
+                person.registrationData['Nome do Cliente Completo']
+                  ? `de ${person.registrationData['Nome do Cliente Completo']}`
+                  : 'do 2º proponente',
+              ),
+            )),
         // Renda só de BPC/LOAS ou Bolsa Família: a Caixa não aceita.
         ...notAcceptedBenefitIssues(registrationData, {
           texts: readings.map((reading) => reading.text),

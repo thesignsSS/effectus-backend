@@ -1966,6 +1966,11 @@ function anyOccupation(options: Array<{ value: string; text: string }>) {
  * "15/11/2026"). Fora do prazo do documento (ver incomeProofProblem), vazio.
  */
 export function incomeProofMonth(value: string, today = new Date(), document = ''): string {
+  // Declaração de IR: regra do escritório, sempre o mês do cadastro (PROP-621).
+  if (isIncomeTaxReturn(document)) {
+    return `${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
+  }
+
   const parsed = parseIncomeProofMonth(value);
 
   if (!parsed || incomeProofProblem(value, document, today)) {
@@ -1973,6 +1978,10 @@ export function incomeProofMonth(value: string, today = new Date(), document = '
   }
 
   return `${String(parsed.month).padStart(2, '0')}/${parsed.year}`;
+}
+
+function isIncomeTaxReturn(document: string): boolean {
+  return document.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().includes('IMPOSTO DE RENDA');
 }
 
 function parseIncomeProofMonth(value: string): { month: number; year: number } | null {
@@ -1989,9 +1998,8 @@ function parseIncomeProofMonth(value: string): { month: number; year: number } |
 
 /**
  * Por que a data do comprovante não vale (vazio = vale), pela norma da Caixa:
- * - declaração de IR: mês de entrega da original; vale a do último ano-calendário
- *   (entregue neste ano) e, até maio, a entregue no ano anterior; depois de junho
- *   (prazo da Receita + 30 dias) não vale;
+ * - declaração de IR: vai com o mês do cadastro (ver incomeProofMonth); o prazo de
+ *   entrega é conferido pela Effectus na leitura (Alertas da Renda);
  * - notas fiscais rurais: até 12 meses antes do mês atual;
  * - demais: do mês atual até 2 meses antes.
  */
@@ -2010,16 +2018,6 @@ export function incomeProofProblem(value: string, document = '', today = new Dat
 
   if (monthsAgo < 0) {
     return `a data do comprovante de renda ${shown} está no futuro`;
-  }
-
-  if (doc.includes('IMPOSTO DE RENDA')) {
-    if (parsed.month > 6) {
-      return `a declaração de imposto de renda foi entregue em ${shown}, mais de 30 dias depois do prazo da Receita, e a Caixa não aceita`;
-    }
-
-    return parsed.year === year || (parsed.year === year - 1 && month <= 5)
-      ? ''
-      : `a declaração de imposto de renda foi entregue em ${shown} e a Caixa só aceita a do último ano-calendário: peça a declaração mais recente`;
   }
 
   if (doc.includes('ATIVIDADE RURAL')) {

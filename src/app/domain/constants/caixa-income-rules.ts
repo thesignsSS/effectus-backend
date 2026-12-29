@@ -5,7 +5,7 @@ import {
 } from './caixa-option-lists.js';
 import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
 import { EXTRA_INCOME_FIELDS, EXTRA_INCOME_NUMBERS } from './customer-registration-fields.constants.js';
-import { EXTRA_INCOMES_READING_KEY, readExtraIncomes, repeatedIncomeIssues } from './caixa-extra-incomes.js';
+import { EXTRA_INCOMES_READING_KEY, readExtraIncomes, repeatedIncomeIssues, writeExtraIncomes } from './caixa-extra-incomes.js';
 
 /**
  * Regras de constatação de renda da Caixa para correspondentes CAIXA Aqui
@@ -27,6 +27,7 @@ const IR_RULES_PROMPT: string[] = [
   '  · NÃO contam: 13º, PLR, rendimentos recebidos acumuladamente, rendimentos com exigibilidade suspensa, rendimentos de aplicações financeiras, poupança, LCI/LCA/CRI/CRA, ganhos em bolsa, ouro ou moeda, ganho de capital, doações, heranças, partilhas, indenizações (rescisão, PDV, FGTS, acidente), seguros e pecúlios, restituição de imposto, parcela isenta da atividade rural, bonificações em ações e qualquer item "Outros".',
   '  · Declaração conjunta: renda do cônjuge ou de dependente não é renda do titular (use só a do titular; o cônjuge que for proponente usa a sua).',
   '  · Data do Comprovante de Renda = mês/ano da entrega da declaração ORIGINAL (recibo de entrega ou rodapé).',
+  '  · Data de Admissão: a declaração não traz. Sócio: data de abertura da empresa no cartão CNPJ ou contrato social, se anexado. Autônomo: quando o corretor disser que o cliente começou a trabalhar nisso. Sem isso, deixe vazia; nunca use a data da declaração nem o ano-calendário.',
   '  · Escreva em Alertas da Renda quando: a declaração original foi entregue mais de 30 dias depois do prazo da Receita ("declaração entregue fora do prazo não é aceita"); veio retificadora sem a original e as anteriores ("falta a declaração original para comparar com a retificadora"); a declaração não é do último ano-calendário; falta o recibo de entrega; renda de MEI acima do que a Receita permite ou declarada de forma diferente da regra do MEI ("renda de MEI em desacordo com a Receita"); pensão alimentícia sem sentença judicial.',
 ];
 
@@ -132,6 +133,43 @@ function proofKind(document: string | undefined): 'ir' | 'rural' | 'other' {
 const plain = (text: string) =>
   text.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 
+export function isIncomeTaxProof(data: Partial<CustomerRegistrationData>): boolean {
+  return proofKind(data['Documento de Comprovante de Renda']) === 'ir';
+}
+
+/**
+ * Regra do escritório (PROP-621): com declaração de IR, a Data do Comprovante de
+ * Renda é sempre o mês do cadastro. A leitura traz o mês da entrega: confere o prazo
+ * com ele (o problema vai para os Alertas da Renda) e troca pelo mês atual.
+ */
+export function applyIncomeTaxProofDate(
+  data: Partial<CustomerRegistrationData>,
+  today = new Date(),
+): Partial<CustomerRegistrationData> {
+  const alerts = (data['Alertas da Renda'] ?? '').trim();
+  const problems: string[] = [];
+  const month = today
+    .toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric', timeZone: 'America/Fortaleza' })
+    .replace(/\D/, '/');
+
+  const fix = <T extends Partial<CustomerRegistrationData>>(income: T): T => {
+    if (!isIncomeTaxProof(income)) return income;
+    const delivered = income['Data do Comprovante de Renda'];
+    // Retificadora sem a original: a data lida é a da retificadora, não diz se a original atrasou.
+    if (filled(delivered) && !/RETIFICADORA/.test(plain(alerts))) {
+      const problem = proofDateProblem(delivered, income['Documento de Comprovante de Renda'], today);
+      if (problem && !problems.includes(problem)) problems.push(problem);
+    }
+    return { ...income, 'Data do Comprovante de Renda': month };
+  };
+
+  const result = writeExtraIncomes(fix(data), readExtraIncomes(data).map(({ income }) => fix(income)));
+  if (problems.length > 0) {
+    result['Alertas da Renda'] = [alerts, ...problems].filter(Boolean).join('; ');
+  }
+  return result;
+}
+
 const FORMAL_SET = new Set(CAIXA_FORMAL_OCCUPATIONS.map(plain));
 const INFORMAL_SET = new Set(CAIXA_INFORMAL_ACTIVITIES.map(plain));
 
@@ -145,7 +183,9 @@ function findFormalIncomeIssues(data: Partial<CustomerRegistrationData>, today: 
   if (hasFormal) {
     const proofDate = data['Data do Comprovante de Renda'];
 
-    if (!filled(proofDate)) {
+    if (isIncomeTaxProof(data)) {
+      // Data = mês do cadastro (o robô põe o atual); a entrega já foi conferida na leitura.
+    } else if (!filled(proofDate)) {
       issues.push('Data do Comprovante de Renda (mês/ano do documento)');
     } else {
       const problem = proofDateProblem(proofDate, data['Documento de Comprovante de Renda'], today);

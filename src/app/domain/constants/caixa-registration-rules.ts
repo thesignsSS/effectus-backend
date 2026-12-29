@@ -7,7 +7,7 @@ import {
   emptyCustomerRegistrationData,
 } from './customer-registration-fields.constants.js';
 
-import { closestFormalOccupation, findIncomeIssues } from './caixa-income-rules.js';
+import { applyIncomeTaxProofDate, closestFormalOccupation, findIncomeIssues } from './caixa-income-rules.js';
 import { applyInformalIncomeRules } from './caixa-informal-income.js';
 import { findConsistencyIssues, fixOccupationByType } from './caixa-consistency.js';
 import { extraIncomeKey, readExtraIncomes, writeExtraIncomes, type FormalIncome } from './caixa-extra-incomes.js';
@@ -380,6 +380,8 @@ export function applyCaixaExtractionRules(
       }),
     };
   }
+
+  result = applyIncomeTaxProofDate(result);
 
   // RG novo (Carteira de Identidade Nacional, desde 2022, com validade): o
   // número do documento é o CPF. RG antigo tem número próprio e fica como está.
