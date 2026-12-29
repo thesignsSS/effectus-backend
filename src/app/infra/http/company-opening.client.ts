@@ -17,6 +17,10 @@ export async function findCompanyOpening(
 }
 
 async function getJson(url: string): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  // A BrasilAPI recusa (403) quem não se identifica, como o fetch do Node sem User-Agent próprio (PROP-621).
+  const response = await fetch(url, {
+    headers: { 'User-Agent': 'consulta-cnpj/1.0', Accept: 'application/json' },
+    signal: AbortSignal.timeout(10_000),
+  });
   return response.ok ? response.json() : undefined;
 }

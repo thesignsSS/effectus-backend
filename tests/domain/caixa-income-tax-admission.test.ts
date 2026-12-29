@@ -58,4 +58,18 @@ describe('Data de Admissão da renda do imposto de renda (PROP-621)', () => {
     expect(await findCompanyOpening('11222333000181', async () => undefined)).toBeUndefined();
     expect(await findCompanyOpening('123', async () => ({ data_inicio_atividade: '2015-02-10' }))).toBeUndefined();
   });
+
+  it('a consulta do CNPJ se identifica: sem User-Agent a BrasilAPI responde 403 (PROP-621)', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: { headers?: Record<string, string> }) =>
+      init?.headers?.['User-Agent']
+        ? new Response(JSON.stringify({ data_inicio_atividade: '2015-02-10' }))
+        : new Response('', { status: 403 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      expect(await findCompanyOpening('11.222.333/0001-81')).toBe('10/02/2015');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
