@@ -17,6 +17,7 @@ import {
   type CompanyOpeningLookup,
   fillIncomeTaxAdmission,
   incomeTaxAdmissionIssues,
+  incomeTaxDocumentIssues,
 } from '../domain/constants/caixa-income-tax-admission.js';
 import { appendRegistrationAlert, REGISTRATION_ALERT_FIELD } from '../domain/constants/caixa-consistency.js';
 import {
@@ -1402,17 +1403,13 @@ export class CaixaRegistrationService {
         // Renda informal pela metade: pede ao corretor o que falta (atividade, início, valor).
         ...informalIncomeIssues(missingFields),
         // Imposto de renda não traz a Data de Admissão: pergunta o que não foi achado.
-        ...(input.previousResult ? [] : incomeTaxAdmissionIssues(registrationData)),
+        ...(input.previousResult ? [] : [...incomeTaxDocumentIssues(registrationData), ...incomeTaxAdmissionIssues(registrationData)]),
         ...(input.previousResult
           ? []
-          : people.flatMap((person) =>
-              incomeTaxAdmissionIssues(
-                person.registrationData,
-                person.registrationData['Nome do Cliente Completo']
-                  ? `de ${person.registrationData['Nome do Cliente Completo']}`
-                  : 'do 2º proponente',
-              ),
-            )),
+          : people.flatMap(({ registrationData: other }) => {
+              const who = other['Nome do Cliente Completo'] ? `de ${other['Nome do Cliente Completo']}` : 'do 2º proponente';
+              return [...incomeTaxDocumentIssues(other, who), ...incomeTaxAdmissionIssues(other, who)];
+            })),
         // Renda só de BPC/LOAS ou Bolsa Família: a Caixa não aceita.
         ...notAcceptedBenefitIssues(registrationData, {
           texts: readings.map((reading) => reading.text),
