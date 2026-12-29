@@ -613,6 +613,8 @@ class Filler {
   incomesAdded = 0;
   /** O CPF já tinha renda informal no CAIXA Aqui: fica como está e o cadastro é concluído com ela. */
   keptInformal = false;
+  /** A Caixa mostrou comprovante com mais de 60 dias: dá para trocar as rendas antigas. */
+  private oldRegistration = false;
   /** A Caixa não achou o CEP e nenhum CEP dos Correios para o endereço serviu. */
   cepNotFound = false;
   /** Parou de propósito por uma regra da Caixa (ex.: comprovante de renda vencido). */
@@ -659,12 +661,16 @@ class Filler {
       await this.emptyStreetType();
       await this.addMissingFormalIncomes(dryRun);
       if (this.stopped) return;
+      await this.handleLeftoverInformal();
       await this.agencyOnly();
       return;
     }
 
-    if (this.prefilled && (await this.keepRecentRegistration())) {
-      return;
+    if (this.prefilled) {
+      if (await this.keepRecentRegistration()) {
+        return;
+      }
+      await this.handleLeftoverInformal();
     }
 
     // ---- Dados Cadastrais ----
@@ -1428,8 +1434,9 @@ class Filler {
    * Confere os comprovantes do cadastro que a Caixa já tinha. Devolve true quando algum
    * tem menos de 60 dias (o robô para sem mexer). Com mais de 60 dias, exclui as rendas
    * formais antigas para cadastrar a nova; o endereço é atualizado pelo preenchimento normal.
-   * Renda informal que a Caixa já tinha fica como está (regra do escritório, PROP-598):
-   * o cadastro é concluído com ela e o operador é avisado.
+   * Renda informal que a Caixa já tinha fica como está (regra do escritório, PROP-598)
+   * quando a proposta também tem renda informal ou é "sem renda"; proposta só com renda
+   * formal: ver handleLeftoverInformal.
    */
   private async keepRecentRegistration(): Promise<boolean> {
     const today = new Date();
@@ -1453,6 +1460,7 @@ class Filler {
       }
 
       if (month.trim() && year.trim()) {
+        this.oldRegistration = true;
         this.note(`comprovante de residência na Caixa era de ${shown} (mais de 60 dias): atualizei o endereço`);
 
         if (!this.value('Mês do Comprovante de Residência')) {
@@ -1461,13 +1469,10 @@ class Filler {
       }
     }
 
-    if (this.done.has('rendas-conferidas')) {
-      return false;
-    }
-
+    // Na tela real a renda informal vem numa parte depois da formal: confere em todas as partes.
     const { formal: existing, informal } = await this.page.evaluate(INCOME_LINKS);
 
-    if (informal.count > 0 && !this.keptInformal) {
+    if (informal.count > 0 && !this.keptInformal && !this.onlyFormalIncome()) {
       this.keptInformal = true;
       this.done.add('renda-informal');
       this.note(
@@ -1476,7 +1481,7 @@ class Filler {
       );
     }
 
-    if (existing.count === 0) {
+    if (existing.count === 0 || this.done.has('rendas-conferidas')) {
       return false;
     }
 
@@ -1512,8 +1517,55 @@ class Filler {
       return true;
     }
 
+    this.oldRegistration = true;
     await this.removeExistingIncomes(existing.count);
     return false;
+  }
+
+  /** A proposta só tem renda formal: nada de informal, e não é "sem renda". */
+  private onlyFormalIncome(): boolean {
+    return (
+      Boolean(this.value('Renda Bruta') || this.value('Renda Líquida')) &&
+      !isWithoutIncome(this.value('Característica da Renda')) &&
+      !['Atividade da Renda Informal', 'Data de Início da Renda Informal', 'Renda Informal Líquida Mensal'].some((field) => this.value(field))
+    );
+  }
+
+  /**
+   * Renda informal antiga na Caixa e proposta só com renda formal (regra do escritório,
+   * PROP-622): com mais de 60 dias, exclui e avisa qual era; com menos, ou sem dar para
+   * saber a idade do cadastro, não mexe e avisa.
+   */
+  private async handleLeftoverInformal(): Promise<void> {
+    if (this.done.has('renda-informal-antiga') || this.relinkRetry || !this.onlyFormalIncome()) {
+      return;
+    }
+
+    const { informal } = await this.page.evaluate(INCOME_LINKS);
+
+    if (informal.count === 0) {
+      return;
+    }
+
+    this.done.add('renda-informal-antiga');
+    const shown = describeInformalIncomes(informal.text);
+
+    if (this.keepOnly) {
+      // Vai na mensagem de cadastro recente, que não mostra as outras observações.
+      this.incomesInfo = `${this.incomesInfo} A Caixa tem renda informal que não está na proposta${shown}: não excluí, confira.`.trim();
+      return;
+    }
+
+    if (!this.oldRegistration) {
+      this.note(`a Caixa tem renda informal que não está na proposta${shown}: não excluí porque não consegui ver se o cadastro tem mais de 60 dias; confira`);
+      return;
+    }
+
+    if (await this.removeIncomes('informal', informal.count)) {
+      this.note(`excluí a renda informal antiga que não está na proposta${shown}`);
+    } else {
+      this.problem('tentei excluir a renda informal antiga no CAIXA Aqui, mas ela continua na lista');
+    }
   }
 
   /** A proposta só tem renda informal: nada de renda formal (bruta/líquida) para cadastrar. */
@@ -1523,15 +1575,23 @@ class Filler {
 
   /** Exclui as rendas formais que a Caixa já tinha (comprovante com mais de 60 dias), uma por vez. */
   private async removeExistingIncomes(total: number): Promise<void> {
+    if (await this.removeIncomes('formal', total)) {
+      const replaced = !(isWithoutIncome(this.value('Característica da Renda')) && this.keptInformal);
+      this.note(`excluí ${total} renda(s) antiga(s) (comprovante com mais de 60 dias)${replaced ? ' e cadastrei a renda nova' : ''}`);
+    } else {
+      this.problem('tentei excluir as rendas antigas no CAIXA Aqui, mas elas continuam na lista');
+    }
+  }
+
+  /** Exclui uma a uma as rendas da lista. Falso: a lista não ficou vazia. */
+  private async removeIncomes(kind: 'formal' | 'informal', total: number): Promise<boolean> {
     for (let attempt = 0; attempt < total + 5; attempt += 1) {
-      const { formal } = await this.page.evaluate(INCOME_LINKS);
-      const found = formal.first.match(/(remove\w*Renda\w*)\s*\(\s*'?(\d+)'?\s*\)/i);
+      const { [kind]: listed } = await this.page.evaluate(INCOME_LINKS);
+      const found = listed.first.match(/(remove\w*Renda\w*)\s*\(\s*'?(\d+)'?\s*\)/i);
       const call = found ? { name: found[1], index: Number(found[2]) } : null;
 
       if (!call) {
-        const replaced = !(isWithoutIncome(this.value('Característica da Renda')) && this.keptInformal);
-        this.note(`excluí ${total} renda(s) antiga(s) (comprovante com mais de 60 dias)${replaced ? ' e cadastrei a renda nova' : ''}`);
-        return;
+        return listed.count === 0;
       }
 
       // Chama a função da própria página (sem o clique, que pode abrir um "Deseja excluir?").
@@ -1547,9 +1607,10 @@ class Filler {
       }, call);
       await navigation;
       await settle(this.page);
+      await ensureLoggedIn(this.page);
     }
 
-    this.problem('tentei excluir as rendas antigas no CAIXA Aqui, mas elas continuam na lista');
+    return false;
   }
 
   private async formalIncome(dryRun: boolean): Promise<void> {
@@ -1928,6 +1989,14 @@ export function extraIncomeNumbers(data: Record<string, string>): number[] {
     return found ? [Number(found[1])] : [];
   });
   return [...new Set(numbers)].sort((a, b) => a - b);
+}
+
+/** " (VENDEDOR, R$ 1414,59)" pelo texto da lista de rendas informais da Caixa; vazio se não deu para ler. */
+export function describeInformalIncomes(text: string): string {
+  const activities = [...text.matchAll(/Atividade[ \t]*\n?[ \t]*([^\n\t]+)/gi)].map((found) => found[1]!.trim());
+  const values = [...text.matchAll(/Renda L[íi]quida(?: Mensal)?\s*([\d.]+,\d{2})/gi)].map((found) => found[1]!);
+  const items = activities.map((activity, index) => [activity, values[index] ? `R$ ${values[index]}` : ''].filter(Boolean).join(', '));
+  return items.length > 0 ? ` (${items.join('; ')})` : '';
 }
 
 const withoutLeadingZeros = (value: string) => value.replace(/\D/g, '').replace(/^0+/, '');
