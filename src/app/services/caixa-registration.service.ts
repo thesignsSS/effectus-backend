@@ -1269,6 +1269,9 @@ export class CaixaRegistrationService {
       const { data: extracted, extractionEngine } =
         await this.registrationExtractor.extractRegistrationData(session);
       const civilCertificate = hasCivilCertificate(readings);
+      const payslipAttached = readings.some(
+        (reading) => classifyIncomeDocument(reading.originalName, reading.text) === 'contracheque',
+      );
 
       // Leitura nova: os alertas da Effectus recomeçam (o CEP é conferido de novo).
       const clientData = await this.checkCep({
@@ -1280,6 +1283,7 @@ export class CaixaRegistrationService {
             hasCivilCertificate: civilCertificate,
             declaredInformalIncome: input.form.informalIncome,
             declaredInformalStart: input.form.informalStartDate,
+            payslipAttached,
           },
         ),
         this.config.defaults,
@@ -1291,7 +1295,7 @@ export class CaixaRegistrationService {
       const otherExtracted = await this.extractOtherPerson(session, clientData, input.proposalId);
       const otherData = otherExtracted
         ? applyCaixaDefaults(
-            applyCaixaExtractionRules(otherExtracted, { hasCivilCertificate: civilCertificate, otherPerson: true }),
+            applyCaixaExtractionRules(otherExtracted, { hasCivilCertificate: civilCertificate, otherPerson: true, payslipAttached }),
             this.config.defaults,
           )
         : undefined;

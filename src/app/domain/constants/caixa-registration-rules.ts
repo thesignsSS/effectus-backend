@@ -310,6 +310,8 @@ export function applyCaixaExtractionRules(
     declaredInformalStart?: string;
     /** Cônjuge / 2º proponente: pode ir como SEM RENDA sem o corretor escrever. */
     otherPerson?: boolean;
+    /** Há contracheque nos anexos (ver applyInformalIncomeRules). */
+    payslipAttached?: boolean;
     /** Data de hoje (testes); padrão: agora. */
     today?: Date;
   },
@@ -365,6 +367,7 @@ export function applyCaixaExtractionRules(
         income: context.declaredInformalIncome,
         startDate: context.declaredInformalStart,
         additionalInfo: context.additionalInfo,
+        payslipAttached: context.payslipAttached,
       }),
     };
   }

@@ -85,6 +85,29 @@ describe('renda informal', () => {
     expect(missing).toContain('Renda Informal Líquida Mensal');
   });
 
+  it('quem mandou Pix não vira fonte pagadora: fica só a renda informal (PROP-618)', () => {
+    const reading = {
+      'Característica da Renda': 'COMPROVADA',
+      'Tipo de Fonte': 'JURÍDICA',
+      'CPF/CNPJ da Fonte Pagadora': '11222333000181',
+      'Nome da Fonte Pagadora': 'REEMBOLSO PIX EMPRESA TESTE',
+      'Atividade da Renda Informal': 'CUIDADOR DE IDOSOS',
+      'Data de Início da Renda Informal': '20/01/2024',
+      'Renda Informal Líquida Mensal': '2000,00',
+    };
+    const result = applyInformalIncomeRules(reading);
+    expect(result['CPF/CNPJ da Fonte Pagadora']).toBe('');
+    expect(result['Nome da Fonte Pagadora']).toBe('');
+    expect(result['Renda Informal Líquida Mensal']).toBe('2000,00');
+    expect(result['Tipo de Ocupação']).toBe('INFORMAL');
+    const missing = findMissingCaixaFields(result);
+    for (const field of ['Renda Bruta', 'Renda Líquida', 'Data de Admissão']) expect(missing).not.toContain(field);
+    // Contracheque anexado (mesmo ilegível) ou algum valor lido: a fonte pagadora fica.
+    for (const kept of [applyInformalIncomeRules(reading, { payslipAttached: true }), applyInformalIncomeRules({ ...reading, 'Renda Bruta': '1800,00' })]) {
+      expect(kept['CPF/CNPJ da Fonte Pagadora']).toBe('11222333000181');
+    }
+  });
+
   it('não mexe na renda formal de quem tem comprovante', () => {
     const result = applyInformalIncomeRules({
       'Documento de Comprovante de Renda': 'CONTRACHEQUE/HOLLERITH',
