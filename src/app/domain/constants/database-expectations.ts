@@ -113,6 +113,8 @@ export const DATABASE_EXPECTATIONS: DatabaseExpectation[] = [
   },
   { sql: '20261229_conferencia_do_banco.sql', has: ['funcao:conferir_banco'], contains: { 'regra:system_incidents.system_incidents_kind_check': ['banco'] } },
 
+  { sql: '20261230_create_proposal_controls.sql', has: tables('proposal_controls') },
+
   // SQLs que estão no repositório do site.
   { sql: 'site: 20261202180000_certidoes.sql', has: tables('certidoes') },
   { sql: 'site: 20261207120000_add_email_reply_notification_type.sql', contains: { 'regra:notifications.notifications_type_check': ['proposal_email_reply_received'] } },

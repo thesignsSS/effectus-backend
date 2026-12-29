@@ -1,0 +1,282 @@
+import {
+  applyControlEdit,
+  belongsToUsed,
+  buildControlRow,
+  CONTROL_FIRST_MONTH,
+  type ControlKind,
+  type ControlProposal,
+  type ControlRow,
+  matriculaRequestMessage,
+  matriculaToRequest,
+  mergeImported,
+  officeDate,
+  parseControlSheet,
+  toIsoDate,
+  USED_STATUSES,
+} from '../domain/constants/proposal-control.js';
+import type { Logger } from '../domain/interfaces/logger.interface.js';
+import type { ControlRecord, ProposalControlStore } from '../domain/interfaces/proposal-control-store.interface.js';
+import type { ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
+import type { NotificationService } from './notification.service.js';
+
+type Author = { id: string; name: string };
+type Target = { proposalId?: string; controlId?: string };
+
+export interface ControlImportResult {
+  kind: ControlKind;
+  total: number;
+  /** Linhas ligadas a uma proposta pelo CPF. */
+  matched: number;
+  /** Sem proposta no sistema: entram só com os dados da planilha. */
+  withoutProposal: string[];
+  ignored: number;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+const monthOf = (iso: string) => officeDate(new Date(iso)).slice(0, 7);
+const nextMonth = (month: string) => {
+  const [year, number] = month.split('-').map(Number) as [number, number];
+  return number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, '0')}`;
+};
+/** Início do mês no horário do escritório (UTC-3). */
+const monthStart = (month: string) => `${month}-01T03:00:00.000Z`;
+
+export class ProposalControlService {
+  private timer?: ReturnType<typeof setInterval>;
+  private checking = false;
+
+  constructor(
+    private readonly store: ProposalControlStore,
+    private readonly proposals: Pick<ProposalStore, 'appendAuditComment'>,
+    private readonly notifications: Pick<NotificationService, 'notifyBrokerAboutMatricula'>,
+    private readonly logger: Logger,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /** De hora em hora, das 8h às 18h: matrícula perto de vencer é pedida ao corretor. */
+  start(): void {
+    this.timer = setInterval(() => void this.requestDueMatriculas(), HOUR_MS);
+    this.timer.unref();
+  }
+
+  async list(kind: ControlKind, month: string): Promise<ControlRow[]> {
+    return kind === 'used' ? this.listUsed() : this.listClients(month);
+  }
+
+  private async listClients(month: string): Promise<ControlRow[]> {
+    if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month < CONTROL_FIRST_MONTH) {
+      throw new Error('Mês inválido');
+    }
+
+    const [created, ofMonth] = await Promise.all([
+      this.store.proposalsCreatedBetween(monthStart(month), monthStart(nextMonth(month))),
+      this.store.listByMonth(month),
+    ]);
+    const known = new Set(created.map((proposal) => proposal.id));
+    const [moved, records] = await Promise.all([
+      this.store.proposalsById(ofMonth.flatMap(({ proposalId }) => (proposalId && !known.has(proposalId) ? [proposalId] : []))),
+      this.store.listByProposals([...known]),
+    ]);
+    const recordOf = new Map([...records, ...ofMonth].flatMap((record) => (record.proposalId ? [[record.proposalId, record] as const] : [])));
+
+    return [
+      ...[...created, ...moved]
+        .filter((proposal) => (recordOf.get(proposal.id)?.month ?? month) === month)
+        .map((proposal) => this.row('clients', recordOf.get(proposal.id) ?? null, proposal)),
+      ...ofMonth.filter((record) => !record.proposalId && record.kind === 'clients').map((record) => this.row('clients', record, null)),
+    ];
+  }
+
+  private async usedEntries(): Promise<Array<{ record: ControlRecord | null; proposal: ControlProposal | null }>> {
+    const [automatic, marked] = await Promise.all([this.store.usedProposals(USED_STATUSES), this.store.listUsed()]);
+    const known = new Set(automatic.map((proposal) => proposal.id));
+    const [others, records] = await Promise.all([
+      this.store.proposalsById(marked.flatMap(({ proposalId }) => (proposalId && !known.has(proposalId) ? [proposalId] : []))),
+      this.store.listByProposals([...known]),
+    ]);
+    const recordOf = new Map([...records, ...marked].flatMap((record) => (record.proposalId ? [[record.proposalId, record] as const] : [])));
+
+    return [
+      ...[...automatic, ...others]
+        .map((proposal) => ({ record: recordOf.get(proposal.id) ?? null, proposal }))
+        .filter(({ record, proposal }) => belongsToUsed(proposal, record?.data ?? {})),
+      ...marked.filter((record) => !record.proposalId).map((record) => ({ record, proposal: null })),
+    ];
+  }
+
+  private async listUsed(): Promise<ControlRow[]> {
+    const entries = await this.usedEntries();
+    return entries
+      .map(({ record, proposal }) => this.row('used', record, proposal))
+      .sort((a, b) => String(a.values.data ?? '').localeCompare(String(b.values.data ?? '')));
+  }
+
+  async edit(kind: ControlKind, target: Target, key: string, value: unknown, author: Author): Promise<ControlRow> {
+    const { record, proposal } = await this.find(target);
+    const data = applyControlEdit(record?.data ?? {}, key, value, proposal?.status);
+    const saved = await this.store.save(
+      {
+        id: record?.id,
+        proposalId: proposal?.id ?? null,
+        kind: record?.kind ?? null,
+        month: record?.month ?? null,
+        data,
+      },
+      author,
+    );
+    return this.row(kind, saved, proposal);
+  }
+
+  /** Tira da lista uma linha importada que não tem proposta. */
+  async removeImported(controlId: string): Promise<void> {
+    const record = await this.store.getById(controlId);
+    if (!record) throw new Error('Linha não encontrada');
+    if (record.proposalId) throw new Error('Esta linha é de uma proposta e não pode ser excluída aqui');
+    await this.store.remove(controlId);
+  }
+
+  async import(text: string, month: string, confirm: boolean, author: Author): Promise<ControlImportResult> {
+    const { kind, rows, ignored } = parseControlSheet(text);
+    if (rows.length === 0) throw new Error('Não achei nenhum cliente na planilha colada');
+    if (rows.length > 500) throw new Error('A planilha colada tem mais de 500 clientes: cole um mês de cada vez');
+    if (kind === 'clients' && (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month < CONTROL_FIRST_MONTH)) {
+      throw new Error('Mês inválido');
+    }
+
+    const [proposals, standalone] = await Promise.all([
+      this.store.proposalsByCpf(rows.map((row) => row.cpf)),
+      kind === 'used' ? this.store.listUsed() : this.store.listByMonth(month),
+    ]);
+    const records = new Map((await this.store.listByProposals(proposals.map(({ id }) => id))).map((record) => [record.proposalId, record]));
+    const withoutProposal: string[] = [];
+    const done = new Set<string>();
+    let matched = 0;
+
+    for (const imported of rows) {
+      const proposal = pickProposal(proposals, imported.cpf, kind === 'clients' ? month : null);
+
+      if (proposal) {
+        matched += 1;
+        if (!confirm || done.has(proposal.id)) continue;
+        done.add(proposal.id);
+        const record = records.get(proposal.id) ?? null;
+        const data = mergeImported(kind, record?.data ?? {}, imported, this.row(kind, record, proposal));
+        const otherMonth = kind === 'clients' && monthOf(proposal.createdAt) !== month;
+        await this.store.save(
+          {
+            id: record?.id,
+            proposalId: proposal.id,
+            kind: record?.kind ?? null,
+            month: otherMonth ? month : (record?.month ?? null),
+            data,
+          },
+          author,
+        );
+        continue;
+      }
+
+      withoutProposal.push(imported.name);
+      if (!confirm || done.has(imported.cpf)) continue;
+      done.add(imported.cpf);
+      const record = standalone.find((item) => !item.proposalId && item.kind === kind && item.data.cpf === imported.cpf);
+      await this.store.save(
+        {
+          id: record?.id,
+          proposalId: null,
+          kind,
+          month: kind === 'clients' ? month : null,
+          data: mergeImported(kind, record?.data ?? {}, imported, null),
+        },
+        author,
+      );
+    }
+
+    return { kind, total: rows.length, matched, withoutProposal, ignored };
+  }
+
+  /** Botão "Pedir matrícula": pede agora ao corretor, mesmo já vencida. */
+  async requestMatricula(target: Target, author: Author): Promise<ControlRow> {
+    const { record, proposal } = await this.find(target);
+    if (!proposal) throw new Error('Esta linha não tem proposta no sistema: peça ao corretor por fora');
+    const row = this.row('used', record, proposal);
+    const due = toIsoDate(row.values.matriculaVencimento);
+    if (!record || !due) throw new Error('Preencha primeiro a emissão ou o vencimento da matrícula');
+    return this.row('used', await this.sendRequest(record, proposal, due, author), proposal);
+  }
+
+  async requestDueMatriculas(): Promise<number> {
+    const hour = Number(this.now().toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Fortaleza' }));
+    if (this.checking || hour < 8 || hour >= 18) return 0;
+    this.checking = true;
+    let sent = 0;
+
+    try {
+      const today = officeDate(this.now());
+      for (const { record, proposal } of await this.usedEntries()) {
+        if (!record || !proposal) continue;
+        const due = matriculaToRequest(this.row('used', record, proposal), record.data, proposal.status, today);
+        if (!due) continue;
+        try {
+          await this.sendRequest(record, proposal, due, null);
+          sent += 1;
+        } catch (error) {
+          this.logger.error('Controle: falha ao pedir a matrícula', { proposalId: proposal.id, error: messageOf(error) });
+        }
+      }
+    } catch (error) {
+      this.logger.warn('Controle: não consegui conferir as matrículas', { error: messageOf(error) });
+    } finally {
+      this.checking = false;
+    }
+
+    return sent;
+  }
+
+  private async sendRequest(record: ControlRecord, proposal: ControlProposal, due: string, author: Author | null): Promise<ControlRecord> {
+    const message = matriculaRequestMessage(due, officeDate(this.now()));
+    // Marca antes de avisar: se algo falhar no meio, não repete o aviso a cada hora.
+    const saved = await this.store.save({ ...record, data: { ...record.data, matriculaPedida: due } }, author);
+    await this.notifications.notifyBrokerAboutMatricula({
+      proposalId: proposal.id,
+      proposalCode: proposal.code,
+      brokerUserId: proposal.brokerUserId,
+      message,
+    });
+    await this.proposals.appendAuditComment({
+      proposalId: proposal.id,
+      actorUserId: author?.id ?? proposal.brokerUserId,
+      actorRole: 'admin',
+      actorName: author?.name ?? 'Effectus',
+      message,
+    });
+    return saved;
+  }
+
+  private async find(target: Target): Promise<{ record: ControlRecord | null; proposal: ControlProposal | null }> {
+    const record = target.controlId
+      ? await this.store.getById(target.controlId)
+      : target.proposalId
+        ? ((await this.store.listByProposals([target.proposalId]))[0] ?? null)
+        : null;
+    if (target.controlId && !record) throw new Error('Linha não encontrada');
+    const proposalId = record?.proposalId ?? target.proposalId;
+    const proposal = proposalId ? ((await this.store.proposalsById([proposalId]))[0] ?? null) : null;
+    if (!record && !proposal) throw new Error('Proposta não encontrada');
+    return { record, proposal };
+  }
+
+  private row(kind: ControlKind, record: ControlRecord | null, proposal: ControlProposal | null): ControlRow {
+    return buildControlRow(kind, record, proposal, officeDate(this.now()));
+  }
+}
+
+/** A proposta do CPF: a do mês da planilha; sem ela, a mais recente. */
+function pickProposal(proposals: ControlProposal[], cpf: string, month: string | null): ControlProposal | null {
+  const own = proposals
+    .filter((proposal) => proposal.clientCpf.replace(/\D/g, '') === cpf)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return own.find((proposal) => month && monthOf(proposal.createdAt) === month) ?? own[0] ?? null;
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

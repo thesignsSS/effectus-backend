@@ -24,6 +24,9 @@ import { ItbiService } from './app/services/itbi.service.js';
 import { LaudoConsultationService } from './app/services/laudo-consultation.service.js';
 import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation-http.routes.js';
 import { MarketingHttpRoutes } from './app/infra/http/marketing-http.routes.js';
+import { ProposalControlHttpRoutes } from './app/infra/http/proposal-control-http.routes.js';
+import { SupabaseProposalControlStore } from './app/infra/supabase/supabase-proposal-control.store.js';
+import { ProposalControlService } from './app/services/proposal-control.service.js';
 import { NormativosHttpRoutes } from './app/infra/http/normativos-http.routes.js';
 import { IncidentsHttpRoutes, deriveIncidentAgentKey } from './app/infra/http/incidents-http.routes.js';
 import { SupabaseIncidentStore } from './app/infra/supabase/supabase-incident.store.js';
@@ -372,6 +375,17 @@ export function buildApp(): WhatsAppController {
   );
   caixaRegistrationRoutes.setNormativos(
     new NormativosHttpRoutes(normativoKnowledge, profileStore, logger, 40 * 1024 * 1024),
+  );
+  // Controle de clientes e de usados; pede matrícula nova ao corretor 5 dias antes de vencer.
+  const proposalControl = new ProposalControlService(
+    new SupabaseProposalControlStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+    proposalStore,
+    notificationService,
+    logger,
+  );
+  proposalControl.start();
+  caixaRegistrationRoutes.setProposalControl(
+    new ProposalControlHttpRoutes(proposalControl, profileStore, logger, 2 * 1024 * 1024),
   );
   caixaRegistrationRoutes.setMarketing(
     new MarketingHttpRoutes(
