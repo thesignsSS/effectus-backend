@@ -175,12 +175,19 @@ function monthsIn(text: string | undefined): Array<{ index: number; end: number;
 /** Data que é de outra coisa, não do começo do trabalho. */
 const OTHER_DATE = /NASC|VALID|VENC|EMISS|EMITID|ADMISS|ADMITID|CARTEIRA|CLT|RESIDEN|ENDERECO|CONTA|EXTRATO|CONTRACHEQUE|CASAD|CASAMENTO/;
 
+const APP_WORDS = /\b(UBER|99|IN ?DRIVER?|IFOOD|RAPPI|LALAMOVE|LOGGI|APLICATIVOS?|APPS?|INFORMAL)\b/g;
+/** Emprego de carteira: a data perto dele é a admissão, não o início no aplicativo. */
+const JOB_WORDS = /\b(CARTEIRA|CLT|ASSINAD[AO]|ASSINATURA|EMPRESA|LTDA|REGISTRAD[AO]|CONTRATAD[AO]|ADMITID[AO]|ADMISSAO|EMPREGO)\b/g;
+const lastMention = (text: string, words: RegExp) => [...text.matchAll(words)].at(-1)?.index ?? -1;
+
 /**
  * Início do trabalho que o corretor escreveu, mesmo chamando a renda de "informal"
  * (regra do escritório): "desde 03/2022", "começou em março de 2022", "uber, renda
  * informal, 03/2022" ou a resposta que é só a data. Outras datas do texto não contam.
+ * Com mais de um "desde" (PROP-623: carteira e Uber), vale o que fala do aplicativo;
+ * `otherJobs`: admissões dos outros empregos da pessoa.
  */
-function startInText(text: string | undefined, today: Date): string | undefined {
+function startInText(text: string | undefined, today: Date, otherJobs: Set<string>): string | undefined {
   const value = upper(text);
   // Aplicativo não existia antes de 2009, e o início não pode ser no futuro.
   const found = monthsIn(text).filter(({ date }) => {
@@ -189,10 +196,24 @@ function startInText(text: string | undefined, today: Date): string | undefined 
   });
   const lineOf = (index: number) => value.slice(value.lastIndexOf('\n', index - 1) + 1, index);
 
-  const said = found.find(({ index }) => /\b(DESDE|INICI\w*|COMECOU|COMECO|A PARTIR)\b[^\d\n]{0,30}$/.test(lineOf(index)) && !OTHER_DATE.test(lineOf(index).slice(-30)));
+  // Do que fala cada data: o que foi escrito desde a data anterior, valendo o mais perto dela.
+  const all = monthsIn(text);
+  const subject = (index: number): 'app' | 'job' | undefined => {
+    const from = Math.max(0, ...all.filter((item) => item.end <= index).map((item) => item.end));
+    const before = value.slice(from, index);
+    const app = lastMention(before, APP_WORDS);
+    const job = lastMention(before, JOB_WORDS);
+    return app < 0 && job < 0 ? undefined : app > job ? 'app' : 'job';
+  };
+
+  const starts = found.filter(({ index }) => /\b(DESDE|INICI\w*|COMECOU|COMECO|A PARTIR)\b[^\d\n]{0,30}$/.test(lineOf(index)) && !OTHER_DATE.test(lineOf(index).slice(-30)));
+  const said =
+    starts.find(({ index }) => subject(index) === 'app') ??
+    starts.find(({ index, date }) => subject(index) === undefined && !otherJobs.has(date));
   if (said) return said.date;
 
-  return found.find(({ index, end }) => {
+  return found.find(({ index, end, date }) => {
+    if (subject(index) === 'job' || otherJobs.has(date)) return false;
     const before = lineOf(index);
     const rest = value.slice(end).split('\n')[0]!;
     const alone = !rest.replace(/[\s.,;!]/g, '') && (!before.trim() || /^RESPOSTA DO CORRETOR:\s*$/.test(before));
@@ -240,9 +261,17 @@ export function applyAppDriverIncome<T extends Data>(data: T, context: AppDriver
   );
   const isDriverActivity = !activity || DRIVER_ACTIVITIES.includes(activity);
   const keepsInformal = !isDriverActivity && (!saidDriver || otherWork === activity);
+  // Data igual à admissão de outro emprego veio dele, não do aplicativo.
+  const otherJobs = new Set(
+    incomes
+      .filter((income) => !platformOfIncome(income))
+      .map((income) => formatDeclaredStartDate(income['Data de Admissão']))
+      .filter(Boolean),
+  );
+  const readInformalStart = formatDeclaredStartDate(data['Data de Início da Renda Informal']);
   const start =
-    (keepsInformal ? '' : formatDeclaredStartDate(context.declaredStart) || formatDeclaredStartDate(data['Data de Início da Renda Informal'])) ||
-    startInText(context.additionalInfo, context.today ?? new Date());
+    (keepsInformal ? '' : formatDeclaredStartDate(context.declaredStart) || (otherJobs.has(readInformalStart) ? '' : readInformalStart)) ||
+    startInText(context.additionalInfo, context.today ?? new Date(), otherJobs);
   const tracedDates = new Set(monthsIn(context.additionalInfo).map(({ key }) => key));
 
   const who = context.who ?? 'do cliente';
@@ -308,7 +337,7 @@ export function applyAppDriverIncome<T extends Data>(data: T, context: AppDriver
 
     // O extrato não traz o início: data lida que ninguém informou veio de outro lugar (ex.: carteira de trabalho).
     const readStart = formatDeclaredStartDate(read?.['Data de Admissão']);
-    income['Data de Admissão'] = start || (readStart && tracedDates.has(readStart.slice(3)) ? readStart : '');
+    income['Data de Admissão'] = start || (readStart && !otherJobs.has(readStart) && tracedDates.has(readStart.slice(3)) ? readStart : '');
     if (!income['Data de Admissão']) {
       issues.push(`Início no aplicativo${label ? ` (${label})` : ''} ${who}: falta informar desde quando trabalha nele (mês e ano).`);
     }

@@ -131,6 +131,37 @@ describe('motorista de aplicativo (PROP-622)', () => {
     expect(data).toMatchObject({ 'Renda Bruta': '2500,00', 'Data de Admissão': '25/07/2020', 'Ocupação': 'GERENTE', 'Renda Bruta (2ª renda)': '2000,00', 'Data de Admissão (2ª renda)': '01/03/2022' });
   });
 
+  it('carteira e aplicativo no mesmo texto: cada "desde" no seu lugar (PROP-623)', () => {
+    const job = {
+      ...client,
+      'CPF/CNPJ da Fonte Pagadora': '11222333000181',
+      'Nome da Fonte Pagadora': 'EMPRESA TESTE LTDA',
+      'Renda Bruta': '2500,00',
+      'Data de Admissão': '13/04/2026',
+      'Nome da Fonte Pagadora (2ª renda)': 'UBER DO BRASIL TECNOLOGIA',
+      'Data de Admissão (2ª renda)': '13/04/2026',
+      'Renda Bruta (2ª renda)': '1500,00',
+    };
+    const run = (additionalInfo: string, change = {}) => {
+      const { data, issues } = applyAppDriverIncome({ ...job, ...change }, { documents: four, additionalInfo, today });
+      expect(data['Data de Admissão']).toBe('13/04/2026');
+      expect(issues.length).toBe(data['Data de Admissão (2ª renda)'] ? 0 : 1);
+      return data['Data de Admissão (2ª renda)'];
+    };
+    for (const text of [
+      'tem 2 rendas\ntem a carteira assinada na empresa TESTE LTDA\na ultima assinatura e desde o dia 13/04/2026\ne trabalha na Uber desde 08/2022\nja trabalhou mais de 3 anos com carteira assinada',
+      'trabalha na uber desde 08/2022 e tem carteira assinada desde 13/04/2026',
+      'carteira assinada desde 13/04/2026 e desde 08/2022 roda na uber',
+      'carteira assinada desde 13/04/2026, também é motorista de aplicativo\ndesde agosto de 2022',
+    ]) {
+      expect(run(text), text).toBe('01/08/2022');
+      expect(run(text, { 'Data de Início da Renda Informal': '13/04/2026' }), text).toBe('01/08/2022');
+    }
+    // Só a data da carteira: pergunta o início no aplicativo.
+    expect(run('é uber e tem carteira assinada desde 13/04/2026')).toBe('');
+
+  });
+
   it('outra atividade informal de verdade fica; extrato de outra pessoa e quem não é motorista não mudam nada', () => {
     const baker = { ...read, 'Atividade da Renda Informal': 'CONFEITEIRO(A)' };
     expect(applyAppDriverIncome(baker, { documents: four, additionalInfo: 'faz uber e vende bolo', today }).data['Atividade da Renda Informal']).toBe('CONFEITEIRO(A)');
