@@ -77,3 +77,26 @@ export function incomeTaxAdmissionIssues(data: Data, who = 'do cliente'): string
   });
   return [...new Set(issues)];
 }
+
+/**
+ * Declaração de imposto de renda sem a original (só veio a retificadora) ou sem o recibo
+ * de entrega: a leitura escreve nos Alertas da Renda, que só o admin vê. Aqui vira pedido
+ * ao corretor (PROP-621).
+ */
+export function incomeTaxDocumentIssues(data: Data, who = 'do cliente'): string[] {
+  const missing = (data['Alertas da Renda'] ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .split(/[;.\n]/)
+    .filter((alert) => /\b(FALTA\w*|SEM|AUSENTE|AUSENCIA|NAO (VEIO|FOI|CONSTA|ESTA|APARECE))\b/.test(alert));
+
+  if (missing.some((alert) => /RETIFICADORA|DECLARACAO ORIGINAL/.test(alert))) {
+    return [
+      `Declaração de imposto de renda original ${who}, com o recibo de entrega: só veio a retificadora. Mande a original com o recibo e, se houver outras retificadoras, todas com os recibos.`,
+    ];
+  }
+  return missing.some((alert) => /RECIBO DE ENTREGA|RECIBO DA (ENTREGA|DECLARACAO)|\bO RECIBO\b/.test(alert))
+    ? [`Recibo de entrega da declaração de imposto de renda ${who}: não veio nos anexos. Mande o recibo.`]
+    : [];
+}

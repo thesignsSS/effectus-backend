@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   fillIncomeTaxAdmission,
   incomeTaxAdmissionIssues,
+  incomeTaxDocumentIssues,
 } from '../../src/app/domain/constants/caixa-income-tax-admission.js';
 import { findCompanyOpening } from '../../src/app/infra/http/company-opening.client.js';
 
@@ -70,6 +71,23 @@ describe('Data de Admissão da renda do imposto de renda (PROP-621)', () => {
       expect(await findCompanyOpening('11.222.333/0001-81')).toBe('10/02/2015');
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('só a retificadora, ou sem o recibo: pede ao corretor; outros alertas não (PROP-621)', () => {
+    const ask = (alert: string) => incomeTaxDocumentIssues({ 'Alertas da Renda': alert }, 'de MARIA TESTE');
+    for (const alert of [
+      'falta a declaração original para comparar com a retificadora',
+      'veio retificadora sem a original',
+      'renda de MEI em desacordo com a Receita; Falta a declaração original; falta o recibo de entrega',
+    ]) {
+      expect(ask(alert), alert).toEqual([
+        expect.stringMatching(/^Declaração de imposto de renda original de MARIA TESTE, com o recibo de entrega: só veio a retificadora/),
+      ]);
+    }
+    expect(ask('falta o recibo de entrega')).toEqual([expect.stringMatching(/^Recibo de entrega .* de MARIA TESTE: não veio/)]);
+    for (const alert of ['', 'declaração original entregue fora do prazo não é aceita', 'contrato de aluguel sem recibos', 'falta a sentença judicial']) {
+      expect(ask(alert), alert).toEqual([]);
     }
   });
 });
