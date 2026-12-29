@@ -381,7 +381,9 @@ async function runCadastro(
 
   const keptIntro = filler.keepOnly
     ? `Este cliente já tem cadastro no CAIXA Aqui com ${filler.keepOnly}: ` +
-      (filler.incomesAdded > 0
+      (filler.incomesChanged
+        ? `mantive o endereço e os outros dados porque o cadastro está com menos de 60 dias. ${filler.incomesInfo} `
+        : filler.incomesAdded > 0
         ? `mantive o que já estava lá porque o cadastro está com menos de 60 dias. ${filler.incomesInfo} `
         : `${filler.streetTypeInfo ? 'mantive o que já estava lá' : 'não fiz nenhuma alteração'} porque o cadastro está com menos de 60 dias. ${filler.incomesInfo ? `${filler.incomesInfo} ` : ''}`) +
       (filler.streetTypeInfo ? `${filler.streetTypeInfo} ` : '')
@@ -425,7 +427,7 @@ async function runCadastro(
 
   if (success && filler.keepOnly) {
     const agency = filler.agencyChanged
-      ? `${filler.incomesAdded > 0 || filler.streetTypeInfo ? 'Alterei' : 'Só alterei'} a agência para a nossa, ${filler.agencyLabel()}.`
+      ? `${filler.incomesAdded > 0 || filler.incomesChanged || filler.streetTypeInfo ? 'Alterei' : 'Só alterei'} a agência para a nossa, ${filler.agencyLabel()}.`
       : `A agência já era a nossa, ${filler.agencyLabel()}.`;
     return {
       status: 'already_registered',
@@ -611,6 +613,12 @@ class Filler {
   /** No modo keepOnly: o que aconteceu com as rendas da proposta que tem mais de uma (vai na mensagem). */
   incomesInfo = '';
   incomesAdded = 0;
+  /** No modo keepOnly: corrigiu ou excluiu alguma renda. */
+  incomesChanged = false;
+  /** No modo keepOnly: alguma renda formal da proposta está na Caixa (só então a informal pode sair). */
+  private formalConfirmed = false;
+  /** Fontes pagadoras já corrigidas nesta passada. */
+  private correctedSources: string[] = [];
   /** O CPF já tinha renda informal no CAIXA Aqui: fica como está e o cadastro é concluído com ela. */
   keptInformal = false;
   /** A Caixa mostrou comprovante com mais de 60 dias: dá para trocar as rendas antigas. */
@@ -659,6 +667,8 @@ class Filler {
     // fica como está; com mais de 60 dias, atualiza o endereço e troca a renda.
     if (this.keepOnly) {
       await this.emptyStreetType();
+      await this.correctFormalIncomes(dryRun);
+      if (this.stopped) return;
       await this.addMissingFormalIncomes(dryRun);
       if (this.stopped) return;
       await this.handleLeftoverInformal();
@@ -1533,8 +1543,9 @@ class Filler {
 
   /**
    * Renda informal antiga na Caixa e proposta só com renda formal (regra do escritório,
-   * PROP-622): com mais de 60 dias, exclui e avisa qual era; com menos, ou sem dar para
-   * saber a idade do cadastro, não mexe e avisa.
+   * PROP-622): exclui e avisa qual era, também com menos de 60 dias. Só avisa quando não
+   * deu para saber a idade do cadastro, ou quando o cadastro é recente e a renda formal da
+   * proposta não está nele (o cliente ficaria sem a renda).
    */
   private async handleLeftoverInformal(): Promise<void> {
     if (this.done.has('renda-informal-antiga') || this.relinkRetry || !this.onlyFormalIncome()) {
@@ -1552,7 +1563,14 @@ class Filler {
 
     if (this.keepOnly) {
       // Vai na mensagem de cadastro recente, que não mostra as outras observações.
-      this.incomesInfo = `${this.incomesInfo} A Caixa tem renda informal que não está na proposta${shown}: não excluí, confira.`.trim();
+      if (!this.formalConfirmed) {
+        this.addIncomesInfo(`A Caixa tem renda informal que não está na proposta${shown}: não excluí, confira.`);
+      } else if (await this.removeIncomes('informal', informal.count)) {
+        this.incomesChanged = true;
+        this.addIncomesInfo(`Excluí a renda informal que não está na proposta${shown}.`);
+      } else {
+        this.problem('tentei excluir a renda informal no CAIXA Aqui, mas ela continua na lista');
+      }
       return;
     }
 
@@ -1594,23 +1612,135 @@ class Filler {
         return listed.count === 0;
       }
 
-      // Chama a função da própria página (sem o clique, que pode abrir um "Deseja excluir?").
-      const navigation = this.page
-        .waitForEvent('framenavigated', { predicate: (frame) => frame === this.page.mainFrame(), timeout: 15_000 })
-        .catch(() => null);
-      await this.page.evaluate(({ name, index }) => {
-        const remove = (window as unknown as Record<string, unknown>)[name];
-
-        if (typeof remove === 'function') {
-          (remove as (position: number) => void)(index);
-        }
-      }, call);
-      await navigation;
-      await settle(this.page);
-      await ensureLoggedIn(this.page);
+      await this.callRemove(call);
     }
 
     return false;
+  }
+
+  /** Chama a função "Excluir" da própria página (sem o clique, que pode abrir um "Deseja excluir?"). */
+  private async callRemove(call: { name: string; index: number }): Promise<void> {
+    const navigation = this.page
+      .waitForEvent('framenavigated', { predicate: (frame) => frame === this.page.mainFrame(), timeout: 15_000 })
+      .catch(() => null);
+    await this.page.evaluate(({ name, index }) => {
+      const remove = (window as unknown as Record<string, unknown>)[name];
+
+      if (typeof remove === 'function') {
+        (remove as (position: number) => void)(index);
+      }
+    }, call);
+    await navigation;
+    await settle(this.page);
+    await ensureLoggedIn(this.page);
+  }
+
+  private addIncomesInfo(text: string): void {
+    this.incomesInfo = `${this.incomesInfo} ${text}`.trim();
+  }
+
+  /**
+   * Cadastro recente e proposta só com renda formal (regra do escritório, PROP-622): a renda
+   * da mesma fonte pagadora com valor, admissão ou comprovante diferente é trocada pela da
+   * proposta. Só exclui depois de conferir que tem tudo para cadastrar de novo. Fonte que não
+   * está na proposta, ou comprovante da Caixa mais novo que o da proposta: só avisa.
+   */
+  private async correctFormalIncomes(dryRun: boolean): Promise<void> {
+    if (
+      this.done.has('rendas-corrigidas') ||
+      this.relinkRetry ||
+      !this.onlyFormalIncome() ||
+      (await markControls(this.page, 'renda-formal-teste', { label: '^Caracter[íi]stica da Renda$' })) === 0
+    ) {
+      return;
+    }
+
+    this.done.add('rendas-corrigidas');
+    const proposal = [1, ...extraIncomeNumbers(this.data)].map((number) => {
+      const field = (name: string) => this.value(number === 1 ? name : `${name} (${number}ª renda)`);
+      const document = field('Documento de Comprovante de Renda') || 'CONTRACHEQUE/HOLLERITH';
+      return {
+        number,
+        source: withoutLeadingZeros(field('CPF/CNPJ da Fonte Pagadora')),
+        complete: FORMAL_INCOME_REQUIRED.every((name) => field(name)),
+        admission: field('Data de Admissão'),
+        gross: field('Renda Bruta'),
+        net: field('Renda Líquida'),
+        proof: incomeProofMonth(field('Data do Comprovante de Renda'), new Date(), document),
+      };
+    });
+    const read = async () => {
+      const { formal } = await this.page.evaluate(INCOME_LINKS);
+      return { incomes: listedFormalIncomes(formal.text), calls: formal.calls, count: formal.count };
+    };
+    const start = await read();
+    const matched = proposal.filter(({ source }) => start.incomes.some((income) => income.source === source));
+    this.formalConfirmed = matched.length > 0;
+
+    if (matched.length === 0) {
+      // Com mais de uma renda na proposta quem avisa é addMissingFormalIncomes.
+      if (proposal.length === 1) {
+        this.addIncomesInfo('A renda formal da proposta não está no CAIXA Aqui: não mexi nas rendas formais, confira.');
+      }
+      return;
+    }
+
+    for (const wanted of matched) {
+      const { incomes, calls, count } = await read();
+      const position = incomes.findIndex((income) => income.source === wanted.source);
+      const current = incomes[position];
+      const changes = current ? formalIncomeChanges(current, wanted) : [];
+
+      if (!current || changes.length === 0) {
+        continue;
+      }
+
+      const shown = `fonte pagadora ${wanted.source.padStart(wanted.source.length > 11 ? 14 : 11, '0')}: ${changes.join(', ')}`;
+      const found = calls[position]?.match(/(remove\w*Renda\w*)\s*\(\s*'?(\d+)'?\s*\)/i);
+      const repeated = [incomes, proposal].some((list) => list.filter(({ source }) => source === wanted.source).length > 1);
+      const reason = repeated
+        ? 'há mais de uma renda dessa fonte'
+        : isOlderMonth(wanted.proof, current.proof)
+          ? 'o comprovante da Caixa é mais novo que o da proposta'
+          : !wanted.complete || !wanted.proof
+            ? 'falta dado dessa renda na proposta'
+            : !found || count !== incomes.length
+              ? 'não consegui ler a lista de rendas'
+              : '';
+
+      if (reason || !found) {
+        this.addIncomesInfo(`A renda formal na Caixa está diferente da proposta (${shown}): não corrigi porque ${reason}; confira.`);
+        continue;
+      }
+
+      await this.callRemove({ name: found[1]!, index: Number(found[2]) });
+      const after = await read();
+
+      if (after.count !== count - 1 || after.incomes.some((income) => income.source === wanted.source)) {
+        this.problem(`tentei corrigir a renda formal no CAIXA Aqui (${shown}), mas não consegui excluir a antiga`);
+        this.stopped = true;
+        return;
+      }
+
+      const saved = await this.saveIncomesOneByOne(dryRun, [wanted.number]);
+
+      if (saved.length === 0) {
+        this.problem(`excluí a renda formal para corrigir (${shown}) e não consegui cadastrar de novo: confira as rendas no CAIXA Aqui`);
+        this.stopped = true;
+        return;
+      }
+
+      this.correctedSources.push(wanted.source);
+      this.incomesChanged = true;
+      this.addIncomesInfo(`Corrigi a renda formal pela proposta (${shown}).`);
+    }
+
+    const others = start.incomes.filter((income) => !proposal.some(({ source }) => source === income.source));
+    if (others.length > 0) {
+      this.addIncomesInfo(
+        `A Caixa tem renda formal que não está na proposta (${others.map(({ source, gross }) => `fonte pagadora ${source}, bruta ${gross || '?'}`).join('; ')}): não mexi, confira.`,
+      );
+    }
   }
 
   private async formalIncome(dryRun: boolean): Promise<void> {
@@ -1686,8 +1816,8 @@ class Filler {
 
   /**
    * Cadastro recente (nada é alterado) de quem tem mais de uma renda formal na proposta:
-   * compara as fontes pagadoras com a lista da Caixa e inclui só a que falta, sem excluir
-   * nem alterar as outras (pedido do escritório). Se nenhuma fonte da proposta
+   * compara as fontes pagadoras com a lista da Caixa e inclui só a que falta (a que está
+   * diferente é com correctFormalIncomes). Se nenhuma fonte da proposta
    * está na lista, não mexe: pode ser outro emprego, e o operador confere.
    */
   private async addMissingFormalIncomes(dryRun: boolean): Promise<void> {
@@ -1703,7 +1833,7 @@ class Filler {
 
     this.done.add('rendas-completadas');
     const { formal } = await this.page.evaluate(INCOME_LINKS);
-    const listed = incomeSourcesIn(formal.text);
+    const listed = [...incomeSourcesIn(formal.text), ...this.correctedSources];
     const sources = numbers.map((number) => ({
       number,
       source: withoutLeadingZeros(this.value(number === 1 ? 'CPF/CNPJ da Fonte Pagadora' : `CPF/CNPJ da Fonte Pagadora (${number}ª renda)`)),
@@ -1711,16 +1841,18 @@ class Filler {
     const missing = sources.filter(({ source }) => !listed.includes(source));
 
     if (missing.length === sources.length) {
-      this.incomesInfo = `A proposta tem ${sources.length} rendas formais e nenhuma das fontes pagadoras está no CAIXA Aqui: não mexi nas rendas, confira.`;
+      this.addIncomesInfo(`A proposta tem ${sources.length} rendas formais e nenhuma das fontes pagadoras está no CAIXA Aqui: não mexi nas rendas, confira.`);
       return;
     }
 
     if (missing.length === 0) {
       // Duas rendas da mesma fonte (ocupações diferentes): a lista pode ter só uma delas.
       const repeated = new Set(sources.map(({ source }) => source)).size < sources.length;
-      this.incomesInfo = repeated
-        ? `A proposta tem ${sources.length} rendas formais, duas da mesma fonte pagadora: confira se todas estão no CAIXA Aqui.`
-        : `As ${sources.length} rendas formais da proposta já estavam no CAIXA Aqui.`;
+      this.addIncomesInfo(
+        repeated
+          ? `A proposta tem ${sources.length} rendas formais, duas da mesma fonte pagadora: confira se todas estão no CAIXA Aqui.`
+          : `As ${sources.length} rendas formais da proposta já estavam no CAIXA Aqui.`,
+      );
       return;
     }
 
@@ -1728,7 +1860,7 @@ class Filler {
     this.incomesAdded = saved.length;
 
     if (saved.length > 0) {
-      this.incomesInfo = `Incluí ${saved.length === 1 ? 'a renda formal que faltava (fonte pagadora' : `as ${saved.length} rendas formais que faltavam (fontes pagadoras`} ${saved.join(', ')}).`;
+      this.addIncomesInfo(`Incluí ${saved.length === 1 ? 'a renda formal que faltava (fonte pagadora' : `as ${saved.length} rendas formais que faltavam (fontes pagadoras`} ${saved.join(', ')}).`);
     }
 
     if (saved.length < missing.length) {
@@ -1942,8 +2074,8 @@ const INCOME_LINKS = () => {
     (node) => node.children.length === 0 && /Lista de Rendas Informais/i.test(node.textContent ?? ''),
   );
   const groups = {
-    formal: { count: 0, text: '', first: '' },
-    informal: { count: 0, text: '', first: '' },
+    formal: { count: 0, text: '', first: '', calls: [] as string[] },
+    informal: { count: 0, text: '', first: '', calls: [] as string[] },
   };
   const tables = { formal: new Set<Element>(), informal: new Set<Element>() };
   const listed = document.getElementById('comprovada');
@@ -1960,6 +2092,7 @@ const INCOME_LINKS = () => {
 
     groups[kind].count += 1;
     groups[kind].first ||= code;
+    groups[kind].calls.push(code);
 
     if (table) {
       tables[kind].add(table);
@@ -2004,6 +2137,61 @@ const withoutLeadingZeros = (value: string) => value.replace(/\D/g, '').replace(
 /** CNPJ/CPF das fontes pagadoras na lista de rendas da Caixa (linha "Jurídica 07316197000898"), sem zeros à esquerda. */
 export function incomeSourcesIn(text: string): string[] {
   return [...text.matchAll(/(?:Jur[ií]dica|F[ií]sica)[:\s]*(\d[\d./-]{7,17})/gi)].map((found) => withoutLeadingZeros(found[1]!));
+}
+
+export interface ListedFormalIncome {
+  source: string;
+  admission: string;
+  gross: string;
+  net: string;
+  /** "06/2026"; vazio se não deu para ler. */
+  proof: string;
+}
+
+/** As rendas da "Lista de Rendas Formais" da Caixa, na ordem da tela. */
+export function listedFormalIncomes(text: string): ListedFormalIncome[] {
+  return text
+    .split(/(?=(?:Jur[ií]dica|F[ií]sica)[:\s]*\d[\d./-]{7,17})/i)
+    .filter((block) => incomeSourcesIn(block).length > 0)
+    .map((block) => {
+      const proof = findProofMonths(block)[0];
+      return {
+        source: incomeSourcesIn(block)[0]!,
+        admission: block.match(/Admiss[ãa]o[:\s]*(\d{2}\/\d{2}\/\d{4})/i)?.[1] ?? '',
+        gross: block.match(/Bruta[:\s]*([\d.]+,\d{2})/i)?.[1] ?? '',
+        net: block.match(/L[íi]quida[:\s]*([\d.]+,\d{2})/i)?.[1] ?? '',
+        proof: proof ? `${String(proof.month).padStart(2, '0')}/${proof.year}` : '',
+      };
+    });
+}
+
+/** Valor em centavos: "4.798,61", "4798,61" e "4798.61"; nulo se não deu para ler. */
+function moneyCents(value: string): number | null {
+  const text = value.replace(/[^\d.,]/g, '');
+  const plain = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(text) ? text.replace(/\./g, '') : text;
+  return /^\d+(\.\d+)?$/.test(plain) ? Math.round(Number(plain) * 100) : null;
+}
+
+/** O que muda da renda da Caixa para a da proposta ("bruta de 4798,62 para 4798,61"). Dado ilegível não conta. */
+export function formalIncomeChanges(current: ListedFormalIncome, wanted: Omit<ListedFormalIncome, 'source'>): string[] {
+  const money = (label: string, before: string, after: string) => {
+    const [from, to] = [moneyCents(before), moneyCents(after)];
+    return from !== null && to !== null && from !== to ? [`${label} de ${before} para ${after}`] : [];
+  };
+  const text = (label: string, before: string, after: string) =>
+    before && after && before !== after ? [`${label} de ${before} para ${after}`] : [];
+  return [
+    ...money('bruta', current.gross, wanted.gross),
+    ...money('líquida', current.net, wanted.net),
+    ...text('admissão', current.admission, wanted.admission),
+    ...text('comprovante', current.proof, wanted.proof),
+  ];
+}
+
+/** "05/2026" é antes de "06/2026"? Falso quando falta uma das datas. */
+function isOlderMonth(value: string, other: string): boolean {
+  const order = (month: string) => month.split('/').reverse().join('');
+  return Boolean(value && other) && order(value) < order(other);
 }
 
 /** Quantas rendas a "Lista de Rendas Formais" mostra (cada uma começa por Jurídica ou Física). */

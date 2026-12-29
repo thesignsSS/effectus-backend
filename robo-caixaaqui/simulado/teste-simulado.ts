@@ -24,12 +24,15 @@ import {
   streetTypeForExisting,
   toCaixaName,
   toMoney,
+  formalIncomeChanges,
+  listedFormalIncomes,
 } from '../src/cadastro.js';
 import type { RobotJob } from '../src/api.js';
 import { estateOf, estateWords, findCepCandidates, numberFits, rankCandidates, streetCore, type ViaCepEntry } from '../src/cep-correios.js';
 import { Cenario, instalarCaixaSimulado } from './caixa-simulado.js';
 
 /** Mês passado (MM/AAAA): comprovante de renda dentro dos 2 meses que a Caixa aceita. */
+const MES_ATUAL = `${String(new Date().getMonth() + 1).padStart(2, '0')}/${new Date().getFullYear()}`;
 const MES_PASSADO = (() => {
   const d = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
   return `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
@@ -366,12 +369,53 @@ assert.equal(informalAntiga.registro.campos.rendaRemovida, '1');
 assert.equal(informalAntiga.registro.campos.informalRemovida, '1', 'renda informal antiga excluída');
 assert.match(informalAntiga.resultado.message, /excluí a renda informal antiga que não está na proposta \(CONFEITEIRO, R\$ 1500,00\)/);
 
-// Menos de 60 dias: não exclui nada, só avisa.
+// Menos de 60 dias e a renda formal da proposta não está na Caixa: não exclui nada, só avisa.
 const informalRecente = await rodar('ja_cadastrado_informal_separada_recente', false);
 assert.equal(informalRecente.resultado.status, 'already_registered', informalRecente.resultado.message);
 assert.equal(informalRecente.registro.campos.informalRemovida, undefined);
 assert.equal(informalRecente.registro.campos.rendaRemovida, undefined);
 assert.match(informalRecente.resultado.message, /renda informal que não está na proposta \(CONFEITEIRO, R\$ 1500,00\): não excluí, confira/);
+
+// Menos de 60 dias e mesma fonte pagadora: corrige a formal pela proposta e exclui a informal.
+{
+  const mesmaFonte = { ...dados, 'CPF/CNPJ da Fonte Pagadora': '07316197000898' };
+  const corrigida = await rodar('ja_cadastrado_informal_separada_recente', false, mesmaFonte);
+  assert.equal(corrigida.resultado.status, 'already_registered', corrigida.resultado.message);
+  assert.equal(corrigida.registro.concluido, true);
+  assert.equal(corrigida.registro.campos.rendaRemovida, '1');
+  assert.equal(corrigida.registro.campos.informalRemovida, '1');
+  assert.match(corrigida.registro.campos.rendasSalvas ?? '', /^07316197000898\|[^;]+;$/, 'uma renda só, a da proposta');
+  assert.match(corrigida.resultado.message, /mantive o endereço e os outros dados .* Corrigi a renda formal pela proposta \(fonte pagadora 07316197000898: bruta de 2087,76 para /);
+  assert.match(corrigida.resultado.message, /Excluí a renda informal que não está na proposta \(CONFEITEIRO, R\$ 1500,00\)/);
+  assert.equal(corrigida.registro.campos.nomeReduzido, '', 'o resto do cadastro não muda');
+
+  // Já está igual: não exclui nem salva de novo.
+  const igual = await rodar('ja_cadastrado_renda_recente', false, {
+    ...mesmaFonte, 'Renda Bruta': '2.087,76', 'Renda Líquida': '1095,07', 'Data de Admissão': '10/07/2025', 'Data do Comprovante de Renda': MES_ATUAL,
+  });
+  assert.equal(igual.registro.campos.rendaRemovida, undefined);
+  assert.match(igual.resultado.message, /não fiz nenhuma alteração/);
+
+  // Comprovante da Caixa mais novo que o da proposta: só avisa.
+  const maisNovo = await rodar('ja_cadastrado_renda_recente', false, mesmaFonte);
+  assert.equal(maisNovo.registro.campos.rendaRemovida, undefined);
+  assert.match(maisNovo.resultado.message, /não corrigi porque o comprovante da Caixa é mais novo que o da proposta/);
+
+  // Falta dado na proposta: não exclui a da Caixa.
+  const incompleta = await rodar('ja_cadastrado_informal_separada_recente', false, { ...mesmaFonte, 'Data de Admissão': '' });
+  assert.equal(incompleta.registro.campos.rendaRemovida, undefined);
+  assert.match(incompleta.resultado.message, /não corrigi porque falta dado dessa renda na proposta/);
+
+  const lista = listedFormalIncomes(
+    'Jurídica\t11222333000181\nOcupação\tMOTORISTA\nAdmissão\t01/08/2026\nBruta\t4798,62\tLíquida\t3598,12\nData da Comprovação de Renda\t11/2026\nAlterar Excluir\n' +
+      'Jurídica\t07316197000898\nAdmissão\t10/07/2025\nBruta\t2087,76\tLíquida\t1095,07\nData da Comprovação de Renda\t6/2026',
+  );
+  assert.deepEqual(lista.map(({ source, gross, proof }) => [source, gross, proof]), [['11222333000181', '4798,62', '11/2026'], ['7316197000898', '2087,76', '06/2026']]);
+  assert.deepEqual(
+    formalIncomeChanges(lista[0]!, { gross: '4.798,61', net: '3598,11', admission: '01/08/2026', proof: '11/2026' }),
+    ['bruta de 4798,62 para 4.798,61', 'líquida de 3598,12 para 3598,11'],
+  );
+}
 
 // A proposta também tem renda informal, ou é "sem renda": a da Caixa fica como está, e avisa.
 const ficaComInformal: Array<Record<string, string>> = [
