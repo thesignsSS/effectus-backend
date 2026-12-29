@@ -12,6 +12,7 @@ import {
   sanitizeRegistrationData,
 } from '../domain/constants/caixa-registration-rules.js';
 import { Document } from '../domain/entities/document.entity.js';
+import { applyAppDriverIncome, withoutAppDriverFields } from '../domain/constants/caixa-app-driver-income.js';
 import {
   type CompanyOpeningLookup,
   fillIncomeTaxAdmission,
@@ -1298,19 +1299,32 @@ export class CaixaRegistrationService {
         ),
         [REGISTRATION_ALERT_FIELD]: '',
       });
-      const clientData = await fillIncomeTaxAdmission(checkedData, {
+      // Motorista de aplicativo: renda formal pelos 4 últimos extratos do aplicativo.
+      const appDriver = applyAppDriverIncome(checkedData, {
+        documents: readings,
+        additionalInfo: input.form.additionalInfo,
+        declaredStart: input.form.informalStartDate,
+      });
+      const clientData = await fillIncomeTaxAdmission(appDriver.data, {
         declaredStart: input.form.informalStartDate,
         companyOpening: this.companyOpening,
       });
 
       // Cônjuge ou segundo proponente: o principal é quem tem a (maior) renda.
       const otherExtracted = await this.extractOtherPerson(session, clientData, input.proposalId);
-      const otherData = otherExtracted
-        ? await fillIncomeTaxAdmission(applyCaixaDefaults(
-            applyCaixaExtractionRules(otherExtracted, { hasCivilCertificate: civilCertificate, otherPerson: true, payslipAttached }),
-            this.config.defaults,
-          ), { companyOpening: this.companyOpening })
+      const otherAppDriver = otherExtracted
+        ? applyAppDriverIncome(
+            applyCaixaDefaults(
+              applyCaixaExtractionRules(otherExtracted, { hasCivilCertificate: civilCertificate, otherPerson: true, payslipAttached }),
+              this.config.defaults,
+            ),
+            { documents: readings, who: `de ${otherExtracted['Nome do Cliente Completo'] || '2º proponente'}` },
+          )
         : undefined;
+      const otherData = otherAppDriver
+        ? await fillIncomeTaxAdmission(otherAppDriver.data, { companyOpening: this.companyOpening })
+        : undefined;
+      const appDriverIssues = input.previousResult ? [] : [...appDriver.issues, ...(otherAppDriver?.issues ?? [])];
       const arranged = arrangeRegistrationPeople(clientData, otherData);
       const registrationData = arranged.principal;
       const people: CaixaRegistrationPerson[] = arranged.second
@@ -1358,7 +1372,7 @@ export class CaixaRegistrationService {
         input.previousResult || readings.length === 0
           ? []
           : incompleteDocumentIssues(
-              missing,
+              withoutAppDriverFields(data, missing),
               {
                 identity: hasIdentityDocument(data, attachedKinds),
                 residence: hasResidenceDocument(data, attachedKinds),
@@ -1381,7 +1395,9 @@ export class CaixaRegistrationService {
         // Tudo que vai para o CAIXA Aqui precisa do documento anexado para conferir.
         attachedKinds,
           dataFromAttachments: true,
-        }),
+        }).filter((issue) => appDriverIssues.length === 0 || !issue.startsWith('Comprovante de renda')),
+        // Aplicativo: mês de extrato que falta e desde quando trabalha nele.
+        ...appDriverIssues,
         ...incompleteIssues(registrationData, missingFields),
         // Renda informal pela metade: pede ao corretor o que falta (atividade, início, valor).
         ...informalIncomeIssues(missingFields),

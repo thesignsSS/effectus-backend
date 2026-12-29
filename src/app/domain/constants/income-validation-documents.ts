@@ -1,4 +1,5 @@
 import type { CustomerRegistrationData } from './customer-registration-fields.constants.js';
+import { readAppStatement } from './caixa-app-driver-income.js';
 import {
   CAIXA_FORMAL_INCOME_FIELDS,
   CAIXA_INFORMAL_INCOME_FIELDS,
@@ -30,7 +31,7 @@ export type IncomeDocumentKind =
  * Versão das regras abaixo. Mudou a regra: os tipos guardados com versão
  * antiga são refeitos uma vez (ex.: a matrícula que virou "identidade").
  */
-export const DOCUMENT_KINDS_VERSION = '4';
+export const DOCUMENT_KINDS_VERSION = '5';
 export const DOCUMENT_KINDS_VERSION_KEY = '__versao';
 
 export type IncomeValidationType = 'Renda formal' | 'Renda informal' | 'Renda mista';
@@ -112,6 +113,11 @@ export function classifyIncomeDocument(filename: string, text = ''): IncomeDocum
 
   if (name.startsWith(normalize(CAIXA_REGISTRATION_FORM_FILENAME_PREFIX))) {
     return 'ficha_cadastro';
+  }
+
+  // Extrato de ganhos de aplicativo: o rodapé fala em "declaração de imposto de renda" (PROP-622).
+  if (readAppStatement({ originalName: filename, text })) {
+    return 'contracheque';
   }
 
   // Nome que só pode ser conta de endereço ("endereco.jpg", "luz.pdf", "conta agua").

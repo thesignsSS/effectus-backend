@@ -253,7 +253,7 @@ describe('CaixaRegistrationService', () => {
     expect(suggestion.documents.map((document) => document.kind)).toEqual(['contracheque', 'identidade']);
     // Só o de nome sem pista foi lido.
     expect(storage.download).toHaveBeenCalledExactlyOnceWith('a');
-    expect((await store.getById(job.id))!.documentKinds).toEqual({ 'IMG_9.jpg': 'contracheque', 'rg.jpg': 'identidade', __versao: '4' });
+    expect((await store.getById(job.id))!.documentKinds).toEqual({ 'IMG_9.jpg': 'contracheque', 'rg.jpg': 'identidade', __versao: '5' });
 
     // Na próxima vez usa o tipo guardado.
     await service.getIncomeValidationSuggestion({ proposalId: 'p1', userId: 'corretor-1' });
@@ -265,7 +265,7 @@ describe('CaixaRegistrationService', () => {
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
     await store.update(job.id, {
       registrationData: { 'Tipo de Fonte': 'JURÍDICA', 'Renda Bruta': '3000,00', 'Nome da Fonte Pagadora': 'EMPRESA X' } as never,
-      documentKinds: { 'cnh.pdf': 'identidade', 'holerite.pdf': 'contracheque', __versao: '4' },
+      documentKinds: { 'cnh.pdf': 'identidade', 'holerite.pdf': 'contracheque', __versao: '5' },
       simulationValues: { propertyValue: 120000 },
     });
     let formData: Record<string, unknown> = { outro: 'mantém' };
@@ -720,7 +720,7 @@ describe('CaixaRegistrationService', () => {
     const job = await store.createForProposal({ proposalId: 'p1', clientCpf: '52998224725', clientName: 'MARIA' });
     await store.update(job.id, {
       registrationData: { 'Atividade da Renda Informal': 'CONFEITEIRO(A)' } as never,
-      documentKinds: { 'IMG_1.jpg': 'identidade', __versao: '4' },
+      documentKinds: { 'IMG_1.jpg': 'identidade', __versao: '5' },
       simulationValues: { propertyValue: 220000, financedAmountValue: 176000 },
     });
     const proposalStore = {
@@ -1011,6 +1011,67 @@ describe('CaixaRegistrationService', () => {
     expect(job.documentIssues).toContain(
       'Renda informal do cliente: falta informar qual a atividade (o que faz para ganhar essa renda).',
     );
+    expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
+  });
+
+  it('motorista de aplicativo com 3 extratos: pede o mês que falta e o início, e não a renda informal (PROP-622)', async () => {
+    const label = (back: number) => {
+      const day = new Date(new Date().getFullYear(), new Date().getMonth() - back, 15);
+      return `${day.toLocaleDateString('pt-BR', { month: 'long' })} ${day.getFullYear()}`;
+    };
+    const months = [1, 2, 3].map(label);
+    let read = 0;
+    const store = new MemoryStore();
+    const extractor = {
+      extractRegistrationData: vi.fn(async () => ({
+        data: { 'CPF/CNPJ da Fonte Pagadora': '17895646000187', 'Nome da Fonte Pagadora': 'UBER DO BRASIL TECNOLOGIA', 'Renda Bruta': '900,00', 'Renda Líquida': '800,00', 'Data de Admissão': '25/07/2020' },
+        extractionEngine: 'teste',
+      })),
+      extractOtherPersonData: vi.fn().mockResolvedValue(undefined),
+    };
+    const agreementLetter = { sendForProposal: vi.fn(), requestDocuments: vi.fn().mockResolvedValue(undefined) };
+    const service = new CaixaRegistrationService(
+      { enabled: true, defaults: {}, robotOfflineAfterMs: 60_000, runningTimeoutMs: 60_000 },
+      store,
+      {} as never,
+      {} as never,
+      {
+        execute: vi.fn(async () => ({
+          text: `Uber do Brasil Tecnologia Resumo fiscal ${months[read++]} Ganhos Brutos R$ 900,00`,
+          confidence: 1,
+          visionInputs: [],
+        })),
+      } as never,
+      extractor as never,
+      {
+        notifyAdminsAboutCaixaRegistration: vi.fn().mockResolvedValue([]),
+        notifyBrokerAboutDocumentIssues: vi.fn().mockResolvedValue([]),
+        listAdminUserIds: vi.fn().mockResolvedValue([]),
+      } as never,
+      { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+      agreementLetter,
+    );
+
+    await service.startForProposal({
+      proposalId: 'p1',
+      proposalCode: 'PROP-1',
+      brokerUserId: 'corretor-1',
+      clientName: 'MARIA TESTE',
+      brokerName: 'CORRETOR',
+      form: { additionalInfo: 'ele é uber, renda informal de 2800', informalIncome: '2800' } as never,
+      documents: months.map((_, index) => ({ filename: `uber ${index}.jpg`, buffer: Buffer.from(String(index)) })) as never,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const job = (await store.getByProposalId('p1'))!;
+    expect(job.documentIssues).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(`Extrato Uber de ${label(4).replace(' ', '/')} do cliente: falta esse mês`),
+        expect.stringContaining('falta informar desde quando trabalha nele'),
+      ]),
+    );
+    expect(job.documentIssues!.join('\n')).not.toMatch(/Renda informal|Contracheque|Comprovante de renda/);
+    expect(job.registrationData['Renda Bruta']).toBe('');
     expect(agreementLetter.requestDocuments).toHaveBeenCalledWith('p1', job.documentIssues);
   });
 
