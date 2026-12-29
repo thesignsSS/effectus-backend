@@ -20,6 +20,7 @@ import {
   requiredMissingOnScreen,
   setCepFinderForTests,
   splitStreetType,
+  streetTypeForExisting,
   toCaixaName,
   toMoney,
 } from '../src/cadastro.js';
@@ -263,6 +264,34 @@ assert.equal(recente.registro.concluido, true);
 assert.equal(recente.registro.campos.agencia, '9', 'agência trocada');
 assert.equal(recente.registro.campos.fh, 'false', 'Financiamento Habitacional da Caixa ficou como estava');
 assert.equal(recente.registro.campos.nomeReduzido, '', 'nada preenchido');
+
+// Cadastro recente com o tipo de logradouro vazio: a Caixa não avança sem ele. O robô escolhe
+// só o tipo (mesmo CEP e mesma rua da proposta), não mexe no resto e conclui.
+{
+  const semTipo = await rodar('ja_cadastrado_recente_sem_tipo_logradouro', false, { ...dados, 'Tipo de Logradouro': 'RUA', Endereço: 'NA DAS FLORES' });
+  assert.equal(semTipo.resultado.status, 'already_registered', semTipo.resultado.message);
+  assert.match(semTipo.resultado.message, /tipo de logradouro estava vazio .* escolhi "RUA"/);
+  assert.doesNotMatch(semTipo.resultado.message, /nenhuma alteração|Só alterei/);
+  assert.equal(semTipo.registro.concluido, true);
+  assert.equal(semTipo.registro.campos.tipoLog, 'R  ');
+  assert.equal(semTipo.registro.campos.logradouro, 'DAS FLORES', 'a rua da Caixa ficou como estava');
+  assert.equal(semTipo.registro.campos.numero, '10', 'o número da Caixa ficou como estava');
+  assert.equal(semTipo.registro.campos.nomeReduzido, '', 'nada mais preenchido');
+
+  // Outra rua na proposta: não chuta o tipo, para e avisa.
+  const outraRua = await rodar('ja_cadastrado_recente_sem_tipo_logradouro', false, { ...dados, 'Tipo de Logradouro': 'AVENIDA', Endereço: 'BRASIL' });
+  assert.equal(outraRua.resultado.status, 'needs_review', outraRua.resultado.message);
+  assert.match(outraRua.resultado.message, /Selecione o tipo de logradouro/);
+  assert.equal(outraRua.registro.concluido, false);
+
+  const tipos = ['ÁREA', 'AVENIDA', 'RUA', 'TRAVESSA'];
+  const proposta = { street: 'DAS FLORES', cep: '60000-000', type: 'TR' };
+  assert.equal(streetTypeForExisting({ street: 'AV BRASIL', cep: '' }, proposta, tipos), 'AVENIDA', 'escrito na rua da Caixa');
+  assert.equal(streetTypeForExisting({ street: 'DAS FLORES', cep: '60000000' }, proposta, tipos), 'TRAVESSA');
+  assert.equal(streetTypeForExisting({ street: 'DAS FLORES', cep: '60000001' }, proposta, tipos), undefined, 'outro CEP');
+  assert.equal(streetTypeForExisting({ street: '', cep: '60000000' }, proposta, tipos), undefined, 'rua vazia');
+  assert.equal(streetTypeForExisting({ street: 'DAS FLORES', cep: '60000000' }, { ...proposta, type: '' }, tipos), undefined, 'proposta sem tipo');
+}
 
 // Residência antiga, renda recente: abre de novo sem mexer em nada, só a agência, e conclui.
 const rendaRecente = await rodar('ja_cadastrado_renda_recente', false);

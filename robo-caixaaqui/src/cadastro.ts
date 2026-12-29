@@ -383,7 +383,8 @@ async function runCadastro(
     ? `Este cliente já tem cadastro no CAIXA Aqui com ${filler.keepOnly}: ` +
       (filler.incomesAdded > 0
         ? `mantive o que já estava lá porque o cadastro está com menos de 60 dias. ${filler.incomesInfo} `
-        : `não fiz nenhuma alteração porque o cadastro está com menos de 60 dias. ${filler.incomesInfo ? `${filler.incomesInfo} ` : ''}`)
+        : `${filler.streetTypeInfo ? 'mantive o que já estava lá' : 'não fiz nenhuma alteração'} porque o cadastro está com menos de 60 dias. ${filler.incomesInfo ? `${filler.incomesInfo} ` : ''}`) +
+      (filler.streetTypeInfo ? `${filler.streetTypeInfo} ` : '')
     : '';
 
   if (filler.problems.length > 0) {
@@ -424,7 +425,7 @@ async function runCadastro(
 
   if (success && filler.keepOnly) {
     const agency = filler.agencyChanged
-      ? `${filler.incomesAdded > 0 ? 'Alterei' : 'Só alterei'} a agência para a nossa, ${filler.agencyLabel()}.`
+      ? `${filler.incomesAdded > 0 || filler.streetTypeInfo ? 'Alterei' : 'Só alterei'} a agência para a nossa, ${filler.agencyLabel()}.`
       : `A agência já era a nossa, ${filler.agencyLabel()}.`;
     return {
       status: 'already_registered',
@@ -605,6 +606,8 @@ class Filler {
   /** No modo keepOnly: a agência apareceu na tela / foi trocada para a da Effectus. */
   agencySeen = false;
   agencyChanged = false;
+  /** No modo keepOnly: tipo de logradouro que estava vazio e o robô escolheu (sem ele a Caixa não avança). */
+  streetTypeInfo = '';
   /** No modo keepOnly: o que aconteceu com as rendas da proposta que tem mais de uma (vai na mensagem). */
   incomesInfo = '';
   incomesAdded = 0;
@@ -653,6 +656,7 @@ class Filler {
     // Cadastro que já existia: comprovante de residência ou de renda com menos de 60 dias
     // fica como está; com mais de 60 dias, atualiza o endereço e troca a renda.
     if (this.keepOnly) {
+      await this.emptyStreetType();
       await this.addMissingFormalIncomes(dryRun);
       if (this.stopped) return;
       await this.agencyOnly();
@@ -1004,6 +1008,45 @@ class Filler {
 
     if (this.done.has('Tipo de Logradouro')) {
       this.note(`o CEP não trouxe a rua: escolhi "${type}" no tipo de logradouro`);
+    }
+  }
+
+  /**
+   * Cadastro recente (nada é alterado) com o tipo de logradouro vazio na Caixa: ela não
+   * deixa sair da parte 1 sem ele. Escolhe só o tipo, sem mexer no resto do endereço, e só
+   * com fonte: o começo da rua que já está na Caixa ou o tipo da proposta quando o CEP e a
+   * rua são os mesmos. Sem fonte não chuta: a seta não avança e o operador confere.
+   */
+  private async emptyStreetType(): Promise<void> {
+    const query: LabelQuery = { label: '^Endere[çc]o$', after: '^CEP$' };
+    const found = await this.read('campo-TIPO-DE-LOGRADOURO', query, 0, (element) =>
+      element instanceof HTMLSelectElement
+        ? { value: element.value, options: Array.from(element.options).map((option) => option.text.trim()).filter(Boolean) }
+        : null,
+    );
+
+    if (!found?.result || found.result.value.trim()) {
+      return;
+    }
+
+    const inputValue = (element: Element) => (element as HTMLInputElement).value ?? '';
+    const street = (await this.read('rua-existente', query, 1, inputValue))?.result ?? '';
+    const cep = (await this.read('cep-existente', { label: '^CEP$' }, 0, inputValue))?.result ?? '';
+    const type = streetTypeForExisting(
+      { street, cep },
+      { street: this.value('Endereço'), cep: this.value('CEP'), type: this.value('Tipo de Logradouro') },
+      found.result.options,
+    );
+
+    if (!type) {
+      return;
+    }
+
+    this.data['Tipo de Logradouro'] = type;
+    await this.select('Tipo de Logradouro', query, 0);
+
+    if (this.done.has('Tipo de Logradouro')) {
+      this.streetTypeInfo = `O tipo de logradouro estava vazio e a Caixa não avança sem ele: escolhi "${type}".`;
     }
   }
 
@@ -2441,10 +2484,23 @@ const RURAL = /\b(ZONA RURAL|SITIO|FAZENDA|LOCALIDADE|POVOADO|ASSENTAMENTO|COMUN
  * sem tipo no endereço: SÍTIO se for zona rural, senão RUA.
  */
 export function splitStreetType(street: string, district: string, options: string[]): { type?: string; name: string } {
-  const key = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  const written = writtenStreetType(street, options);
+  if (written) {
+    return written;
+  }
+
+  const type = RURAL.test(streetKey(`${street} ${district}`)) ? 'SITIO' : 'RUA';
+  return { type: options.find((text) => streetKey(text) === type), name: street };
+}
+
+const streetKey = (text: string) =>
+  text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+
+/** Só o tipo que está escrito no começo do endereço; sem tipo escrito, undefined. */
+function writtenStreetType(street: string, options: string[]): { type: string; name: string } | undefined {
   const words = street.trim().split(/\s+/).filter(Boolean);
-  const plain = key(street);
-  const choices = options.map((text) => ({ text, key: key(text) })).filter((option) => option.key);
+  const plain = streetKey(street);
+  const choices = options.map((text) => ({ text, key: streetKey(text) })).filter((option) => option.key);
   const option = (wanted: string) => choices.find((choice) => choice.key === wanted)?.text;
 
   // Opção escrita por extenso no começo (ignora siglas curtas como "A" = ÁREA).
@@ -2455,10 +2511,38 @@ export function splitStreetType(street: string, district: string, options: strin
     return { type: direct.text, name: words.slice(direct.key.split(' ').length).join(' ') };
   }
 
-  const alias = STREET_TYPE_ALIASES[key(words[0] ?? '').replace(/[.:]$/, '')];
-  if (alias && words.length > 1 && option(alias)) {
-    return { type: option(alias), name: words.slice(1).join(' ') };
+  const alias = STREET_TYPE_ALIASES[streetKey(words[0] ?? '').replace(/[.:]$/, '')];
+  const aliased = alias ? option(alias) : undefined;
+  if (aliased && words.length > 1) {
+    return { type: aliased, name: words.slice(1).join(' ') };
   }
 
-  return { type: option(RURAL.test(key(`${street} ${district}`)) ? 'SITIO' : 'RUA'), name: street };
+  return undefined;
+}
+
+/**
+ * Tipo para um endereço que já está na Caixa sem ele: o escrito na própria rua ou, se o CEP
+ * e o nome da rua forem os da proposta, o da proposta. Sem fonte, undefined (não chuta).
+ */
+export function streetTypeForExisting(
+  existing: { street: string; cep: string },
+  proposal: { street: string; cep: string; type: string },
+  options: string[],
+): string | undefined {
+  const current = writtenStreetType(existing.street, options);
+  if (current) {
+    return current.type;
+  }
+
+  const digits = (text: string) => text.replace(/\D/g, '');
+  const typed = proposal.type.trim();
+  const full = typed && !streetKey(proposal.street).startsWith(`${streetKey(typed)} `) ? `${typed} ${proposal.street}` : proposal.street;
+  const written = writtenStreetType(full, options);
+  const name = streetKey(existing.street);
+
+  // A leitura às vezes traz uma sobra antes do nome ("NA DAS FLORES"): basta terminar igual.
+  return written && name && digits(existing.cep) && digits(existing.cep) === digits(proposal.cep) &&
+    ` ${streetKey(written.name)}`.endsWith(` ${name}`)
+    ? written.type
+    : undefined;
 }
