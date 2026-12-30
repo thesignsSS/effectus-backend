@@ -70,6 +70,8 @@ describe('Pasta do ITBI: qual documento é qual', () => {
     ['matricula atualizada.pdf', '', 'matricula'],
     ['CNH maria.pdf', '', 'identidade'],
     ['conta enel.pdf', '', 'residencia'],
+    ['DANFCOM.pdf', '', 'residencia'],
+    ['scan003.pdf', 'DOCUMENTO AUXILIAR DA NOTA FISCAL FATURA DE SERVIÇOS DE COMUNICAÇÃO ELETRÔNICA', 'residencia'],
     ['espelho da proposta.pdf', 'Matrícula do imóvel 12345', 'outro'],
     ['scan001.pdf', 'REGISTRO DE IMÓVEIS\nMATRÍCULA 12.345\nIMÓVEL: um terreno, inscrito no IPTU sob 99\ncertidão de casamento', 'matricula'],
     ['scan002.pdf', 'CERTIDÃO DE CASAMENTO\nMATRÍCULA: 0192 0155', 'casamento'],

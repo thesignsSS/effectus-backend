@@ -136,6 +136,8 @@ const RULES: Array<{ kind: ItbiDocumentKind; pattern: RegExp }> = [
   { kind: 'cnd', pattern: /certidao negativa|\bcnd\b|certidao (positiva com efeito|de debitos)/ },
   { kind: 'iptu', pattern: /\biptu\b|imposto predial/ },
   { kind: 'contrato', pattern: /contrato (particular )?(de )?(promessa (de )?)?(compra|venda|compromisso)|minuta|compromisso de compra|contrato de financiamento/ },
+  // Conta de internet, telefone e energia no modelo novo de nota fiscal.
+  { kind: 'residencia', pattern: /\bdanf ?com\b|\bdanf ?3e\b|nota fiscal.{0,30}(comunicacao|energia eletrica)/ },
   { kind: 'casamento', pattern: /certidao de casamento|casamento|uniao estavel/ },
   { kind: 'empresa', pattern: /contrato social|cartao (do )?cnpj|comprovante de inscricao e de situacao cadastral|estatuto|alteracao contratual|certificado.{0,30}microempreendedor/ },
   { kind: 'matricula', pattern: /\bmatricula\b.{0,40}(imovel|atualizada|cartorio)|^matricula|registro (geral )?de imoveis|inteiro teor|onus reais/ },
