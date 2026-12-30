@@ -39,7 +39,7 @@ const DAY_MS = 24 * HOUR_MS;
 const READ_EVERY_MS = 5 * 60 * 1000;
 /** Matrículas abertas em cada rodada: a leitura de escaneado é pesada para o servidor. */
 const READS_PER_ROUND = 3;
-/** Os administradores só são avisados do que chegou há pouco, não dos anexos antigos. */
+/** Leitura duvidosa: os administradores só são avisados do que chegou há pouco, não dos anexos antigos. */
 const NEWS_DAYS = 3;
 const MAX_ATTEMPTS = 3;
 
@@ -307,7 +307,8 @@ export class ProposalControlService {
 
     if (reading.kind === 'issued') {
       // Só anda para a frente: matrícula antiga anexada depois não derruba a data que já vale.
-      updated = issued ? reading.date > issued : !due || matriculaDue(reading.date) > due;
+      // Sem emissão, o vencimento digitado costuma ser "mesmo dia do outro mês": até 3 dias de diferença é a mesma matrícula.
+      updated = issued ? reading.date > issued : !due || Date.parse(matriculaDue(reading.date)) >= Date.parse(due) - 3 * DAY_MS;
       if (updated) data = applyControlEdit(data, 'matriculaEmissao', reading.date, proposal.status);
     }
 
@@ -318,13 +319,14 @@ export class ProposalControlService {
         proposalId: proposal.id,
         kind: record?.kind ?? null,
         month: record?.month ?? null,
-        data: { ...data, matriculasLidas: seen.join(' ') },
+        data: { ...data, matriculasConferidas: seen.join(' ') },
       },
       null,
     );
 
     const recent = this.now().getTime() - Date.parse(document.uploadedAt) <= NEWS_DAYS * DAY_MS;
-    if (!recent || reading.kind === 'other' || (reading.kind === 'issued' && !updated)) return;
+    // Mudou a data: avisa sempre, porque a proposta pode ter a matrícula de mais de um imóvel.
+    if (reading.kind === 'other' || (reading.kind === 'issued' ? !updated : !recent)) return;
     await this.notifications.notifyAdminsAboutCaixaRegistration({
       proposalId: proposal.id,
       type: 'caixa_registration_attention',
@@ -386,7 +388,7 @@ function pickProposal(proposals: ControlProposal[], cpf: string, month: string |
   return own.find((proposal) => month && monthOf(proposal.createdAt) === month) ?? own[0] ?? null;
 }
 
-const seenDocuments = (record: ControlRecord | null) => String(record?.data.matriculasLidas ?? '').split(' ').filter(Boolean);
+const seenDocuments = (record: ControlRecord | null) => String(record?.data.matriculasConferidas ?? '').split(' ').filter(Boolean);
 const brDate = (iso: string) => iso.split('-').reverse().join('/');
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

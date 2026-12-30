@@ -125,7 +125,7 @@ export class SupabaseProposalControlStore implements ProposalControlStore {
           .from('proposal_documents')
           .select('id, proposal_id, filename, original_filename, document_scope, storage_location, uploaded_at')
           .in('proposal_id', ids)
-          .or('document_scope.eq.property,original_filename.ilike.*matr*cula*,filename.ilike.*matr*cula*')
+          .or('document_scope.eq.property,original_filename.ilike.*matr*cula*,filename.ilike.*matr*cula*,original_filename.ilike.*inteiro*teor*,original_filename.ilike.mat*,original_filename.ilike.certid*')
           .order('uploaded_at', { ascending: true })
           .limit(1000),
       ),
