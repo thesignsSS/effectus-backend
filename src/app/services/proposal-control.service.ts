@@ -6,6 +6,7 @@ import {
   type ControlKind,
   type ControlProposal,
   type ControlRow,
+  MATRICULA_MISSING,
   matriculaDue,
   matriculaRequestMessage,
   matriculaToRequest,
@@ -68,7 +69,7 @@ export class ProposalControlService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  /** De hora em hora, das 8h às 18h: matrícula perto de vencer é pedida ao corretor. */
+  /** De hora em hora, das 8h às 18h: matrícula que falta, vencida ou perto de vencer é pedida ao corretor. */
   start(): void {
     this.timer = setInterval(() => void this.requestDueMatriculas(), HOUR_MS);
     this.timer.unref();
@@ -131,6 +132,8 @@ export class ProposalControlService {
   async edit(kind: ControlKind, target: Target, key: string, value: unknown, author: Author): Promise<ControlRow> {
     const { record, proposal } = await this.find(target);
     const data = applyControlEdit(record?.data ?? {}, key, value, proposal?.status);
+    // Alguém conferiu a data à mão: a dúvida da leitura acabou.
+    if (key === 'matriculaEmissao' || key === 'matriculaVencimento') delete data.matriculaDuvida;
     const saved = await this.store.save(
       {
         id: record?.id,
@@ -217,8 +220,7 @@ export class ProposalControlService {
     if (!proposal) throw new Error('Esta linha não tem proposta no sistema: peça ao corretor por fora');
     const row = this.row('used', record, proposal);
     const due = toIsoDate(row.values.matriculaVencimento);
-    if (!record || !due) throw new Error('Preencha primeiro a emissão ou o vencimento da matrícula');
-    return this.row('used', await this.sendRequest(record, proposal, due, author), proposal);
+    return this.row('used', await this.sendRequest(record, proposal, due ?? MATRICULA_MISSING, author), proposal);
   }
 
   async requestDueMatriculas(): Promise<number> {
@@ -229,15 +231,24 @@ export class ProposalControlService {
 
     try {
       const today = officeDate(this.now());
-      for (const { record, proposal } of await this.usedEntries()) {
-        if (!record || !proposal) continue;
-        const due = matriculaToRequest(this.row('used', record, proposal), record.data, proposal.status, today);
-        if (!due) continue;
+      const entries = (await this.usedEntries()).flatMap(({ proposal }) => (proposal ? [proposal] : []));
+      const documents = (await this.store.documentsOf(entries.map(({ id }) => id))).filter(mayBeMatricula);
+      for (const { id } of entries) {
         try {
+          // A leitura dos anexos pode ter acabado de mudar esta linha.
+          const { record, proposal } = await this.find({ proposalId: id });
+          if (!proposal) continue;
+          const data = record?.data ?? {};
+          const due = matriculaToRequest(this.row('used', record, proposal), data, proposal.status, today);
+          if (!due) continue;
+          // Não pede ao corretor o que ele já mandou: falta ler, ou foi lida e alguém precisa conferir a data.
+          const own = documents.filter((document) => document.proposalId === id);
+          const seen = seenDocuments(record);
+          if (own.some((document) => !seen.includes(document.id) || document.id === data.matriculaDuvida)) continue;
           await this.sendRequest(record, proposal, due, null);
           sent += 1;
         } catch (error) {
-          this.logger.error('Controle: falha ao pedir a matrícula', { proposalId: proposal.id, error: messageOf(error) });
+          this.logger.error('Controle: falha ao pedir a matrícula', { proposalId: id, error: messageOf(error) });
         }
       }
     } catch (error) {
@@ -302,14 +313,18 @@ export class ProposalControlService {
     const { values } = this.row('used', record, proposal);
     const issued = toIsoDate(values.matriculaEmissao);
     const due = toIsoDate(values.matriculaVencimento);
-    let data = record?.data ?? {};
+    let data = { ...record?.data };
     let updated = false;
+    // Duvidosa que pode ser mais nova que a do Controle: segura o pedido ao corretor até alguém conferir.
+    const doubt = reading.kind === 'unsure' && (!due || document.uploadedAt.slice(0, 10) >= due || recentDays(document.uploadedAt, this.now()) <= NEWS_DAYS);
+    if (doubt) data.matriculaDuvida = document.id;
 
     if (reading.kind === 'issued') {
       // Só anda para a frente: matrícula antiga anexada depois não derruba a data que já vale.
       // Sem emissão, o vencimento digitado costuma ser "mesmo dia do outro mês": até 3 dias de diferença é a mesma matrícula.
       updated = issued ? reading.date > issued : !due || Date.parse(matriculaDue(reading.date)) >= Date.parse(due) - 3 * DAY_MS;
       if (updated) data = applyControlEdit(data, 'matriculaEmissao', reading.date, proposal.status);
+      if (updated) delete data.matriculaDuvida;
     }
 
     const seen = [...seenDocuments(record), document.id].filter((id) => existing.includes(id));
@@ -319,14 +334,13 @@ export class ProposalControlService {
         proposalId: proposal.id,
         kind: record?.kind ?? null,
         month: record?.month ?? null,
-        data: { ...data, matriculasConferidas: seen.join(' ') },
+        data: { ...data, matriculasVistas: seen.join(' ') },
       },
       null,
     );
 
-    const recent = this.now().getTime() - Date.parse(document.uploadedAt) <= NEWS_DAYS * DAY_MS;
     // Mudou a data: avisa sempre, porque a proposta pode ter a matrícula de mais de um imóvel.
-    if (reading.kind === 'other' || (reading.kind === 'issued' ? !updated : !recent)) return;
+    if (reading.kind === 'other' || (reading.kind === 'issued' ? !updated : !doubt)) return;
     await this.notifications.notifyAdminsAboutCaixaRegistration({
       proposalId: proposal.id,
       type: 'caixa_registration_attention',
@@ -342,10 +356,19 @@ export class ProposalControlService {
     });
   }
 
-  private async sendRequest(record: ControlRecord, proposal: ControlProposal, due: string, author: Author | null): Promise<ControlRecord> {
+  private async sendRequest(record: ControlRecord | null, proposal: ControlProposal, due: string, author: Author | null): Promise<ControlRecord> {
     const message = matriculaRequestMessage(due, officeDate(this.now()));
     // Marca antes de avisar: se algo falhar no meio, não repete o aviso a cada hora.
-    const saved = await this.store.save({ ...record, data: { ...record.data, matriculaPedida: due } }, author);
+    const saved = await this.store.save(
+      {
+        id: record?.id,
+        proposalId: proposal.id,
+        kind: record?.kind ?? null,
+        month: record?.month ?? null,
+        data: { ...record?.data, matriculaPedida: due },
+      },
+      author,
+    );
     await this.notifications.notifyBrokerAboutMatricula({
       proposalId: proposal.id,
       proposalCode: proposal.code,
@@ -388,7 +411,8 @@ function pickProposal(proposals: ControlProposal[], cpf: string, month: string |
   return own.find((proposal) => month && monthOf(proposal.createdAt) === month) ?? own[0] ?? null;
 }
 
-const seenDocuments = (record: ControlRecord | null) => String(record?.data.matriculasConferidas ?? '').split(' ').filter(Boolean);
+const seenDocuments = (record: ControlRecord | null) => String(record?.data.matriculasVistas ?? '').split(' ').filter(Boolean);
+const recentDays = (uploadedAt: string, now: Date) => (now.getTime() - Date.parse(uploadedAt)) / DAY_MS;
 const brDate = (iso: string) => iso.split('-').reverse().join('/');
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

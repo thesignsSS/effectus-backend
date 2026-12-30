@@ -144,19 +144,23 @@ describe('controle de usados', () => {
     expect(buildControlRow('used', { id: 'c1', data }, proposal({ status: 'engenharia' }), TODAY).values.matriculaVencimento).toBe('2027-01-03');
   });
 
-  it('pede matrícula nova 5 dias antes, uma vez, e não para as antigas', () => {
-    const due = (vencimento: string, extra = {}, status: ControlProposal['status'] = 'engenharia') => {
+  it('pede uma vez a matrícula que falta, a vencida e a que vence em 5 dias', () => {
+    const due = (vencimento: string | null, extra = {}, status: ControlProposal['status'] = 'engenharia') => {
       const data = { ...applyControlEdit({}, 'matriculaVencimento', vencimento), ...extra };
       return matriculaToRequest(buildControlRow('used', { id: 'c1', data }, proposal({ status }), TODAY), data, status, TODAY);
     };
     expect(due('04/01/2027')).toBeNull();
     expect(due('03/01/2027')).toBe('2027-01-03');
     expect(due('29/12/2026')).toBe('2026-12-29');
-    expect(due('28/12/2026')).toBeNull();
+    expect(due('28/12/2026')).toBe('2026-12-28');
+    expect(due('28/12/2026', { matriculaPedida: '2026-12-28' })).toBeNull();
+    expect(due(null)).toBe('falta');
+    expect(due(null, { matriculaPedida: 'falta' })).toBeNull();
     expect(due('03/01/2027', { matriculaPedida: '2027-01-03' })).toBeNull();
     expect(due('03/01/2027', {}, 'registro')).toBeNull();
     expect(matriculaRequestMessage('2027-01-03', TODAY)).toContain('vence em 03/01/2027');
     expect(matriculaRequestMessage('2026-12-01', TODAY)).toContain('venceu em 01/12/2026');
+    expect(matriculaRequestMessage('falta', TODAY)).toContain('Não encontramos a matrícula');
   });
 });
 
