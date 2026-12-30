@@ -269,17 +269,17 @@ export class ProposalControlService {
     try {
       const entries = (await this.usedEntries()).flatMap(({ record, proposal }) => (proposal ? [{ record, proposal }] : []));
       const documents = (await this.store.documentsOf(entries.map(({ proposal }) => proposal.id))).filter(mayBeMatricula);
+      const seen = new Set(entries.flatMap(({ record }) => seenDocuments(record)));
+      // A mais nova de todas primeiro: a que acabou de chegar não espera as antigas de outras propostas.
+      const waiting = documents
+        .filter(({ id }) => !seen.has(id))
+        .sort((a, b) => Date.parse(b.uploadedAt) - Date.parse(a.uploadedAt));
 
-      for (const { record, proposal } of entries) {
-        const own = documents.filter((document) => document.proposalId === proposal.id);
-        const seen = seenDocuments(record);
-        // A mais nova primeiro: é a que costuma valer.
-        for (const document of own.filter(({ id }) => !seen.includes(id)).reverse()) {
-          if (read >= READS_PER_ROUND) return read;
-          read += 1;
-          const reading = await this.readMatricula(document);
-          if (reading) await this.applyMatricula(document, reading, own.map(({ id }) => id));
-        }
+      for (const document of waiting.slice(0, READS_PER_ROUND)) {
+        read += 1;
+        const reading = await this.readMatricula(document);
+        const own = documents.filter(({ proposalId }) => proposalId === document.proposalId);
+        if (reading) await this.applyMatricula(document, reading, own.map(({ id }) => id));
       }
     } catch (error) {
       this.logger.warn('Controle: não consegui ler as matrículas anexadas', { error: messageOf(error) });

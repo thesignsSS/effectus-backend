@@ -18,6 +18,19 @@ describe('data de emissão da matrícula', () => {
     expect(read(`${HEAD}Certidão válida por 30 dias, na forma do art. 19 da Lei 6.015/73. HORIZONTE-CE, 30 de novembro de 2026`)).toEqual({ kind: 'issued', date: '2026-11-30' });
   });
 
+  it('entende "Cidade, dd/mm/aaaa hh:mm" no fecho, mas não uma data solta', () => {
+    const closing = `${HEAD}Certidão extraída nos termos do artigo 19. Esta certidão é válida por 30 (trinta) dias.\n`;
+    expect(read(`${closing}Emolumentos: 100,00 Horizonte, 05/02/2026 08:15:00 - 08:16\nAssinado digitalmente`)).toEqual({ kind: 'issued', date: '2026-02-05' });
+    expect(read(`${closing}Protocolo 123 05/02/2026 08:15:00`)).toEqual({ kind: 'unsure' });
+  });
+
+  it('certidão em duas colunas: a data vem antes da validade', () => {
+    const text = `${HEAD}Continuação da certidão da matrícula, cujo último ato é AV.2, datada de 05 de março de 2026. Busca em 08:15:00 06/03/2026.
+Certifico que a presente cópia contém todos os assentamentos da matrícula. Fortaleza, 06 de março de 2026. ASSINADO DIGITALMENTE
+Custas. CERTIDÃO VÁLIDA, SOMENTE COM SELO DE AUTENTICIDADE, POR 30 (TRINTA) DIAS`;
+    expect(read(text)).toEqual({ kind: 'issued', date: '2026-03-06' });
+  });
+
   it('aceita a data com rótulo e ignora a validade', () => {
     expect(read(`${HEAD}Certidão de inteiro teor. Emitida em: 18/12/2026. Validade: 17/01/2027`)).toEqual({ kind: 'issued', date: '2026-12-18' });
   });

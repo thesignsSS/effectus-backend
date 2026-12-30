@@ -157,6 +157,15 @@ describe('controle de clientes e de usados', () => {
     expect((await service.list('used', ''))[0]!.values.observacao).toBe('falta o laudo');
   });
 
+  it('a matrícula que acabou de chegar passa na frente das antigas de outras propostas', async () => {
+    const old = ['a', 'b', 'c', 'd'].map((id, day) => matricula(id, `2026-11-0${day + 1}T12:00:00Z`));
+    const { service } = build([proposal('1', '11144477735'), proposal('2', '52998224725')], [...old, { ...matricula('nova', '2026-12-28T12:00:00Z'), proposalId: '2' }]);
+    readText.mockResolvedValue('ilegível');
+    expect(await service.readNewMatriculas()).toBe(3);
+    expect(readText.mock.calls.map(([document]) => document.id)).toEqual(['nova', 'd', 'c']);
+    expect(await service.readNewMatriculas()).toBe(2);
+  });
+
   it('vencida ou sem matrícula: pede uma vez; o botão pede de novo', async () => {
     const { service } = build([proposal('1', '11144477735'), proposal('2', '52998224725'), proposal('3', '39053344705', { status: 'assinatura_contrato' })]);
     await service.edit('used', { proposalId: '1' }, 'matriculaVencimento', '2026-10-02', ADMIN);
