@@ -100,6 +100,13 @@ export const ACTIVITY_SYNONYMS: Array<[RegExp, string]> = [
 
 const STOPWORDS = new Set(['DE', 'DA', 'DO', 'DAS', 'DOS', 'E', 'EM', 'A', 'O', 'AS', 'OS', 'COM', 'PARA', 'POR']);
 
+/**
+ * Palavras que o corretor escreve em qualquer recado e não dizem a função: "renda informal"
+ * virava PENSÃO INFORMAL, "autônoma" CAMINHONEIRO AUTONOMO, "extrato" EXTRATIVISTA (PROP-626).
+ */
+const GENERIC_WORD =
+  /^(INFORMA(L|IS)|AUTONOM[AO]S?|TRABALH(A|O|OU|AM|AR|ANDO|ADORA?)|CONTAS?|EXTRATOS?|ATIVIDADES?|SERVICOS?|EMPRESAS?|MATERIA(L|IS)|SEGUROS?|VEICULOS?|COMERCIA(L|IS)|DOMICILIO)$/;
+
 const stems = (text: string) =>
   new Set(
     plain(text)
@@ -124,7 +131,7 @@ export function closestInformalActivity(text: string | undefined): string {
     if (pattern.test(value)) return activity;
   }
 
-  const wanted = stems(value);
+  const wanted = stems(value.split(' ').filter((word) => !GENERIC_WORD.test(word)).join(' '));
   let best = '';
   let bestScore = 0;
 
@@ -140,6 +147,22 @@ export function closestInformalActivity(text: string | undefined): string {
   }
 
   return best;
+}
+
+/** O corretor dizendo que o CLIENTE é corretor: "ela é corretora", "profissão: corretor", "corretor de imóveis". */
+const CLIENT_IS_BROKER =
+  /(?:^|[\s,;:.-])(?:é|eh|como|de|(?:atividade|profiss[ãa]o|fun[çc][ãa]o|ocupa[çc][ãa]o)(?:\s+d[aeo]\s+cliente)?\s*[:=-]?)\s*(?:um\s+|uma\s+)?corretora?(?![\p{L}])|corretora?\s+(?:de\s|aut[ôo]nom|imobili[áa]ri)|^\s*corretora?\s*[.!]?\s*$/iu;
+
+/**
+ * Texto do corretor sem a palavra "corretor" quando ela fala dele mesmo. O rótulo
+ * "Resposta do corretor:" virava a atividade CORRETOR para o cliente (PROP-626).
+ */
+function withoutBrokerWord(text: string | undefined): string {
+  return (text ?? '')
+    .split('\n')
+    .map((line) => line.replace(/^\s*resposta do corretor:\s*/i, ''))
+    .map((line) => (CLIENT_IS_BROKER.test(line) ? line : line.replace(/corretor\p{L}*/giu, ' ')))
+    .join('\n');
 }
 
 /** "2500", "2.500", "2.500,00", "R$ 2500,5" → "2500,00" (vazio se não for número). */
@@ -225,7 +248,7 @@ export function applyInformalIncomeRules(
   const activity = result['Atividade da Renda Informal'] ?? '';
   if (!ACTIVITY_BY_PLAIN.has(plain(activity))) {
     result['Atividade da Renda Informal'] =
-      closestInformalActivity(activity) || closestInformalActivity(declared.additionalInfo) || activity;
+      closestInformalActivity(activity) || closestInformalActivity(withoutBrokerWord(declared.additionalInfo)) || activity;
   }
 
   if (!hasFormal && ACTIVITY_BY_PLAIN.has(plain(result['Atividade da Renda Informal'] ?? ''))) {

@@ -108,6 +108,34 @@ describe('renda informal', () => {
     }
   });
 
+  it('palavra genérica do recado não vira atividade', () => {
+    for (const text of ['renda informal', 'autônoma', 'trabalha por conta própria', 'segue o extrato da conta', 'atividade desde 01/2024', 'comprovante da empresa']) {
+      expect(closestInformalActivity(text)).toBe('');
+    }
+    expect(closestInformalActivity('contador')).toBe('CONTADOR');
+    expect(closestInformalActivity('caminhoneiro autônomo')).toBe('CAMINHONEIRO AUTONOMO');
+    expect(closestInformalActivity('serviços gerais')).toBe('SERVIÇOS GERAIS');
+    // Toda atividade da lista continua sendo achada pelo próprio nome.
+    for (const activity of CAIXA_INFORMAL_ACTIVITIES) expect(closestInformalActivity(activity)).toBe(activity);
+  });
+
+  it('"corretor" no comentário é quem enviou, não a atividade do cliente (PROP-626)', () => {
+    const activity = (additionalInfo: string) => applyInformalIncomeRules({}, { startDate: '01/2024', additionalInfo })['Atividade da Renda Informal'];
+
+    for (const text of [
+      'Resposta do corretor: maria@exemplo.com\n\nTELEFONE:\n(85) 9 0000 0000',
+      'Resposta do corretor: RENDA INFORMAL: R$ 2.000,00',
+      'O corretor vai mandar o extrato amanhã',
+      'renda informal, corretor vai confirmar',
+    ]) {
+      expect(activity(text)).toBe('');
+    }
+    for (const text of ['Resposta do corretor: ela é corretora', 'Resposta do corretor: Corretor', 'cliente trabalha como corretor', 'profissão: corretor', 'corretora de imóveis autônoma']) {
+      expect(activity(text)).toBe('CORRETOR');
+    }
+    expect(activity('Resposta do corretor: ela faz unha em casa')).toBe('MANICURE, PEDICURE');
+  });
+
   it('não mexe na renda formal de quem tem comprovante', () => {
     const result = applyInformalIncomeRules({
       'Documento de Comprovante de Renda': 'CONTRACHEQUE/HOLLERITH',
