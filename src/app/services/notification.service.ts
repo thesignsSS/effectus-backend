@@ -59,6 +59,7 @@ export class NotificationService {
         type: 'proposal_status_changed',
         title: 'Status da proposta atualizado',
         message: `A proposta ${input.proposalCode} mudou para ${STATUS_LABELS[input.nextStatus]}.`,
+        pushTitle: `${input.proposalCode}: ${STATUS_LABELS[input.nextStatus]}`,
       },
     ]);
   }
@@ -76,7 +77,27 @@ export class NotificationService {
       message: `${input.authorName} registrou um comentário na proposta ${input.proposalCode}.`,
       type: 'proposal_comment_added',
       excludeUserId: input.excludeUserId,
+      pushTitle: `${input.proposalCode}: novo comentário`,
     });
+  }
+
+  /** Comentário do escritório: avisa o corretor dono da proposta. */
+  async notifyBrokerAboutComment(input: {
+    proposalId: string;
+    proposalCode: string;
+    brokerUserId: string;
+    authorName: string;
+  }): Promise<NotificationItem[]> {
+    return this.store.createMany([
+      {
+        userId: input.brokerUserId,
+        proposalId: input.proposalId,
+        type: 'proposal_comment_added',
+        title: 'Novo comentário em proposta',
+        message: `${input.authorName} registrou um comentário na proposta ${input.proposalCode}.`,
+        pushTitle: `${input.proposalCode}: novo comentário`,
+      },
+    ]);
   }
 
   async notifyAdminsAboutResubmission(input: {
@@ -219,6 +240,7 @@ export class NotificationService {
         type: 'caixa_registration_attention',
         title: `Documentos pendentes na proposta ${input.proposalCode}`,
         message: `Confira na proposta o que falta mandar: ${first}${more}.`,
+        pushTitle: `${input.proposalCode}: falta documento`,
       },
     ]);
   }
@@ -237,6 +259,7 @@ export class NotificationService {
         type: 'caixa_registration_attention',
         title: `Atualize a matrícula da proposta ${input.proposalCode}`,
         message: input.message,
+        pushTitle: `${input.proposalCode}: atualize a matrícula`,
       },
     ]);
   }
@@ -385,6 +408,7 @@ export class NotificationService {
     message: string;
     type: CreateNotificationInput['type'];
     excludeUserId?: string;
+    pushTitle?: string;
   }): Promise<NotificationItem[]> {
     const adminIds = await this.store.listUserIdsByRole('admin');
     const recipients = adminIds.filter((userId) => userId !== input.excludeUserId);
@@ -396,6 +420,7 @@ export class NotificationService {
         type: input.type,
         title: input.title,
         message: input.message,
+        ...(input.pushTitle ? { pushTitle: input.pushTitle } : {}),
       })),
     );
   }

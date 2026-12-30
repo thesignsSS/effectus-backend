@@ -35,6 +35,11 @@ export interface CreateNotificationInput {
   type: NotificationType;
   title: string;
   message: string;
+  /**
+   * Título na tela do celular. Aparece com o aparelho bloqueado: só o número da proposta,
+   * nunca nome ou dado do cliente. Sem isto, o aviso fica só no sino.
+   */
+  pushTitle?: string;
 }
 
 export interface NotificationStore {
