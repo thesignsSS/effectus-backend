@@ -237,8 +237,9 @@ function parte2(existente = '', informalExistente = ''): string {
   <table>
     <tr><th class="titulo" colspan="4">Renda Formal</th></tr>
     <tr><td>Característica da Renda</td><td colspan="3"><select name="caract">${opcoes(['COMPROVADA', 'SEM RENDA'])}</select></td></tr>
-    <tr><td>Tipo de Fonte</td><td colspan="3"><select name="tipoFonte">${opcoes(['FÍSICA', 'JURÍDICA'])}</select></td></tr>
-    <tr><td>CNPJ</td><td colspan="3"><input name="cnpjFonte"> <input type="button" value="Consultar" onclick="document.getElementById('nomeFonte').value='EMPRESA EXEMPLO LTDA'"></td></tr>
+    <tr><td>Tipo de Fonte</td><td colspan="3"><select name="tipoFonte" onchange="trocaFonte()">${opcoes(['FÍSICA', 'JURÍDICA'])}</select></td></tr>
+    <tr id="trNumeroCnpj" hidden style="display: none"><td>CNPJ</td><td colspan="3"><input name="cnpjFonte"> <input type="button" value="Consultar" onclick="document.getElementById('nomeFonte').value='EMPRESA EXEMPLO LTDA'"></td></tr>
+    <tr id="trNumeroCpf"><td>CPF</td><td colspan="3"><input name="cpfFonte"> <input type="button" value="Consultar" onclick="document.getElementById('nomeFonte').value='MARIA TESTE'"></td></tr>
     <tr><td>Nome da Fonte Pagadora</td><td colspan="3"><input id="nomeFonte" disabled></td></tr>
     <tr><td>Ocupação</td><td colspan="3"><select name="ocupRenda">${opcoes(['ELETRICISTA E ASSEMELHADOS', 'VENDEDOR'])}</select></td></tr>
     <tr><td>Data de Admissão</td><td colspan="3"><input name="admissao"></td></tr>
@@ -274,7 +275,18 @@ function parte2(existente = '', informalExistente = ''): string {
   <input type="submit" value="Concluir Cadastro">
   </form>
   <script>
+    // Como na Caixa: as linhas CNPJ e CPF existem sempre, nesta ordem, e só a do Tipo de Fonte aparece.
+    function trocaFonte() {
+      var juridica = document.forms[0].tipoFonte.selectedIndex === 2;
+      [['trNumeroCnpj', juridica], ['trNumeroCpf', !juridica]].forEach(function (item) {
+        var tr = document.getElementById(item[0]);
+        tr.hidden = !item[1];
+        tr.style.display = item[1] ? 'table-row' : 'none';
+      });
+    }
     function salvarRenda() {
+      var fisica = document.forms[0].tipoFonte.selectedIndex === 1;
+      var fonte = (fisica ? document.forms[0].cpfFonte : document.forms[0].cnpjFonte).value;
       var linha = document.createElement('tr');
       var semRenda = document.forms[0].caract.value === '2';
       // Como na Caixa (PROP-598): "sem renda" não salva se já há renda informal ativa.
@@ -283,12 +295,12 @@ function parte2(existente = '', informalExistente = ''): string {
       if (!semRenda && !document.forms[0].comprovante.value) { alert('Selecione um comprovante de renda.'); return; }
       if (!semRenda && !/^\\d{2}\\/\\d{4}$/.test(document.forms[0].dtRefCompr.value)) { alert('Preencha a data de referencia do comprovante.'); return; }
       // Mesma fonte pagadora duas vezes: a cópia recusa, para testar a renda que não entra na lista.
-      if (!semRenda && document.getElementById('lista').textContent.includes(document.forms[0].cnpjFonte.value)) { alert('Renda já cadastrada para esta fonte pagadora.'); return; }
+      if (!semRenda && document.getElementById('lista').textContent.includes(fonte)) { alert('Renda já cadastrada para esta fonte pagadora.'); return; }
       if (!semRenda) {
         var f = document.forms[0];
-        document.getElementById('rendasSalvas').value += [f.cnpjFonte.value, f.ocupRenda.options[f.ocupRenda.selectedIndex].text, f.admissao.value, f.bruta.value, f.liquida.value, f.dtRefCompr.value].join('|') + ';';
+        document.getElementById('rendasSalvas').value += [fonte, f.ocupRenda.options[f.ocupRenda.selectedIndex].text, f.admissao.value, f.bruta.value, f.liquida.value, f.dtRefCompr.value].join('|') + ';';
       }
-      linha.innerHTML = semRenda ? '<td>Sem Renda</td><td></td>' : '<td>Jurídica</td><td>' + document.forms[0].cnpjFonte.value + '</td>';
+      linha.innerHTML = semRenda ? '<td>Sem Renda</td><td></td>' : '<td>' + (fisica ? 'Física' : 'Jurídica') + '</td><td>' + fonte + '</td>';
       document.getElementById('lista').appendChild(linha);
     }
     function salvarRendaInformal() {

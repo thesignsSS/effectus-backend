@@ -181,6 +181,21 @@ assert.equal(c.agencia, '9');
   );
   assert.match(varias.resultado.message, /3 rendas formais separadas/);
 
+  // Fonte pagadora pessoa física (autônomo, com o próprio CPF): vai no campo "CPF" (PROP-621).
+  const autonomo = { ...outraRenda(2, '11144477735', '1200,00'), 'Tipo de Fonte (2ª renda)': 'FÍSICA' };
+  const comAutonomo = await rodar('novo', false, { ...dados, ...autonomo });
+  assert.equal(comAutonomo.resultado.status, 'completed', comAutonomo.resultado.message);
+  assert.equal(comAutonomo.registro.campos.rendasSalvas, `${principal}11144477735|VENDEDOR|01/02/2024|1200,00|1000,00|${MES_PASSADO};`);
+  // Uma renda só, de pessoa física; e física antes da jurídica.
+  const soAutonomo = await rodar('novo', false, { ...dados, 'Tipo de Fonte': 'FÍSICA', 'CPF/CNPJ da Fonte Pagadora': '11144477735' });
+  assert.equal(soAutonomo.resultado.status, 'completed', soAutonomo.resultado.message);
+  assert.equal(soAutonomo.registro.campos.cpfFonte, '11144477735');
+  assert.equal(soAutonomo.registro.campos.cnpjFonte, '');
+  // Tentou antes e a Caixa ficou só com a 1ª: inclui a de pessoa física que falta.
+  const faltaAutonomo = await rodar('ja_cadastrado_renda_recente', false, { ...dados, 'CPF/CNPJ da Fonte Pagadora': '07316197000898', ...autonomo });
+  assert.match(faltaAutonomo.resultado.message, /Incluí a renda formal que faltava \(fonte pagadora 11144477735\)/);
+  assert.equal(faltaAutonomo.registro.campos.rendasSalvas, `11144477735|VENDEDOR|01/02/2024|1200,00|1000,00|${MES_PASSADO};`);
+
   // A Caixa recusou a 2ª: não conclui e diz qual foi.
   const recusada = await rodar('novo', false, { ...dados, ...outraRenda(2, '11222333000181', '1200,00') });
   assert.equal(recusada.resultado.status, 'needs_review');

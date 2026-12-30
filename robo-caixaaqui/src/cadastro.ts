@@ -920,7 +920,7 @@ class Filler {
     }
 
     const key = `campo-${simplify(field).replace(/[^A-Z0-9]+/g, '-')}`;
-    // Ex.: "CPF" (pessoa física, escondido) e "CNPJ" (jurídica) na Renda Formal: usa o visível.
+    // Linha com mais de um campo e o primeiro escondido: usa o visível.
     index = await this.visibleIndex(key, query, index);
     const found = await this.read(key, query, index, (element) => ({
       disabled: (element as HTMLInputElement).disabled || (element as HTMLInputElement).readOnly,
@@ -1776,12 +1776,20 @@ class Filler {
     }
   }
 
+  /**
+   * A Caixa tem uma linha "CNPJ" e outra "CPF" e só mostra a do Tipo de Fonte escolhido.
+   * A do CNPJ vem primeiro: procurar as duas juntas achava sempre ela (PROP-621).
+   */
+  private incomeSourceQuery(): LabelQuery {
+    return { label: simplify(this.value('Tipo de Fonte')).startsWith('FISICA') ? '^CPF$' : '^CNPJ$', after: '^Renda Formal$' };
+  }
+
   /** Preenche a Renda Formal com os dados atuais. Falso: comprovante sem data válida (parou). */
   private async fillFormalIncome(): Promise<boolean> {
     const section = '^Renda Formal$';
     await this.select('Característica da Renda', { label: '^Caracter[íi]stica da Renda$', after: section });
     await this.select('Tipo de Fonte', { label: '^Tipo de Fonte$', after: section });
-    await this.textWithConsult('CPF/CNPJ da Fonte Pagadora', { label: '^(CPF|CNPJ)$', after: section });
+    await this.textWithConsult('CPF/CNPJ da Fonte Pagadora', this.incomeSourceQuery());
     await this.select('Ocupação da Renda Formal', { label: '^Ocupa[çc][ãa]o$', after: section }, 0, anyOccupation);
     await this.text('Data de Admissão', { label: '^Data de Admiss[ãa]o$', after: section });
     await this.text('Renda Bruta', { label: '^Bruta$', after: section });
@@ -1914,7 +1922,7 @@ class Filler {
 
     const notFilled = FORMAL_INCOME_REQUIRED.filter((field) => !this.done.has(field));
     const source = this.value('CPF/CNPJ da Fonte Pagadora');
-    const query: LabelQuery = { label: '^(CPF|CNPJ)$', after: '^Renda Formal$' };
+    const query = this.incomeSourceQuery();
     const index = await this.visibleIndex('conferir-fonte-pagadora', query, 0);
     const shown = (await this.read('conferir-fonte-pagadora', query, index, (element) => (element as HTMLInputElement).value ?? ''))?.result ?? '';
 
