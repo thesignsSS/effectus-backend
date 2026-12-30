@@ -133,6 +133,7 @@ export const DATABASE_EXPECTATIONS: DatabaseExpectation[] = [
     contains: { 'regra:notifications.notifications_type_check': ['engineering_request_status_changed', 'engineering_request_comment_added'] },
   },
   { sql: '20261230_create_push_subscriptions.sql', has: tables('push_subscriptions', 'push_server_key') },
+  { sql: '20261230_create_caixa_robot_machines.sql', has: tables('caixa_robot_machines') },
 ];
 
 const LABEL: Record<string, string> = {

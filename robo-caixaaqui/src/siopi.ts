@@ -13,6 +13,7 @@ import {
   type SiopiCartorio,
 } from './api.js';
 import { config } from './config.js';
+import { isActiveMachine, waitForTurn } from './maquina.js';
 
 /**
  * Consulta de laudo no SIOPI (Engenharia → Consulta de laudo no site).
@@ -723,9 +724,24 @@ export function isSiopiSessionOpen(): boolean | null {
   return siopiSessionOpen;
 }
 
+let siopiPage: Page | null = null;
+let siopiBusy = false;
+
+/** Consultando laudo ou cartório agora? */
+export function isSiopiBusy(): boolean {
+  return siopiBusy;
+}
+
+/** Recarrega a aba do SIOPI depois de fechar a sessão (computador trocado no site). */
+export async function reloadSiopi(): Promise<void> {
+  siopiSessionOpen = false;
+  await siopiPage?.goto(SIOPI_HOME, { waitUntil: 'domcontentloaded', timeout: STEP_TIMEOUT }).catch(() => undefined);
+}
+
 /** Ciclo do SIOPI: aba própria, independente do cadastro no CAIXA Aqui. */
 export async function runSiopiLoop(context: BrowserContext, isStopping: () => boolean): Promise<void> {
   const page = await context.newPage();
+  siopiPage = page;
   await page.goto(SIOPI_HOME, { waitUntil: 'domcontentloaded', timeout: STEP_TIMEOUT }).catch(() => undefined);
   let lastLogged: boolean | null = null;
   let lastActivity = Date.now();
@@ -740,6 +756,7 @@ export async function runSiopiLoop(context: BrowserContext, isStopping: () => bo
         lastLogged = loggedIn;
       }
 
+      siopiBusy = loggedIn && isActiveMachine();
       const job = await claimLaudo(loggedIn ? 'ready' : 'logged_out', loggedIn ? null : SIOPI_LOGIN_MESSAGE);
 
       // Lista de cartórios pedida pelo site (antes da próxima consulta de laudo).
@@ -753,7 +770,7 @@ export async function runSiopiLoop(context: BrowserContext, isStopping: () => bo
       }
 
       // Parado e logado: monta a lista de cartórios do CE, um município por vez.
-      const municipio = loggedIn && !job ? await nextPrefetch().catch(() => null) : null;
+      const municipio = loggedIn && !job && isActiveMachine() ? await nextPrefetch().catch(() => null) : null;
 
       if (municipio) {
         const before = Date.now();
@@ -770,16 +787,18 @@ export async function runSiopiLoop(context: BrowserContext, isStopping: () => bo
       }
 
       if (!job) {
+        siopiBusy = false;
         // Mantém a sessão viva recarregando a tela de consulta (só com sessão aberta).
-        if (loggedIn && Date.now() - lastActivity > config.keepAliveMs) {
+        if (loggedIn && isActiveMachine() && Date.now() - lastActivity > config.keepAliveMs) {
           await page.goto(CONSULTA_URL, { waitUntil: 'domcontentloaded', timeout: STEP_TIMEOUT }).catch(() => undefined);
           lastActivity = Date.now();
         }
 
-        await sleep(config.pollMs);
+        await waitForTurn(config.pollMs);
         continue;
       }
 
+      siopiBusy = true;
       log(`Consultando laudo da matrícula ${job.matricula} (cartório ${job.cartorio}).`);
       const outcome = await consultarLaudo(page, job);
       lastActivity = Date.now();
@@ -792,6 +811,7 @@ export async function runSiopiLoop(context: BrowserContext, isStopping: () => bo
       });
       log(`Resultado: ${outcome.status} — ${outcome.message}`);
     } catch (error) {
+      siopiBusy = false;
       log('Erro no ciclo do SIOPI', error instanceof Error ? error.message : error);
       await sleep(config.pollMs);
     }

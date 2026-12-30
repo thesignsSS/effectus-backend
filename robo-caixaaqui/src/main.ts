@@ -7,10 +7,13 @@ import { cleanupPrints } from './limpeza.js';
 import { consultClient, isLoggedIn, keepAlive, registerClient } from './cadastro.js';
 import { CAIXA_BASE_URL, config, ROBOT_VERSION } from './config.js';
 import { runLiveView } from './live.js';
-import { isSiopiSessionOpen, runSiopiLoop } from './siopi.js';
+import { isActiveMachine, isReleased, markReleased, waitForTurn } from './maquina.js';
+import { isSiopiBusy, isSiopiSessionOpen, reloadSiopi, runSiopiLoop } from './siopi.js';
 
 const LOGIN_MESSAGE =
   'Sessão do CAIXA Aqui fechada. Qualquer admin pode entrar pelo site (Propostas → "Entrar no CAIXA Aqui") ou na janela do robô.';
+
+const WAITING_MESSAGE = 'Em espera: outro computador está em uso. Para usar este, escolha ele no site (Propostas → "Entrar no CAIXA Aqui").';
 
 function log(message: string, extra?: unknown): void {
   const time = new Date().toLocaleString('pt-BR');
@@ -19,6 +22,16 @@ function log(message: string, extra?: unknown): void {
 
 async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Outro computador foi escolhido no site: fecha as sessões da Caixa deste (CAIXA
+ * Aqui e SIOPI), porque o mesmo operador em dois lugares derruba a sessão.
+ */
+async function releaseSessions(context: BrowserContext, page: Page): Promise<void> {
+  await context.clearCookies();
+  await page.goto(CAIXA_BASE_URL, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => undefined);
+  await reloadSiopi();
 }
 
 async function openBrowser(): Promise<{ context: BrowserContext; page: Page }> {
@@ -118,7 +131,7 @@ async function main(): Promise<void> {
     }
 
     if (state !== lastState) {
-      log(state === 'logged_out' ? LOGIN_MESSAGE : `Situação: ${state}`);
+      log(state === 'logged_out' ? (message ?? LOGIN_MESSAGE) : `Situação: ${state}`);
       lastState = state;
     }
   };
@@ -142,6 +155,18 @@ async function main(): Promise<void> {
 
   while (!stopping) {
     try {
+      // Outro computador foi escolhido: termina o SIOPI, fecha as sessões uma vez e fica em espera.
+      if (!isActiveMachine() && !isReleased()) {
+        if (isSiopiBusy()) {
+          await sleep(1_000);
+          continue;
+        }
+
+        await releaseSessions(context, page);
+        markReleased();
+        log(WAITING_MESSAGE);
+      }
+
       // Sem sessão: não mexe na aba (o operador pode estar digitando a senha), só espera.
       if (!(await isLoggedIn(page))) {
         // Caixa fora do ar (503 etc.): recarrega a cada minuto até voltar a tela de login.
@@ -170,12 +195,19 @@ async function main(): Promise<void> {
           }
         }
 
-        await reportState('logged_out', LOGIN_MESSAGE);
-        await sleep(config.pollMs);
+        await reportState('logged_out', isActiveMachine() ? LOGIN_MESSAGE : WAITING_MESSAGE);
+        await waitForTurn(config.pollMs);
         continue;
       }
 
       await reportState('ready', null);
+
+      // Em espera, mas alguém entrou na janela deste computador: não trabalha nem mexe na sessão.
+      if (!isActiveMachine()) {
+        await waitForTurn(config.pollMs);
+        continue;
+      }
+
       const job = await claimJob();
 
       if (!job) {
@@ -214,7 +246,7 @@ async function main(): Promise<void> {
           log(stillLogged ? 'Sessão mantida (menu recarregado).' : 'A sessão caiu no keep-alive.');
         }
 
-        await sleep(config.pollMs);
+        await waitForTurn(config.pollMs);
         continue;
       }
 

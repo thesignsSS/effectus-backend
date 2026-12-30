@@ -992,6 +992,11 @@ export class CaixaRegistrationService {
     return saved;
   }
 
+  /** O admin trocou o computador do robô: passa a valer a situação do novo, sem aviso de "sessão caiu". */
+  async adoptRobotStatus(input: { state: CaixaRobotState; message: string | null; robotVersion: string | null }): Promise<void> {
+    await this.store.saveRobotStatus({ ...input, stateChanged: true });
+  }
+
   /**
    * Sala dos agentes (site, só admin): o que o robô e a leitura de documentos
    * estão fazendo agora, a fila e o que aconteceu nas últimas 24 h.
