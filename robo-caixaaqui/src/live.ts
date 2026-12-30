@@ -1,5 +1,6 @@
 import type { Page } from 'playwright';
 import { liveSync, type LiveInput } from './api.js';
+import { isReleased, setActiveMachine } from './maquina.js';
 
 /**
  * Tela ao vivo do robô no site ("Entrar no CAIXA Aqui"). Qualquer admin vê a
@@ -17,7 +18,8 @@ export async function runLiveView(page: Page, isBusy: () => boolean, isStopping:
     try {
       const busy = isBusy();
       const frame = viewerActive ? await captureFrame(page) : null;
-      const result = await liveSync({ frame, operator: await readOperator(page), busy });
+      const result = await liveSync({ frame, operator: await readOperator(page), busy, released: isReleased() });
+      setActiveMachine(result.active);
       viewerActive = result.viewerActive;
 
       for (const command of result.commands) {

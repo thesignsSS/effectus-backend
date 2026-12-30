@@ -15,12 +15,24 @@ import { promisify } from 'node:util';
  * troca de branch nem mexe nos arquivos desse clone.
  *
  * Não copia .env, perfil do navegador, prints nem o iniciar-robo.bat (que está
- * rodando).
+ * rodando). Os outros .bat e o .vbs vão junto.
  */
 
 const run = promisify(execFile);
 const VERSION_FILE = '.versao-robo';
-const COPIED = ['src', 'simulado', 'package.json', 'package-lock.json', 'tsconfig.json'];
+const COPIED = [
+  'src',
+  'simulado',
+  'package.json',
+  'package-lock.json',
+  'tsconfig.json',
+  'README.md',
+  'iniciar-robo-oculto.vbs',
+  'parar-robo.bat',
+  'ver-log-robo.bat',
+  'instalar-inicio-automatico.bat',
+  'remover-inicio-automatico.bat',
+];
 
 export interface UpdaterOptions {
   /** Pasta do robô (onde está o package.json). */
@@ -104,6 +116,13 @@ export async function updateIfNeeded(options: UpdaterOptions): Promise<string | 
 
       if (item === 'src' || item === 'simulado') {
         await rm(path.join(robotDir, item), { recursive: true, force: true });
+      }
+
+      if (/\.(bat|vbs)$/.test(item)) {
+        // O Prompt de Comando do Windows precisa de fim de linha CRLF.
+        const text = await readFile(from, 'latin1');
+        await writeFile(path.join(robotDir, item), text.replace(/\r?\n/g, '\r\n'), 'latin1');
+        continue;
       }
 
       await cp(from, path.join(robotDir, item), { recursive: true, force: true });

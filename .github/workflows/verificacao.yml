@@ -57,7 +57,12 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: robo-caixaaqui/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            robo-caixaaqui/package-lock.json
+      # O simulado dos dois computadores usa as rotas de verdade do servidor.
+      - run: npm ci
+        working-directory: .
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'

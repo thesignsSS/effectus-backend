@@ -1,4 +1,5 @@
 import { config, ROBOT_VERSION } from './config.js';
+import { machineHeaders } from './maquina.js';
 
 export type RobotState = 'ready' | 'busy' | 'logged_out';
 export type JobResultStatus =
@@ -26,6 +27,7 @@ async function call<T>(path: string, body: unknown): Promise<T> {
     headers: {
       'Content-Type': 'application/json',
       'x-robot-key': config.robotKey,
+      ...machineHeaders,
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(60_000),
@@ -105,9 +107,11 @@ export async function liveSync(input: {
   frame: { image: string; width: number; height: number } | null;
   operator: string | null;
   busy: boolean;
-}): Promise<{ viewerActive: boolean; commands: LiveInput[] }> {
-  const payload = await call<{ viewerActive?: boolean; commands?: LiveInput[] }>('/caixa-robot/live/sync', input);
-  return { viewerActive: payload.viewerActive === true, commands: payload.commands ?? [] };
+  /** Deixou de ser o computador escolhido e já fechou as sessões da Caixa. */
+  released: boolean;
+}): Promise<{ viewerActive: boolean; commands: LiveInput[]; active?: boolean }> {
+  const payload = await call<{ viewerActive?: boolean; commands?: LiveInput[]; active?: boolean }>('/caixa-robot/live/sync', input);
+  return { viewerActive: payload.viewerActive === true, commands: payload.commands ?? [], active: payload.active };
 }
 
 // ---- Consulta de laudo no SIOPI ---------------------------------------------

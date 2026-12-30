@@ -20,7 +20,8 @@ import {
   caixaRobotView,
   caixaStatusLabel,
 } from '../../services/caixa-registration.service.js';
-import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
+import { parseLiveInput } from '../../services/caixa-robot-live.service.js';
+import { CaixaRobotMachinesService, robotIdentity } from '../../services/caixa-robot-machines.service.js';
 import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
 import type { ItbiFolderHttpRoutes } from './itbi-folder-http.routes.js';
 import type { ItbiService } from '../../services/itbi.service.js';
@@ -52,6 +53,9 @@ class HttpError extends Error {
 const PROPOSAL_ROUTE = /^\/api\/proposals\/([^/]+)\/caixa-registration(?:\/(reextract|reviewed|retry|screenshot|remove-person|itbi|consult|income-validation))?$/;
 const ROBOT_RESULT_ROUTE = /^\/api\/caixa-robot\/jobs\/([^/]+)\/result$/;
 const ROBOT_CONSULT_RESULT_ROUTE = /^\/api\/caixa-robot\/consult\/([^/]+)\/result$/;
+const LAUDO_CLAIM_ROUTES = ['/api/caixa-robot/laudo/claim', '/api/caixa-robot/laudo/cartorios/claim'];
+/** Fora de /api/caixa-robot/ de propósito: é do site e exige o token do usuário. */
+const MACHINE_ROUTE = /^\/api\/caixa-machines\/(select|rename)$/;
 const ROBOT_STATES: CaixaRobotState[] = ['ready', 'busy', 'logged_out'];
 
 /**
@@ -69,7 +73,7 @@ export class CaixaRegistrationHttpRoutes {
     private readonly profileStore: ProfileStore,
     private readonly proposalStore: ProposalStore,
     private readonly logger: Logger,
-    private readonly live: CaixaRobotLiveService = new CaixaRobotLiveService(),
+    private readonly machines: CaixaRobotMachinesService = new CaixaRobotMachinesService(null, logger),
   ) {}
 
   private emailActivity?: () => EmailSyncActivity;
@@ -216,6 +220,17 @@ export class CaixaRegistrationHttpRoutes {
         return true;
       }
 
+      if (asRobot) {
+        const machine = robotIdentity(request.headers);
+        await this.machines.seen(machine);
+
+        // SIOPI: só o computador escolhido recebe consultas.
+        if (LAUDO_CLAIM_ROUTES.includes(pathname) && !this.machines.mayWork(machine.id)) {
+          sendJson(response, 200, { ok: true, job: null, lookup: null });
+          return true;
+        }
+      }
+
       await this.laudo.handle(request, requestUrl, response, asRobot);
       return true;
     }
@@ -232,6 +247,7 @@ export class CaixaRegistrationHttpRoutes {
       (method === 'GET' && pathname === '/api/caixa-robot/status') ||
       (method === 'GET' && pathname === '/api/caixa-robot/live') ||
       (method === 'POST' && pathname === '/api/caixa-robot/live/input') ||
+      (method === 'POST' && MACHINE_ROUTE.test(pathname)) ||
       (method === 'GET' && pathname === '/api/caixa-registrations/statuses') ||
       (method === 'GET' && pathname === '/api/agents/activity') ||
       (method === 'GET' && pathname === '/api/caixa-registrations/summary');
@@ -277,16 +293,19 @@ export class CaixaRegistrationHttpRoutes {
     response: ServerResponse,
   ): Promise<void> {
     const body = await this.readJsonBody(request);
+    const machine = robotIdentity(request.headers);
+    await this.machines.seen(machine);
 
     if (requestUrl.pathname === '/api/caixa-robot/live/sync') {
       const frame = body.frame as JsonObject | null | undefined;
-      const result = this.live.robotSync({
+      const result = this.machines.sync(machine.id, {
         frame:
           frame && typeof frame.image === 'string' && typeof frame.width === 'number' && typeof frame.height === 'number'
             ? { image: frame.image, width: frame.width, height: frame.height }
             : null,
         operator: optionalString(body.operator),
         busy: body.busy === true,
+        released: body.released === true,
       });
       sendJson(response, 200, { ok: true, ...result });
       return;
@@ -299,17 +318,23 @@ export class CaixaRegistrationHttpRoutes {
         throw new HttpError(400, 'Campo inválido: state');
       }
 
-      const status = await this.service.robotHeartbeat({
-        state: state as CaixaRobotState,
-        message: optionalString(body.message),
-        robotVersion: optionalString(body.robotVersion),
-      });
+      const message = optionalString(body.message);
+      const robotVersion = optionalString(body.robotVersion);
+      this.machines.heartbeat(machine.id, { state: state as CaixaRobotState, message, version: robotVersion });
+
+      // Computador em espera: não muda a situação do robô nem avisa "sessão caiu".
+      if (!this.machines.isActive(machine.id)) {
+        sendJson(response, 200, { ok: true, status: null });
+        return;
+      }
+
+      const status = await this.service.robotHeartbeat({ state: state as CaixaRobotState, message, robotVersion });
       sendJson(response, 200, { ok: true, status });
       return;
     }
 
     if (requestUrl.pathname === '/api/caixa-robot/claim') {
-      const job = await this.service.claimNextForRobot();
+      const job = this.machines.mayWork(machine.id) ? await this.service.claimNextForRobot() : null;
       sendJson(response, 200, {
         ok: true,
         // Com cônjuge / 2º proponente, vai a pessoa da vez (o principal primeiro).
@@ -320,7 +345,8 @@ export class CaixaRegistrationHttpRoutes {
 
     // Consulta no CAIXA Aqui (só leitura), pedida no site.
     if (requestUrl.pathname === '/api/caixa-robot/consult/claim') {
-      sendJson(response, 200, { ok: true, job: await this.service.claimConsultForRobot() });
+      const job = this.machines.mayWork(machine.id) ? await this.service.claimConsultForRobot() : null;
+      sendJson(response, 200, { ok: true, job });
       return;
     }
 
@@ -416,14 +442,43 @@ export class CaixaRegistrationHttpRoutes {
     if (pathname === '/api/caixa-robot/status') {
       await this.requireAdmin(requiredParam(requestUrl, 'userId'));
       const robot = await this.service.getRobotStatusForSite();
-      sendJson(response, 200, { ok: true, robot: { ...robot, operator: this.live.currentOperator } });
+      sendJson(response, 200, { ok: true, robot: { ...robot, operator: this.machines.currentOperator } });
+      return;
+    }
+
+    // Escolher em qual computador o robô trabalha, ou dar um nome a ele. Somente admin.
+    const machineAction = pathname.match(MACHINE_ROUTE)?.[1];
+
+    if (machineAction) {
+      const body = await this.readJsonBody(request);
+      const adminId = await this.requireAdmin(requiredBodyString(body, 'userId'));
+      const id = requiredBodyString(body, 'machine');
+
+      try {
+        if (machineAction === 'rename') {
+          await this.machines.rename(id, requiredBodyString(body, 'name'));
+        } else {
+          const chosen = await this.machines.select(id);
+
+          if (chosen) {
+            this.logger.info('Robô CAIXA: computador escolhido pelo site', { computador: chosen.name, adminId });
+            await this.service.adoptRobotStatus({ state: chosen.state, message: chosen.message, robotVersion: chosen.version });
+          }
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        if (/inválid|desligado/.test(message)) throw new HttpError(409, message);
+        throw error;
+      }
+
+      sendJson(response, 200, { ok: true, live: await this.machines.view() });
       return;
     }
 
     // Tela ao vivo do robô (entrar no CAIXA Aqui pelo site). Somente admin.
     if (pathname === '/api/caixa-robot/live') {
       await this.requireAdmin(requiredParam(requestUrl, 'userId'));
-      sendJson(response, 200, { ok: true, live: this.live.view() });
+      sendJson(response, 200, { ok: true, live: await this.machines.view() });
       return;
     }
 
@@ -440,7 +495,7 @@ export class CaixaRegistrationHttpRoutes {
       }
 
       try {
-        this.live.queue(input);
+        this.machines.queue(input, optionalString(body.machine));
       } catch (error) {
         throw new HttpError(409, error instanceof Error ? error.message : 'Robô indisponível');
       }

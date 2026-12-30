@@ -51,7 +51,12 @@ lugar.
   "ligar após queda de energia" (Restore on AC power loss).
 - **Login no CAIXA Aqui:** depois de reiniciar, qualquer admin entra pelo site
   (Propostas → "Entrar no CAIXA Aqui").
-- **Um robô só:** não deixe o robô aberto em dois computadores ao mesmo tempo.
+- **Mais de um computador:** o robô pode ficar ligado em vários, mas só um
+  trabalha: o que um admin escolheu no site (Propostas → "Entrar no CAIXA
+  Aqui"). Ao trocar, o anterior termina o cadastro, fecha as sessões da Caixa
+  (CAIXA Aqui e SIOPI) e fica em espera. Cada computador precisa da própria
+  pasta (fora do OneDrive) e do próprio clone do `effectus-backend` ao lado,
+  para se atualizar sozinho. O nome de cada um é trocado no site.
 
 ## Uso no dia a dia
 
