@@ -23,6 +23,7 @@ import {
 } from '../../services/effectus-assistant.service.js';
 import { GmailSmtpEmailService } from '../../services/gmail-smtp-email.service.js';
 import { ProposalEmailReplySyncService } from '../../services/proposal-email-reply-sync.service.js';
+import { attachmentDisposition } from '../../utils/content-disposition.js';
 import { buildProposalEmailHistory } from '../../utils/proposal-email-history.js';
 import { WhatsAppService } from '../../services/whatsapp.service.js';
 import { ChatRealtimeGateway } from './chat-realtime.gateway.js';
@@ -1071,7 +1072,7 @@ export class FormSubmissionHttpServer {
     const buffer = await this.storageService.download(document.storageLocation);
     response.writeHead(200, {
       'Content-Type': document.contentType || 'application/octet-stream',
-      'Content-Disposition': `attachment; filename="${sanitizeFileName(document.originalFilename)}"`,
+      'Content-Disposition': attachmentDisposition(sanitizeFileName(document.originalFilename)),
     });
     response.end(buffer);
   }
@@ -2992,7 +2993,7 @@ export class FormSubmissionHttpServer {
 
       response.writeHead(200, {
         'Content-Type': document.contentType || 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Disposition': attachmentDisposition(filename),
       });
       response.end(buffer);
     } catch (error) {
