@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { mayBeMatricula, readMatriculaEmission } from '../../src/app/domain/constants/matricula-emission.js';
+
+const HEAD = '1º Ofício de Registro de Imóveis de Fortaleza - CE\nMATRÍCULA 12.345\nIMÓVEL: casa de teste.\nR-01: Fortaleza, 10 de março de 2015. Dou fé.\n';
+const SALE = 'R-02: compra e venda. Horizonte, 10 de dezembro de 2025. Eu, oficial substituto, subscrevi e dou fé.\n';
+const CERTIFICATE =
+  'Certidão de inteiro teor, extraída nos termos do artigo 19, §1º, da Lei 6.015, de 31 de dezembro de 1973. Esta certidão possui validade de 30 dias.\n';
+const FOOTER = 'ASSINADO DIGITALMENTE\nVálido somente com selo de autenticidade. A consulta do selo é feita pelo art. 19 do Provimento 4, de 12 de maio de 2023.';
+const read = (text: string, filename = 'certidao-ABCDE-12345.pdf', uploadedOn = '2026-12-30') => readMatriculaEmission({ filename, text, uploadedOn });
+
+describe('data de emissão da matrícula', () => {
+  it('pega a data do fecho da certidão, não a dos atos nem a das leis', () => {
+    expect(read(`${HEAD}${SALE}${CERTIFICATE}Fortaleza(CE), 21 de dezembro de 2026.\n${FOOTER}`)).toEqual({ kind: 'issued', date: '2026-12-21' });
+    expect(read(`${HEAD}${SALE}Certifico que é cópia fiel da matrícula. O referido é verdade.\nCertidão válida por 30 dias.\nHORIZONTE-CE, 1º de dezembro de 2026`)).toEqual({ kind: 'issued', date: '2026-12-01' });
+  });
+
+  it('aceita a data com rótulo e ignora a validade', () => {
+    expect(read(`${HEAD}Certidão de inteiro teor. Emitida em: 18/12/2026. Validade: 17/01/2027`)).toEqual({ kind: 'issued', date: '2026-12-18' });
+  });
+
+  it.each([
+    ['a data da emissão não foi lida', `${HEAD}${SALE}${CERTIFICATE}Fortaleza(CE), 2l de dezernbro de 2O26.\n${FOOTER}`],
+    ['emissão antes de um ato que está nela', `${HEAD}${SALE}${CERTIFICATE}Fortaleza(CE), 21 de dezembro de 2020.`],
+    ['emissão depois de anexada', `${HEAD}${CERTIFICATE}Fortaleza(CE), 31 de dezembro de 2026.`],
+    ['só visualização', `${HEAD}Não vale como certidão. ${CERTIFICATE}Fortaleza(CE), 21 de dezembro de 2026.`],
+    ['só os atos, sem o fecho', `${HEAD}${SALE}`],
+  ])('na dúvida não chuta: %s', (_, text) => {
+    expect(read(text, 'Matricula 12345.pdf')).toEqual({ kind: 'unsure' });
+  });
+
+  it('outro documento do imóvel não é matrícula', () => {
+    expect(read('LAUDO DE AVALIAÇÃO. Matrícula 12.345 do registro de imóveis. Fortaleza, 21 de dezembro de 2026', '7373.LDO.pdf')).toEqual({ kind: 'other' });
+  });
+
+  it('escolhe o que abrir pelo nome e pela aba', () => {
+    const may = (filename: string, scope = 'property') => mayBeMatricula({ filename, scope });
+    expect(['Matricula 123 cs 64 B.pdf', 'certidao-ABCDE-12345.pdf', '55280853.PDF', 'matrícula atualizada.jpg'].map((name) => may(name))).toEqual([true, true, true, true]);
+    expect(may('Matrícula atualizada.pdf', 'proposal')).toBe(true);
+    expect(may('55280853.pdf', 'proposal')).toBe(false);
+    expect(
+      ['Laudo Matricula 123.pdf', 'OS Matricula 123.pdf', 'Boleto Matricula 123.pdf', '7373.01-LDO.pdf', 'FD – FORMULÁRIO DO ITBI.pdf', 'IPTU.pdf', 'certidao de casamento.pdf', 'matricula.docx'].filter((name) => may(name)),
+    ).toEqual([]);
+  });
+});

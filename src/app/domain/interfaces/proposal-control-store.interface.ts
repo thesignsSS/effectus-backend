@@ -1,4 +1,5 @@
 import type { ControlData, ControlKind, ControlProposal } from '../constants/proposal-control.js';
+import type { MatriculaDocument } from '../constants/matricula-emission.js';
 import type { ProposalStatus } from './proposal-store.interface.js';
 
 export interface ControlRecord {
@@ -30,4 +31,6 @@ export interface ProposalControlStore {
   proposalsCreatedBetween(from: string, to: string): Promise<ControlProposal[]>;
   usedProposals(statuses: ProposalStatus[]): Promise<ControlProposal[]>;
   proposalsByCpf(cpfs: string[]): Promise<ControlProposal[]>;
+  /** Anexos das propostas, do mais antigo para o mais novo. */
+  documentsOf(proposalIds: string[]): Promise<MatriculaDocument[]>;
 }

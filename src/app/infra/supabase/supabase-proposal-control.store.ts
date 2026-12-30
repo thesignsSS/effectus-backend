@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { ControlData, ControlKind, ControlProposal } from '../../domain/constants/proposal-control.js';
+import type { MatriculaDocument } from '../../domain/constants/matricula-emission.js';
 import type {
   ControlRecord,
   ControlRecordInput,
@@ -115,6 +116,28 @@ export class SupabaseProposalControlStore implements ProposalControlStore {
         rows(await this.client.from('proposals').select(PROPOSAL_COLUMNS).in('client_cpf', part)),
       ),
     );
+  }
+
+  async documentsOf(proposalIds: string[]): Promise<MatriculaDocument[]> {
+    const found = await this.inChunks(proposalIds, async (ids) =>
+      rows(
+        await this.client
+          .from('proposal_documents')
+          .select('id, proposal_id, filename, original_filename, document_scope, storage_location, uploaded_at')
+          .in('proposal_id', ids)
+          .or('document_scope.eq.property,original_filename.ilike.*matr*cula*,filename.ilike.*matr*cula*')
+          .order('uploaded_at', { ascending: true })
+          .limit(1000),
+      ),
+    );
+    return found.map((row) => ({
+      id: String(row.id),
+      proposalId: String(row.proposal_id),
+      filename: text(row.original_filename) || text(row.filename),
+      scope: text(row.document_scope) || 'proposal',
+      storageLocation: text(row.storage_location),
+      uploadedAt: text(row.uploaded_at),
+    }));
   }
 
   /** Junta o Cadastro CAIXA, o e-mail "Autorizar QV" e o laudo de cada proposta. */

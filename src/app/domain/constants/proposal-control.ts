@@ -389,6 +389,7 @@ export function applyControlEdit(
 
 export const MATRICULA_VALID_DAYS = 30;
 export const MATRICULA_WARN_DAYS = 5;
+export const matriculaDue = (issued: string) => addDays(issued, MATRICULA_VALID_DAYS);
 
 /** Com o contrato assinado, a matrícula não precisa mais ser renovada. */
 const MATRICULA_NOT_NEEDED: ProposalStatus[] = ['reprovado', 'assinatura_contrato', 'registro', 'finalizado'];
