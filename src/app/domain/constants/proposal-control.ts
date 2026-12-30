@@ -396,23 +396,27 @@ const MATRICULA_NOT_NEEDED: ProposalStatus[] = ['reprovado', 'assinatura_contrat
 
 export const matriculaStillNeeded = (status: ProposalStatus) => !MATRICULA_NOT_NEEDED.includes(status);
 
+/** Marca de "já pedida" quando a proposta não tem matrícula nenhuma. */
+export const MATRICULA_MISSING = 'falta';
+
 /**
- * Matrícula que vence em até 5 dias e ainda não foi pedida ao corretor. As já
- * vencidas ficam só marcadas na tela, com o botão de pedir (a importação da planilha
- * traz várias antigas e não deve disparar um aviso para cada uma).
+ * Matrícula que o corretor precisa mandar: a que falta, a vencida e a que vence em até
+ * 5 dias. Devolve o vencimento (ou MATRICULA_MISSING) para pedir uma vez só cada uma.
  */
 export function matriculaToRequest(row: ControlRow, data: ControlData, status: ProposalStatus, today: string): string | null {
-  const due = toIsoDate(row.values.matriculaVencimento);
-  if (!due || data.matriculaPedida === due || !matriculaStillNeeded(status)) return null;
-  const left = daysBetween(today, due);
-  return left >= 0 && left <= MATRICULA_WARN_DAYS ? due : null;
+  const due = toIsoDate(row.values.matriculaVencimento) ?? MATRICULA_MISSING;
+  if (data.matriculaPedida === due || !matriculaStillNeeded(status)) return null;
+  return due === MATRICULA_MISSING || daysBetween(today, due) <= MATRICULA_WARN_DAYS ? due : null;
 }
 
 export function matriculaRequestMessage(due: string, today: string): string {
+  if (due === MATRICULA_MISSING) {
+    return `Não encontramos a matrícula atualizada do imóvel nesta proposta. Peça no cartório a certidão de inteiro teor (ela vale ${MATRICULA_VALID_DAYS} dias a partir da emissão) e anexe na aba Imóvel.`;
+  }
   const [year, month, day] = due.split('-');
   const left = daysBetween(today, due);
   const when = left < 0 ? 'venceu em' : left === 0 ? 'vence hoje,' : 'vence em';
-  return `A matrícula do imóvel ${when} ${day}/${month}/${year} (ela vale ${MATRICULA_VALID_DAYS} dias a partir da emissão). Peça uma matrícula atualizada no cartório e anexe na proposta.`;
+  return `A matrícula do imóvel ${when} ${day}/${month}/${year} (ela vale ${MATRICULA_VALID_DAYS} dias a partir da emissão). Peça uma matrícula atualizada no cartório e anexe na aba Imóvel da proposta.`;
 }
 
 // ---------------------------------------------------------------- importação

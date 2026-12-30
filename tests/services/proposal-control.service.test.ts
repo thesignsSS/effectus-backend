@@ -157,12 +157,26 @@ describe('controle de clientes e de usados', () => {
     expect((await service.list('used', ''))[0]!.values.observacao).toBe('falta o laudo');
   });
 
-  it('vencida: só pelo botão', async () => {
-    const { service } = build([proposal('1', '11144477735')]);
+  it('vencida ou sem matrícula: pede uma vez; o botão pede de novo', async () => {
+    const { service } = build([proposal('1', '11144477735'), proposal('2', '52998224725'), proposal('3', '39053344705', { status: 'assinatura_contrato' })]);
     await service.edit('used', { proposalId: '1' }, 'matriculaVencimento', '2026-10-02', ADMIN);
+    expect(await service.requestDueMatriculas()).toBe(2);
     expect(await service.requestDueMatriculas()).toBe(0);
-    await service.requestMatricula({ proposalId: '1' }, ADMIN);
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('venceu em 02/10/2026') }));
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ proposalId: '1', message: expect.stringContaining('venceu em 02/10/2026') }));
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ proposalId: '2', message: expect.stringContaining('Não encontramos a matrícula') }));
+    await service.requestMatricula({ proposalId: '2' }, ADMIN);
+    expect(notify).toHaveBeenCalledTimes(3);
+  });
+
+  it('não pede o que o corretor já mandou: espera a leitura e, na dúvida, alguém conferir', async () => {
+    const { service } = build([proposal('1', '11144477735')], [matricula('a', '2026-12-20T12:00:00Z')]);
+    expect(await service.requestDueMatriculas()).toBe(0);
+    readText.mockResolvedValue('ilegível');
+    await service.readNewMatriculas();
+    expect(notifyAdmins).toHaveBeenCalledTimes(1);
+    expect(await service.requestDueMatriculas()).toBe(0);
+    await service.edit('used', { proposalId: '1' }, 'matriculaEmissao', '01/11/2026', ADMIN);
+    expect(await service.requestDueMatriculas()).toBe(1);
   });
 
   it('sem a tabela no banco, só registra no log', async () => {
