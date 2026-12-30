@@ -171,6 +171,47 @@ export class ExtractDocumentInfoUseCase {
     return textOutput;
   }
 
+  /**
+   * Primeira e últimas páginas, para achar o fecho de uma certidão: a leitura
+   * comum de um PDF escaneado para na 4ª página. Só passa pelo OCR a página
+   * que não tem texto. Foto é lida inteira.
+   */
+  async readEnds(document: Document, filename: string): Promise<string> {
+    if (document.extension.toLowerCase() !== FileExtension.PDF) {
+      return (await this.extractText(document, filename, []))?.text ?? '';
+    }
+
+    const { parser, result } = await this.openPdf(document, filename, []);
+    try {
+      const total = Math.max(result.total, 1);
+      const wanted = [...new Set([1, total - 2, total - 1, total])].filter((page) => page >= 1);
+      const texts: string[] = [];
+
+      for (const number of wanted) {
+        const native = this.normalizeExtractedText(result.pages.find((page) => page.num === number)?.text ?? '');
+        if (this.hasUsefulPdfText(native, 1)) {
+          texts.push(native);
+          continue;
+        }
+        const [page] = (
+          await parser.getScreenshot({ partial: [number], desiredWidth: PDF_RENDER_WIDTH, imageBuffer: true, imageDataUrl: false })
+        ).pages;
+        const scanned = page
+          ? await this.ocrProvider.extractText({
+              buffer: Buffer.from(page.data),
+              filename: `${filename}_pagina_${number}.png`,
+              extension: FileExtension.PNG,
+            })
+          : null;
+        texts.push(native, this.normalizeExtractedText(scanned?.text ?? ''));
+      }
+
+      return texts.filter(Boolean).join('\n\n');
+    } finally {
+      await parser.destroy();
+    }
+  }
+
   private async extractText(
     document: Document,
     filename: string,

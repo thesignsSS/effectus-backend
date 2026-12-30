@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ControlProposal } from '../../src/app/domain/constants/proposal-control.js';
+import type { MatriculaDocument } from '../../src/app/domain/constants/matricula-emission.js';
 import type { ControlRecord, ProposalControlStore } from '../../src/app/domain/interfaces/proposal-control-store.interface.js';
 import { ProposalControlHttpRoutes } from '../../src/app/infra/http/proposal-control-http.routes.js';
 import { ProposalControlService } from '../../src/app/services/proposal-control.service.js';
@@ -12,7 +13,12 @@ const proposal = (id: string, cpf: string, changes: Partial<ControlProposal> = {
   clientCpf: cpf, propertyType: 'Usado', propertyCity: 'Fortaleza', createdAt: '2026-12-10T12:00:00Z', comments: [], registration: null, ...changes,
 });
 
-function memoryStore(proposals: ControlProposal[]) {
+const matricula = (id: string, uploadedAt: string, filename = `Matricula ${id}.pdf`): MatriculaDocument => ({
+  id, proposalId: '1', filename, scope: 'property', storageLocation: id, uploadedAt,
+});
+const certificate = (date: string) => `Registro de Imóveis. Matrícula 123. Certidão de inteiro teor, válida por 30 dias. Fortaleza, ${date}`;
+
+function memoryStore(proposals: ControlProposal[], documents: MatriculaDocument[]) {
   const records: ControlRecord[] = [];
   const store: ProposalControlStore = {
     listByProposals: async (ids) => records.filter((item) => item.proposalId && ids.includes(item.proposalId)),
@@ -30,6 +36,7 @@ function memoryStore(proposals: ControlProposal[]) {
     proposalsById: async (ids) => proposals.filter((item) => ids.includes(item.id)),
     proposalsCreatedBetween: async (from, to) => proposals.filter((item) => item.createdAt >= from && item.createdAt < to),
     usedProposals: async (statuses) => proposals.filter((item) => /usado/i.test(item.propertyType) && statuses.includes(item.status)),
+    documentsOf: async (ids) => documents.filter((item) => ids.includes(item.proposalId)),
     proposalsByCpf: async (cpfs) => proposals.filter((item) => cpfs.includes(item.clientCpf)),
   };
   return { store, records };
@@ -45,9 +52,11 @@ describe('controle de clientes e de usados', () => {
   const audit = vi.fn(async () => undefined);
   const notify = vi.fn(async () => []);
   let now = new Date('2026-12-29T14:00:00Z');
-  const build = (proposals: ControlProposal[]) => {
-    const memory = memoryStore(proposals);
-    const service = new ProposalControlService(memory.store, { appendAuditComment: audit }, { notifyBrokerAboutMatricula: notify }, logger as never, () => now);
+  const notifyAdmins = vi.fn(async () => []);
+  const readText = vi.fn(async (_document: MatriculaDocument) => '');
+  const build = (proposals: ControlProposal[], documents: MatriculaDocument[] = []) => {
+    const memory = memoryStore(proposals, documents);
+    const service = new ProposalControlService(memory.store, { appendAuditComment: audit }, { notifyBrokerAboutMatricula: notify, notifyAdminsAboutCaixaRegistration: notifyAdmins }, logger as never, readText, () => now);
     return { ...memory, service };
   };
 
@@ -93,6 +102,40 @@ describe('controle de clientes e de usados', () => {
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ brokerUserId: 'b1', message: expect.stringContaining('03/01/2027') }));
     expect(audit).toHaveBeenCalledTimes(1);
+  });
+
+  it('matrícula anexada: atualiza a emissão, troca o vencimento digitado e lê uma vez só', async () => {
+    const { service } = build([proposal('1', '11144477735')], [matricula('a', '2026-12-29T12:00:00Z')]);
+    await service.edit('used', { proposalId: '1' }, 'matriculaEmissao', '27/10/2026', ADMIN);
+    await service.edit('used', { proposalId: '1' }, 'matriculaVencimento', '27/11/2026', ADMIN);
+    readText.mockResolvedValue(certificate('21 de dezembro de 2026'));
+    expect(await service.readNewMatriculas()).toBe(1);
+    const [row] = await service.list('used', '');
+    expect([row!.values.matriculaEmissao, row!.values.matriculaVencimento]).toEqual(['2026-12-21', '2027-01-20']);
+    expect(notifyAdmins).toHaveBeenCalledWith(expect.objectContaining({ proposalId: '1', message: expect.stringContaining('Emissão 21/12/2026, vence em 20/01/2027') }));
+    expect(await service.readNewMatriculas()).toBe(0);
+    expect(notifyAdmins).toHaveBeenCalledTimes(1);
+  });
+
+  it('matrícula mais velha ou de leitura duvidosa não mexe na data; só a duvidosa avisa', async () => {
+    const { service } = build([proposal('1', '11144477735')], [matricula('velha', '2026-12-29T12:00:00Z'), matricula('ruim', '2026-12-29T13:00:00Z')]);
+    await service.edit('used', { proposalId: '1' }, 'matriculaEmissao', '20/12/2026', ADMIN);
+    readText.mockImplementation(async ({ id }) => (id === 'velha' ? certificate('1 de outubro de 2026') : 'ilegível'));
+    expect(await service.readNewMatriculas()).toBe(2);
+    expect((await service.list('used', ''))[0]!.values.matriculaEmissao).toBe('2026-12-20');
+    expect(notifyAdmins).toHaveBeenCalledTimes(1);
+    expect(notifyAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: 'PROP-1: preencha a data da matrícula' }));
+  });
+
+  it('anexo antigo completa a data sem avisar; falha ao abrir é tentada 3 vezes', async () => {
+    const { service } = build([proposal('1', '11144477735')], [matricula('a', '2026-12-05T12:00:00Z'), matricula('b', '2026-12-29T12:00:00Z', 'certidao-ABCDE.pdf')]);
+    readText.mockImplementation(async ({ id }) => {
+      if (id === 'b') throw new Error('fora do ar');
+      return certificate('3 de dezembro de 2026');
+    });
+    expect([await service.readNewMatriculas(), await service.readNewMatriculas(), await service.readNewMatriculas(), await service.readNewMatriculas()]).toEqual([2, 1, 1, 0]);
+    expect((await service.list('used', ''))[0]!.values.matriculaEmissao).toBe('2026-12-03');
+    expect(notifyAdmins).not.toHaveBeenCalled();
   });
 
   it('usado que sai das etapas some da lista e volta com os dados guardados', async () => {

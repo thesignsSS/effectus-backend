@@ -6,6 +6,7 @@ import {
   type ControlKind,
   type ControlProposal,
   type ControlRow,
+  matriculaDue,
   matriculaRequestMessage,
   matriculaToRequest,
   mergeImported,
@@ -14,6 +15,7 @@ import {
   toIsoDate,
   USED_STATUSES,
 } from '../domain/constants/proposal-control.js';
+import { type MatriculaDocument, type MatriculaReading, mayBeMatricula, readMatriculaEmission } from '../domain/constants/matricula-emission.js';
 import type { Logger } from '../domain/interfaces/logger.interface.js';
 import type { ControlRecord, ProposalControlStore } from '../domain/interfaces/proposal-control-store.interface.js';
 import type { ProposalStore } from '../domain/interfaces/proposal-store.interface.js';
@@ -33,6 +35,13 @@ export interface ControlImportResult {
 }
 
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const READ_EVERY_MS = 5 * 60 * 1000;
+/** Matrículas abertas em cada rodada: a leitura de escaneado é pesada para o servidor. */
+const READS_PER_ROUND = 3;
+/** Os administradores só são avisados do que chegou há pouco, não dos anexos antigos. */
+const NEWS_DAYS = 3;
+const MAX_ATTEMPTS = 3;
 
 const monthOf = (iso: string) => officeDate(new Date(iso)).slice(0, 7);
 const nextMonth = (month: string) => {
@@ -44,13 +53,18 @@ const monthStart = (month: string) => `${month}-01T03:00:00.000Z`;
 
 export class ProposalControlService {
   private timer?: ReturnType<typeof setInterval>;
+  private readTimer?: ReturnType<typeof setInterval>;
   private checking = false;
+  private reading = false;
+  private readonly attempts = new Map<string, number>();
 
   constructor(
     private readonly store: ProposalControlStore,
     private readonly proposals: Pick<ProposalStore, 'appendAuditComment'>,
-    private readonly notifications: Pick<NotificationService, 'notifyBrokerAboutMatricula'>,
+    private readonly notifications: Pick<NotificationService, 'notifyBrokerAboutMatricula' | 'notifyAdminsAboutCaixaRegistration'>,
     private readonly logger: Logger,
+    /** Texto da primeira e das últimas páginas do anexo. */
+    private readonly readDocument: (document: MatriculaDocument) => Promise<string>,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -58,6 +72,8 @@ export class ProposalControlService {
   start(): void {
     this.timer = setInterval(() => void this.requestDueMatriculas(), HOUR_MS);
     this.timer.unref();
+    this.readTimer = setInterval(() => void this.readNewMatriculas(), READ_EVERY_MS);
+    this.readTimer.unref();
   }
 
   async list(kind: ControlKind, month: string): Promise<ControlRow[]> {
@@ -233,6 +249,97 @@ export class ProposalControlService {
     return sent;
   }
 
+  /** Matrícula anexada na proposta: a data de emissão vai sozinha para a linha de usados. */
+  async readNewMatriculas(): Promise<number> {
+    if (this.reading) return 0;
+    this.reading = true;
+    let read = 0;
+
+    try {
+      const entries = (await this.usedEntries()).flatMap(({ record, proposal }) => (proposal ? [{ record, proposal }] : []));
+      const documents = (await this.store.documentsOf(entries.map(({ proposal }) => proposal.id))).filter(mayBeMatricula);
+
+      for (const { record, proposal } of entries) {
+        const own = documents.filter((document) => document.proposalId === proposal.id);
+        const seen = seenDocuments(record);
+        // A mais nova primeiro: é a que costuma valer.
+        for (const document of own.filter(({ id }) => !seen.includes(id)).reverse()) {
+          if (read >= READS_PER_ROUND) return read;
+          read += 1;
+          const reading = await this.readMatricula(document);
+          if (reading) await this.applyMatricula(document, reading, own.map(({ id }) => id));
+        }
+      }
+    } catch (error) {
+      this.logger.warn('Controle: não consegui ler as matrículas anexadas', { error: messageOf(error) });
+    } finally {
+      this.reading = false;
+    }
+
+    return read;
+  }
+
+  /** null: falhou agora e será tentada de novo na próxima rodada. */
+  private async readMatricula(document: MatriculaDocument): Promise<MatriculaReading | null> {
+    try {
+      const text = await this.readDocument(document);
+      this.attempts.delete(document.id);
+      return readMatriculaEmission({ filename: document.filename, text, uploadedOn: officeDate(new Date(document.uploadedAt)) });
+    } catch (error) {
+      const attempts = (this.attempts.get(document.id) ?? 0) + 1;
+      this.attempts.set(document.id, attempts);
+      this.logger.warn('Controle: falha ao abrir a matrícula', { proposalId: document.proposalId, documentId: document.id, attempts, error: messageOf(error) });
+      if (attempts < MAX_ATTEMPTS) return null;
+      this.attempts.delete(document.id);
+      return readMatriculaEmission({ filename: document.filename, text: '', uploadedOn: '' });
+    }
+  }
+
+  private async applyMatricula(document: MatriculaDocument, reading: MatriculaReading, existing: string[]): Promise<void> {
+    // Lê a linha de novo: alguém pode ter mexido nela enquanto o arquivo era lido.
+    const { record, proposal } = await this.find({ proposalId: document.proposalId });
+    if (!proposal) return;
+    const { values } = this.row('used', record, proposal);
+    const issued = toIsoDate(values.matriculaEmissao);
+    const due = toIsoDate(values.matriculaVencimento);
+    let data = record?.data ?? {};
+    let updated = false;
+
+    if (reading.kind === 'issued') {
+      // Só anda para a frente: matrícula antiga anexada depois não derruba a data que já vale.
+      updated = issued ? reading.date > issued : !due || matriculaDue(reading.date) > due;
+      if (updated) data = applyControlEdit(data, 'matriculaEmissao', reading.date, proposal.status);
+    }
+
+    const seen = [...seenDocuments(record), document.id].filter((id) => existing.includes(id));
+    await this.store.save(
+      {
+        id: record?.id,
+        proposalId: proposal.id,
+        kind: record?.kind ?? null,
+        month: record?.month ?? null,
+        data: { ...data, matriculasLidas: seen.join(' ') },
+      },
+      null,
+    );
+
+    const recent = this.now().getTime() - Date.parse(document.uploadedAt) <= NEWS_DAYS * DAY_MS;
+    if (!recent || reading.kind === 'other' || (reading.kind === 'issued' && !updated)) return;
+    await this.notifications.notifyAdminsAboutCaixaRegistration({
+      proposalId: proposal.id,
+      type: 'caixa_registration_attention',
+      ...(reading.kind === 'issued'
+        ? {
+            title: `${proposal.code}: matrícula atualizada no Controle`,
+            message: `Emissão ${brDate(reading.date)}, vence em ${brDate(matriculaDue(reading.date))}. A data foi lida do arquivo "${document.filename}": confira.`,
+          }
+        : {
+            title: `${proposal.code}: preencha a data da matrícula`,
+            message: `Não consegui ler com certeza a emissão no arquivo "${document.filename}". Abra e preencha "Emissão da matrícula" no Controle de usados.`,
+          }),
+    });
+  }
+
   private async sendRequest(record: ControlRecord, proposal: ControlProposal, due: string, author: Author | null): Promise<ControlRecord> {
     const message = matriculaRequestMessage(due, officeDate(this.now()));
     // Marca antes de avisar: se algo falhar no meio, não repete o aviso a cada hora.
@@ -278,5 +385,8 @@ function pickProposal(proposals: ControlProposal[], cpf: string, month: string |
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return own.find((proposal) => month && monthOf(proposal.createdAt) === month) ?? own[0] ?? null;
 }
+
+const seenDocuments = (record: ControlRecord | null) => String(record?.data.matriculasLidas ?? '').split(' ').filter(Boolean);
+const brDate = (iso: string) => iso.split('-').reverse().join('/');
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

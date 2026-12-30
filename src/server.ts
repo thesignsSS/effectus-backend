@@ -423,6 +423,10 @@ export function buildApp(): WhatsAppController {
     proposalStore,
     notificationService,
     logger,
+    async ({ filename, storageLocation }) => {
+      const buffer = await oneDriveService.download(storageLocation);
+      return extractDocumentInfo.readEnds(new Document(filename, getFileExtension(filename), buffer, 'effectus-site', new Date()), filename);
+    },
   );
   proposalControl.start();
   caixaRegistrationRoutes.setProposalControl(
