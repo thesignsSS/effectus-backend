@@ -43,7 +43,7 @@ const MONTHS = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julh
 
 /** Fecho da certidão. Os atos registrados também terminam com cidade e data, por isso a data só vale depois dele. */
 const CLOSING =
-  /certidao (?:de |em )?(?:inteiro teor|valida|possui validade)|validade (?:de |por )?(?:30|trinta)|reproducao (?:fiel|autentica)|copia (?:fiel|autentica|reproduzida)|extraida nos termos|art(?:igo)? ?19/g;
+  /certidao (?:de |em )?(?:inteiro teor|valida|possui validade)|validade (?:de |por )?(?:30|trinta)|reproducao (?:fiel|autentica)|copia (?:fiel|autentica|reproduzida)|presente copia contem|extraida nos termos|art(?:igo)? ?19/g;
 const LABEL = /(?:emitid[ao]|expedid[ao]|data d[ae] (?:emissao|expedicao)|emissao)(?: (?:em|no dia|as|do dia))? ?:? ?$/;
 /** "Lei 6.015, de 31 de dezembro de 1973": data da norma citada, não da certidão. */
 const NORM = /\b(?:lei|provimento|decreto|resolucao|portaria|medida provisoria)\b[^a-z;]*(?:(?:federal|estadual|complementar|no?|cnj|cgj|ce|da|do|de)\b[^a-z;]*)*$/;
@@ -70,7 +70,9 @@ function datesIn(text: string): FoundDate[] {
     add(item.index, item[1]!, MONTHS.indexOf(item[2]!) + 1, item[3]!, true);
   }
   for (const item of text.matchAll(/\b(\d{1,2})[/ ](\d{1,2})[/ ]((?:19|20)\d{2})\b/g)) {
-    add(item.index, item[1]!, Number(item[2]), item[3]!, false);
+    // "Cidade, 05/02/2026 08:15:00" é o fecho de alguns cartórios: vale como a data por extenso.
+    const signed = /[a-z)], ?$/.test(text.slice(0, item.index)) && /^ (?:as )?\d{1,2}:\d{2}/.test(text.slice(item.index + item[0].length));
+    add(item.index, item[1]!, Number(item[2]), item[3]!, signed);
   }
   return found.sort((a, b) => a.at - b.at);
 }
