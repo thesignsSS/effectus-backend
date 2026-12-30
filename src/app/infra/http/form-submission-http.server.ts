@@ -63,6 +63,7 @@ import {
   verifiedCaller,
 } from './caller-identity.js';
 import type { SecurityWatchService } from '../../services/security-watch.service.js';
+import type { PushHttpRoutes } from './push-http.routes.js';
 import { applyProtectionHeaders, isRateLimitExempt, sendTooManyRequests, type RateLimiter } from './http-protection.js';
 
 /** Rotas que abrem/baixam documento (para o vigia de download em massa). */
@@ -130,6 +131,13 @@ export class FormSubmissionHttpServer {
   /** Fase D: limite de chamadas por endereço. */
   setRateLimiter(limiter: RateLimiter) {
     this.rateLimiter = limiter;
+  }
+
+  private pushRoutes: PushHttpRoutes | null = null;
+
+  /** Aviso no celular. */
+  setPush(routes: PushHttpRoutes) {
+    this.pushRoutes = routes;
   }
 
   setSecurityWatch(watch: Pick<SecurityWatchService, 'onBadKey' | 'onDocumentAccess'>) {
@@ -255,6 +263,11 @@ export class FormSubmissionHttpServer {
       requestUrl.pathname === '/api/profiles/preferences-insights'
     ) {
       await this.handlePreferenceInsights(requestUrl, response);
+      return;
+    }
+
+    if (this.pushRoutes?.isSiteRoute(requestUrl.pathname)) {
+      await this.pushRoutes.handle(request, requestUrl, response);
       return;
     }
 
@@ -2536,12 +2549,27 @@ export class FormSubmissionHttpServer {
       }
 
       if (effects.commentAdded) {
-        await this.notificationService.notifyAdminsAboutComment({
+        const notified = await this.notificationService.notifyAdminsAboutComment({
           proposalId: effects.proposalId,
           proposalCode: effects.proposalCode,
           authorName: effects.actorName,
           excludeUserId: effects.actorUserId,
         });
+
+        // Com mudança de situação, o corretor já foi avisado: um aviso só.
+        if (
+          effects.actorRole === 'admin' &&
+          !effects.statusChangedTo &&
+          effects.actorUserId !== effects.brokerUserId &&
+          !notified.some((item) => item.userId === effects.brokerUserId)
+        ) {
+          await this.notificationService.notifyBrokerAboutComment({
+            proposalId: effects.proposalId,
+            proposalCode: effects.proposalCode,
+            brokerUserId: effects.brokerUserId,
+            authorName: effects.actorName,
+          });
+        }
       }
 
       if (effects.resubmittedForAnalysis) {

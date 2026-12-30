@@ -15,6 +15,10 @@ import { SupabaseEngineeringRequestStore } from './app/infra/supabase/supabase-e
 import { SupabaseOfficeStatsStore } from './app/infra/supabase/supabase-office-stats.store.js';
 import { SupabaseProfileStore } from './app/infra/supabase/supabase-profile.store.js';
 import { SupabaseProposalStore } from './app/infra/supabase/supabase-proposal.store.js';
+import { PushHttpRoutes } from './app/infra/http/push-http.routes.js';
+import { createServerKey, sendWebPush } from './app/infra/push/web-push.js';
+import { SupabasePushStore } from './app/infra/supabase/supabase-push.store.js';
+import { PushService, withPush } from './app/services/push.service.js';
 import { SupabaseNotificationStore } from './app/infra/supabase/supabase-notification.store.js';
 import { SupabaseCaixaRegistrationStore } from './app/infra/supabase/supabase-caixa-registration.store.js';
 import { CaixaRegistrationHttpRoutes } from './app/infra/http/caixa-registration-http.routes.js';
@@ -167,7 +171,15 @@ export function buildApp(): WhatsAppController {
     url: env.supabaseUrl,
     serviceRoleKey: env.supabaseServiceRoleKey,
   });
-  const notificationService = new NotificationService(notificationStore);
+  const pushService = new PushService(
+    new SupabasePushStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+    profileStore,
+    // O padrão pede um contato de quem envia: vai o endereço público do site.
+    (device, text, key) => sendWebPush(device, text, key, 'https://effectuscb.com'),
+    createServerKey,
+    logger,
+  );
+  const notificationService = new NotificationService(withPush(notificationStore, pushService));
   const chatService = new ChatService(chatStore, notificationService);
   const gmailSmtpEmailService = new GmailSmtpEmailService({
     user: env.gmailSmtpUser,
@@ -489,6 +501,7 @@ export function buildApp(): WhatsAppController {
   );
   formSubmissionServer.setSecurityWatch(securityWatch);
   formSubmissionServer.setRateLimiter(rateLimiter);
+  formSubmissionServer.setPush(new PushHttpRoutes(pushService, logger));
   formSubmissionServer.start();
   const remittanceSessionService = new RemittanceSessionService();
   const processIncomingDocument = new ProcessIncomingDocumentUseCase(
