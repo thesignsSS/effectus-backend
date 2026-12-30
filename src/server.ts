@@ -31,6 +31,11 @@ import { MarketingHttpRoutes } from './app/infra/http/marketing-http.routes.js';
 import { ProposalControlHttpRoutes } from './app/infra/http/proposal-control-http.routes.js';
 import { SupabaseProposalControlStore } from './app/infra/supabase/supabase-proposal-control.store.js';
 import { ProposalControlService } from './app/services/proposal-control.service.js';
+import { Document } from './app/domain/entities/document.entity.js';
+import { getFileExtension } from './app/utils/file-validator.js';
+import { ItbiFolderService } from './app/services/itbi-folder.service.js';
+import { ItbiFolderHttpRoutes } from './app/infra/http/itbi-folder-http.routes.js';
+import { SupabaseItbiFolderStore } from './app/infra/supabase/supabase-itbi-folder.store.js';
 import { NormativosHttpRoutes } from './app/infra/http/normativos-http.routes.js';
 import { IncidentsHttpRoutes, deriveIncidentAgentKey } from './app/infra/http/incidents-http.routes.js';
 import { SupabaseIncidentStore } from './app/infra/supabase/supabase-incident.store.js';
@@ -284,8 +289,26 @@ export function buildApp(): WhatsAppController {
     logger,
   );
   caixaRegistrationRoutes.setEmailActivity(() => proposalEmailReplySyncService.activity());
-  caixaRegistrationRoutes.setItbi(
-    new ItbiService(proposalStore, oneDriveService, caixaRegistrationStore, logger),
+  const itbiService = new ItbiService(proposalStore, oneDriveService, caixaRegistrationStore, logger);
+  caixaRegistrationRoutes.setItbi(itbiService);
+  // Pasta do ITBI: junta e confere os documentos que o escritório manda para a prefeitura.
+  caixaRegistrationRoutes.setItbiFolder(
+    new ItbiFolderHttpRoutes(
+      new ItbiFolderService(
+        itbiService,
+        proposalStore,
+        new SupabaseItbiFolderStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+        oneDriveService,
+        async (buffer, filename) => {
+          const document = new Document(filename, getFileExtension(filename), buffer, 'effectus-site', new Date());
+          return (await extractDocumentInfo.execute({ document, filename }))?.text ?? '';
+        },
+        logger,
+      ),
+      profileStore,
+      logger,
+      256 * 1024,
+    ),
   );
   const officeStatsStore = new SupabaseOfficeStatsStore({
     url: env.supabaseUrl,
