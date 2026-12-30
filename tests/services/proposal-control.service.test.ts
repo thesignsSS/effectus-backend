@@ -127,7 +127,16 @@ describe('controle de clientes e de usados', () => {
     expect(notifyAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: 'PROP-1: preencha a data da matrícula' }));
   });
 
-  it('anexo antigo completa a data sem avisar; falha ao abrir é tentada 3 vezes', async () => {
+  it('vencimento digitado da mesma matrícula: preenche a emissão', async () => {
+    const { service } = build([proposal('1', '11144477735')], [matricula('a', '2026-11-05T12:00:00Z', 'MAT 123 INTEIRO TEOR - PEDIDO 456.pdf')]);
+    await service.edit('used', { proposalId: '1' }, 'matriculaVencimento', '27/11/2026', ADMIN);
+    readText.mockResolvedValue(certificate('27 de outubro de 2026'));
+    await service.readNewMatriculas();
+    const [row] = await service.list('used', '');
+    expect([row!.values.matriculaEmissao, row!.values.matriculaVencimento]).toEqual(['2026-10-27', '2026-11-26']);
+  });
+
+  it('anexo antigo completa a data e avisa; falha ao abrir é tentada 3 vezes', async () => {
     const { service } = build([proposal('1', '11144477735')], [matricula('a', '2026-12-05T12:00:00Z'), matricula('b', '2026-12-29T12:00:00Z', 'certidao-ABCDE.pdf')]);
     readText.mockImplementation(async ({ id }) => {
       if (id === 'b') throw new Error('fora do ar');
@@ -135,7 +144,7 @@ describe('controle de clientes e de usados', () => {
     });
     expect([await service.readNewMatriculas(), await service.readNewMatriculas(), await service.readNewMatriculas(), await service.readNewMatriculas()]).toEqual([2, 1, 1, 0]);
     expect((await service.list('used', ''))[0]!.values.matriculaEmissao).toBe('2026-12-03');
-    expect(notifyAdmins).not.toHaveBeenCalled();
+    expect(notifyAdmins).toHaveBeenCalledTimes(1);
   });
 
   it('usado que sai das etapas some da lista e volta com os dados guardados', async () => {

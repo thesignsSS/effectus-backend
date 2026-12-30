@@ -18,19 +18,25 @@ export type MatriculaReading =
   | { kind: 'issued'; date: string };
 
 // "Laudo Matricula 123", "Boleto Matricula 123" e "OS Matricula 123" falam da matrícula, mas não são ela.
-const NOT_MATRICULA = /\b(laudo|ldo|boleto|os|ordem|recibo|protocolo|comprovante|orcamento|pedido|custas|avaliacao|formulario|ficha|proposta|foto|fotos|planta|habite|procuracao)\b/;
+const NOT_MATRICULA = /\b(laudo|ldo|boleto|os|ordem|recibo|protocolo|comprovante|orcamento|pedido|custas|avaliacao|formulario|ficha|proposta|foto|fotos|planta|habite|procuracao|nascimento|casamento|obito|divorcio)\b/;
 
 const nameOf = (filename: string) => plain(filename.replace(/\.[a-z0-9]{2,5}$/i, ''));
 
-export const isNamedMatricula = (filename: string): boolean =>
-  /\bmatriculas?\b/.test(nameOf(filename)) && !NOT_MATRICULA.test(nameOf(filename));
+/** "MAT 123 INTEIRO TEOR - PEDIDO 456" e o nome que o registro de imóveis dá ao baixar: "certidao-ABCDE-12345-FGHIJ-67890". */
+const CERTIFICATE_NAME = /\binteiro teor\b|^mat \d|^certidao(?: [a-z0-9]{5}){4}$/;
+
+export function isNamedMatricula(filename: string): boolean {
+  const name = nameOf(filename);
+  return CERTIFICATE_NAME.test(name) ? !/\b(laudo|boleto|os|nascimento|casamento|obito)\b/.test(name) : /\bmatriculas?\b/.test(name) && !NOT_MATRICULA.test(name);
+}
 
 /** Vale a pena abrir: tem matrícula no nome ou está na aba Imóvel com um nome que não diz o que é. */
 export function mayBeMatricula(document: Pick<MatriculaDocument, 'filename' | 'scope'>): boolean {
   if (!/\.(pdf|jpe?g|png)$/i.test(document.filename)) return false;
+  if (isNamedMatricula(document.filename)) return true;
   const kind = classifyItbiDocument(document.filename);
   if (NOT_MATRICULA.test(nameOf(document.filename)) || !['matricula', 'outro'].includes(kind)) return false;
-  return kind === 'matricula' || isNamedMatricula(document.filename) || document.scope === 'property';
+  return kind === 'matricula' || document.scope === 'property';
 }
 
 const MONTHS = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -40,7 +46,7 @@ const CLOSING =
   /certidao (?:de |em )?(?:inteiro teor|valida|possui validade)|validade (?:de |por )?(?:30|trinta)|reproducao (?:fiel|autentica)|copia (?:fiel|autentica|reproduzida)|extraida nos termos|art(?:igo)? ?19/g;
 const LABEL = /(?:emitid[ao]|expedid[ao]|data d[ae] (?:emissao|expedicao)|emissao)(?: (?:em|no dia|as|do dia))? ?:? ?$/;
 /** "Lei 6.015, de 31 de dezembro de 1973": data da norma citada, não da certidão. */
-const NORM = /\b(?:lei|provimento|decreto|resolucao|portaria|medida provisoria)\b[^;]{0,45}$/;
+const NORM = /\b(?:lei|provimento|decreto|resolucao|portaria|medida provisoria)\b[^a-z;]*(?:(?:federal|estadual|complementar|no?|cnj|cgj|ce|da|do|de)\b[^a-z;]*)*$/;
 /** O fecho e a data ficam no mesmo bloco de texto. */
 const CLOSING_REACH = 1500;
 const VALIDITY = /(?:valid[ao] ate|validade|vencimento|vence em)(?: (?:ate|em|o dia))? ?:? ?$/;

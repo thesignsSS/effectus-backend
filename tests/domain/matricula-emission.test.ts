@@ -14,6 +14,10 @@ describe('data de emissão da matrícula', () => {
     expect(read(`${HEAD}${SALE}Certifico que é cópia fiel da matrícula. O referido é verdade.\nCertidão válida por 30 dias.\nHORIZONTE-CE, 1º de dezembro de 2026`)).toEqual({ kind: 'issued', date: '2026-12-01' });
   });
 
+  it('lei citada logo antes da cidade não esconde a emissão', () => {
+    expect(read(`${HEAD}Certidão válida por 30 dias, na forma do art. 19 da Lei 6.015/73. HORIZONTE-CE, 30 de novembro de 2026`)).toEqual({ kind: 'issued', date: '2026-11-30' });
+  });
+
   it('aceita a data com rótulo e ignora a validade', () => {
     expect(read(`${HEAD}Certidão de inteiro teor. Emitida em: 18/12/2026. Validade: 17/01/2027`)).toEqual({ kind: 'issued', date: '2026-12-18' });
   });
@@ -29,16 +33,18 @@ describe('data de emissão da matrícula', () => {
   });
 
   it('outro documento do imóvel não é matrícula', () => {
-    expect(read('LAUDO DE AVALIAÇÃO. Matrícula 12.345 do registro de imóveis. Fortaleza, 21 de dezembro de 2026', '7373.LDO.pdf')).toEqual({ kind: 'other' });
+    expect(read('LAUDO DE AVALIAÇÃO. Matrícula 12.345 do registro de imóveis. Fortaleza, 21 de dezembro de 2026', '0000.LDO.pdf')).toEqual({ kind: 'other' });
   });
 
   it('escolhe o que abrir pelo nome e pela aba', () => {
     const may = (filename: string, scope = 'property') => mayBeMatricula({ filename, scope });
-    expect(['Matricula 123 cs 64 B.pdf', 'certidao-ABCDE-12345.pdf', '55280853.PDF', 'matrícula atualizada.jpg'].map((name) => may(name))).toEqual([true, true, true, true]);
+    expect(['Matricula 123 casa 1.pdf', 'certidao-ABCDE-12345.pdf', '00001234.PDF', 'matrícula atualizada.jpg'].map((name) => may(name))).toEqual([true, true, true, true]);
     expect(may('Matrícula atualizada.pdf', 'proposal')).toBe(true);
-    expect(may('55280853.pdf', 'proposal')).toBe(false);
+    expect(may('00001234.pdf', 'proposal')).toBe(false);
+    expect(['MAT 123 INTEIRO TEOR - PEDIDO 456-Assinado.pdf', 'certidao-ABCDE-12345-FGHIJ-67890.pdf'].map((name) => may(name, 'proposal'))).toEqual([true, true]);
+    expect(['Certidao-00000000000.pdf', 'CERTIDÃO DE CASAMENTO.pdf', 'certidao de nascimento inteiro teor.pdf', 'material.pdf'].filter((name) => may(name, 'proposal'))).toEqual([]);
     expect(
-      ['Laudo Matricula 123.pdf', 'OS Matricula 123.pdf', 'Boleto Matricula 123.pdf', '7373.01-LDO.pdf', 'FD – FORMULÁRIO DO ITBI.pdf', 'IPTU.pdf', 'certidao de casamento.pdf', 'matricula.docx'].filter((name) => may(name)),
+      ['Laudo Matricula 123.pdf', 'OS Matricula 123.pdf', 'Boleto Matricula 123.pdf', '0000.01-LDO.pdf', 'FD – FORMULÁRIO DO ITBI.pdf', 'IPTU.pdf', 'certidao de casamento.pdf', 'matricula.docx'].filter((name) => may(name)),
     ).toEqual([]);
   });
 });
