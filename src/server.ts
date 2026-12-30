@@ -24,6 +24,11 @@ import { SupabaseCaixaRegistrationStore } from './app/infra/supabase/supabase-ca
 import { CaixaRegistrationHttpRoutes } from './app/infra/http/caixa-registration-http.routes.js';
 import { CaixaAgreementLetterService } from './app/services/caixa-agreement-letter.service.js';
 import { CaixaRegistrationService } from './app/services/caixa-registration.service.js';
+import { Document } from './app/domain/entities/document.entity.js';
+import { getFileExtension } from './app/utils/file-validator.js';
+import { ItbiFolderService } from './app/services/itbi-folder.service.js';
+import { ItbiFolderHttpRoutes } from './app/infra/http/itbi-folder-http.routes.js';
+import { SupabaseItbiFolderStore } from './app/infra/supabase/supabase-itbi-folder.store.js';
 import { ItbiService } from './app/services/itbi.service.js';
 import { LaudoConsultationService } from './app/services/laudo-consultation.service.js';
 import { LaudoConsultationHttpRoutes } from './app/infra/http/laudo-consultation-http.routes.js';
@@ -284,8 +289,26 @@ export function buildApp(): WhatsAppController {
     logger,
   );
   caixaRegistrationRoutes.setEmailActivity(() => proposalEmailReplySyncService.activity());
-  caixaRegistrationRoutes.setItbi(
-    new ItbiService(proposalStore, oneDriveService, caixaRegistrationStore, logger),
+  const itbiService = new ItbiService(proposalStore, oneDriveService, caixaRegistrationStore, logger);
+  caixaRegistrationRoutes.setItbi(itbiService);
+  // Pasta do ITBI: junta e confere os documentos que o escritório manda para a prefeitura.
+  caixaRegistrationRoutes.setItbiFolder(
+    new ItbiFolderHttpRoutes(
+      new ItbiFolderService(
+        itbiService,
+        proposalStore,
+        new SupabaseItbiFolderStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+        oneDriveService,
+        async (buffer, filename) => {
+          const document = new Document(filename, getFileExtension(filename), buffer, 'effectus-site', new Date());
+          return (await extractDocumentInfo.execute({ document, filename }))?.text ?? '';
+        },
+        logger,
+      ),
+      profileStore,
+      logger,
+      256 * 1024,
+    ),
   );
   const officeStatsStore = new SupabaseOfficeStatsStore({
     url: env.supabaseUrl,

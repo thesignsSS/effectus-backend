@@ -22,6 +22,7 @@ import {
 } from '../../services/caixa-registration.service.js';
 import { CaixaRobotLiveService, parseLiveInput } from '../../services/caixa-robot-live.service.js';
 import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
+import type { ItbiFolderHttpRoutes } from './itbi-folder-http.routes.js';
 import type { ItbiService } from '../../services/itbi.service.js';
 import type { IncidentsHttpRoutes } from './incidents-http.routes.js';
 import type { LaudoConsultationHttpRoutes } from './laudo-consultation-http.routes.js';
@@ -83,6 +84,8 @@ export class CaixaRegistrationHttpRoutes {
 
   private proposalControl?: ProposalControlHttpRoutes;
 
+  private itbiFolder?: ItbiFolderHttpRoutes;
+
   private normativos?: NormativosHttpRoutes;
 
   private incidents?: IncidentsHttpRoutes;
@@ -105,6 +108,11 @@ export class CaixaRegistrationHttpRoutes {
   /** Controle de clientes e de usados (só admin): mesma chave do site destas rotas. */
   setProposalControl(routes: ProposalControlHttpRoutes): void {
     this.proposalControl = routes;
+  }
+
+  /** Pasta do ITBI (só admin): mesma chave do site destas rotas. */
+  setItbiFolder(routes: ItbiFolderHttpRoutes): void {
+    this.itbiFolder = routes;
   }
 
   /** Consulta de laudo no SIOPI: mesmas chaves (robô e site) destas rotas. */
@@ -177,6 +185,16 @@ export class CaixaRegistrationHttpRoutes {
       }
 
       await this.proposalControl.handle(request, requestUrl, response);
+      return true;
+    }
+
+    if (this.itbiFolder?.isSiteRoute(pathname)) {
+      if (!isSiteAuthorized()) {
+        sendJson(response, 401, { ok: false, error: 'Não autorizado' });
+        return true;
+      }
+
+      await this.itbiFolder.handle(request, requestUrl, response);
       return true;
     }
 
