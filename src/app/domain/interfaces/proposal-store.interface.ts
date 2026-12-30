@@ -140,6 +140,8 @@ export interface ProposalListItem {
   propertyType: string;
   createdAt: string;
   documentsCount: number;
+  /** Só vem preenchido quando a proposta está pendente. */
+  pendingReason: string;
 }
 
 export interface ProposalDocument {

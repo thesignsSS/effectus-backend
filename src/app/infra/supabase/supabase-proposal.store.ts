@@ -437,7 +437,7 @@ export class SupabaseProposalStore implements ProposalStore {
     let query = this.client
       .from('proposals')
       .select(
-        'id, proposal_number, broker_user_id, status, broker_name, client_name, property_type, created_at',
+        'id, proposal_number, broker_user_id, status, broker_name, client_name, property_type, created_at, pending_reason',
         { count: 'exact' },
       )
       .order('created_at', { ascending: false })
@@ -521,7 +521,7 @@ export class SupabaseProposalStore implements ProposalStore {
     }
 
     const rows = ((data as Array<
-      Pick<ProposalRow, 'id' | 'proposal_number' | 'broker_user_id' | 'status' | 'broker_name' | 'client_name' | 'property_type' | 'created_at'>
+      Pick<ProposalRow, 'id' | 'proposal_number' | 'broker_user_id' | 'status' | 'broker_name' | 'client_name' | 'property_type' | 'created_at' | 'pending_reason'>
     > | null) ?? []);
     const proposalDocumentsCountByProposalId = await this.getProposalDocumentCountsByProposalIds(
       rows.map((item) => item.id),
@@ -1251,7 +1251,7 @@ export class SupabaseProposalStore implements ProposalStore {
   }
 
   private toProposalListItem(
-    row: Pick<ProposalRow, 'id' | 'proposal_number' | 'broker_user_id' | 'status' | 'broker_name' | 'client_name' | 'property_type' | 'created_at'>,
+    row: Pick<ProposalRow, 'id' | 'proposal_number' | 'broker_user_id' | 'status' | 'broker_name' | 'client_name' | 'property_type' | 'created_at' | 'pending_reason'>,
     documentsCount: number,
     currentUserId: string,
     sharedProposalIds: Set<string>,
@@ -1276,6 +1276,7 @@ export class SupabaseProposalStore implements ProposalStore {
       propertyType: row.property_type ?? '',
       createdAt: row.created_at,
       documentsCount,
+      pendingReason: status.status === 'pendente' ? row.pending_reason ?? '' : '',
     };
   }
 
