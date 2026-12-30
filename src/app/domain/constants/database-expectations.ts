@@ -114,6 +114,7 @@ export const DATABASE_EXPECTATIONS: DatabaseExpectation[] = [
   { sql: '20261229_conferencia_do_banco.sql', has: ['funcao:conferir_banco'], contains: { 'regra:system_incidents.system_incidents_kind_check': ['banco'] } },
 
   { sql: '20261230_create_proposal_controls.sql', has: tables('proposal_controls') },
+  { sql: '20261231_create_itbi_folders.sql', has: tables('proposal_itbi_folders', 'itbi_cities') },
 
   // SQLs que estão no repositório do site.
   { sql: 'site: 20261202180000_certidoes.sql', has: tables('certidoes') },
