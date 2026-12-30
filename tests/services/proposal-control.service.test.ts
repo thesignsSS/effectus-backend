@@ -164,6 +164,10 @@ describe('controle de clientes e de usados', () => {
     expect(await service.requestDueMatriculas()).toBe(0);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ proposalId: '1', message: expect.stringContaining('venceu em 02/10/2026') }));
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ proposalId: '2', message: expect.stringContaining('Não encontramos a matrícula') }));
+    expect(notifyAdmins).toHaveBeenCalledTimes(2);
+    expect(notifyAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({ proposalId: '1', title: expect.stringContaining('matrícula pedida ao corretor'), message: expect.stringContaining('foi avisado: ') }),
+    );
     await service.requestMatricula({ proposalId: '2' }, ADMIN);
     expect(notify).toHaveBeenCalledTimes(3);
   });

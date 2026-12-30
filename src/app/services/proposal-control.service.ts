@@ -382,6 +382,12 @@ export class ProposalControlService {
       actorName: author?.name ?? 'Effectus',
       message,
     });
+    await this.notifications.notifyAdminsAboutCaixaRegistration({
+      proposalId: proposal.id,
+      type: 'caixa_registration_attention',
+      title: `${proposal.code}: matrícula pedida ao corretor`,
+      message: `${proposal.brokerName || 'O corretor'} foi avisado${author ? ` por ${author.name}` : ''}: ${message}`,
+    });
     return saved;
   }
 
