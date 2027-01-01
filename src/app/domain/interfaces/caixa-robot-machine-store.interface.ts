@@ -12,4 +12,6 @@ export interface CaixaRobotMachineStore {
   save(machine: { id: string; name: string; lastSeenAt: string }): Promise<void>;
   /** Escolhe este computador e tira a escolha dos outros. */
   select(id: string): Promise<void>;
+  /** Tira da lista (acesso cancelado). */
+  remove(id: string): Promise<void>;
 }

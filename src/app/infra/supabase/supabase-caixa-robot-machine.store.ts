@@ -44,4 +44,9 @@ export class SupabaseCaixaRobotMachineStore implements CaixaRobotMachineStore {
     const { error } = await this.client.from(TABLE).update({ selected: true }).eq('id', id);
     if (error) throw new Error(`Supabase ${TABLE} select failed: ${error.message}`);
   }
+
+  async remove(id: string): Promise<void> {
+    const { error } = await this.client.from(TABLE).delete().eq('id', id);
+    if (error) throw new Error(`Supabase ${TABLE} remove failed: ${error.message}`);
+  }
 }

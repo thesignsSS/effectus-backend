@@ -31,6 +31,8 @@ const NAME_MAX = 40;
 export interface RobotIdentity {
   id: string;
   name: string;
+  /** Instalado pelo site: só trabalha depois que um admin escolher, nunca por ser o primeiro. */
+  chosenByAdmin?: boolean;
 }
 
 export interface RobotMachineView {
@@ -98,7 +100,7 @@ export class CaixaRobotMachinesService {
       now - (selected?.lastSeenAt ?? 0) > LEGACY_GONE_MS;
 
     // Ninguém escolhido ainda (primeiro uso): vale o primeiro que apareceu.
-    if (!this.selectedId || legacyGone) {
+    if ((!this.selectedId || legacyGone) && !identity.chosenByAdmin) {
       this.selectedId = machine.id;
       this.logger.info('Robô CAIXA: computador em uso', { computador: machine.name });
       await this.persistSelection(machine);
@@ -217,6 +219,33 @@ export class CaixaRobotMachinesService {
     return { name: machine.name, state, message: state === 'logged_out' ? null : machine.message, version: machine.version };
   }
 
+  /** Nome pronto para um computador novo; recusa vazio ou repetido. */
+  async nameForNew(value: string): Promise<string> {
+    await this.load();
+    const clean = cleanName(value);
+
+    if (!clean) {
+      throw new Error('Nome inválido');
+    }
+
+    if (this.hasName(clean)) {
+      throw new Error('Nome inválido: já existe um computador com esse nome');
+    }
+
+    return clean;
+  }
+
+  /** Acesso cancelado: sai da lista e deixa de ser o escolhido. */
+  async forget(id: string): Promise<void> {
+    await this.load();
+    await this.store?.remove(id);
+    this.machines.delete(id);
+
+    if (this.selectedId === id) {
+      this.selectedId = null;
+    }
+  }
+
   async rename(id: string, name: string): Promise<void> {
     await this.load();
     const machine = this.machines.get(id);
@@ -230,7 +259,7 @@ export class CaixaRobotMachinesService {
       throw new Error('Nome inválido');
     }
 
-    if ([...this.machines.values()].some((other) => other.id !== id && other.name.toLowerCase() === clean.toLowerCase())) {
+    if (this.hasName(clean, id)) {
       throw new Error('Nome inválido: já existe um computador com esse nome');
     }
 
@@ -268,6 +297,10 @@ export class CaixaRobotMachinesService {
 
   private selected(): Machine | undefined {
     return this.selectedId ? this.machines.get(this.selectedId) : undefined;
+  }
+
+  private hasName(name: string, exceptId?: string): boolean {
+    return [...this.machines.values()].some((other) => other.id !== exceptId && other.name.toLowerCase() === name.toLowerCase());
   }
 
   private online(machine: Machine): boolean {

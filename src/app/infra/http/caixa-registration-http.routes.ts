@@ -21,7 +21,8 @@ import {
   caixaStatusLabel,
 } from '../../services/caixa-registration.service.js';
 import { parseLiveInput } from '../../services/caixa-robot-live.service.js';
-import { CaixaRobotMachinesService, robotIdentity } from '../../services/caixa-robot-machines.service.js';
+import { CaixaRobotMachinesService, robotIdentity, type RobotIdentity } from '../../services/caixa-robot-machines.service.js';
+import type { CaixaRobotAccessService } from '../../services/caixa-robot-access.service.js';
 import type { EmailSyncActivity } from '../../services/proposal-email-reply-sync.service.js';
 import type { ItbiFolderHttpRoutes } from './itbi-folder-http.routes.js';
 import type { ItbiService } from '../../services/itbi.service.js';
@@ -55,14 +56,18 @@ const ROBOT_RESULT_ROUTE = /^\/api\/caixa-robot\/jobs\/([^/]+)\/result$/;
 const ROBOT_CONSULT_RESULT_ROUTE = /^\/api\/caixa-robot\/consult\/([^/]+)\/result$/;
 const LAUDO_CLAIM_ROUTES = ['/api/caixa-robot/laudo/claim', '/api/caixa-robot/laudo/cartorios/claim'];
 /** Fora de /api/caixa-robot/ de propósito: é do site e exige o token do usuário. */
-const MACHINE_ROUTE = /^\/api\/caixa-machines\/(select|rename)$/;
+const MACHINE_ROUTE = /^\/api\/caixa-machines\/(select|rename|revoke)$/;
+const MACHINE_CREATE_ROUTE = '/api/caixa-machines/create';
+/** Usada só pelo instalador: troca o código pela chave do computador. */
+const INSTALL_ROUTE = '/api/caixa-robot/install';
+const INSTALL_MAX_BYTES = 4 * 1024;
 const ROBOT_STATES: CaixaRobotState[] = ['ready', 'busy', 'logged_out'];
 
 /**
  * Rotas do cadastro automático no CAIXA Aqui.
  *
  * - `/api/caixa-robot/heartbeat|claim|jobs/:id/result`: usadas só pelo robô,
- *   autenticadas com `CAIXA_ROBOT_API_KEY`.
+ *   autenticadas com a chave do computador ou com `CAIXA_ROBOT_API_KEY`.
  * - `/api/proposals/:id/caixa-registration…`, `/api/caixa-registrations/statuses`
  *   e `/api/caixa-robot/status`: usadas pelo site, com a chave normal do site.
  */
@@ -91,6 +96,16 @@ export class CaixaRegistrationHttpRoutes {
   private itbiFolder?: ItbiFolderHttpRoutes;
 
   private normativos?: NormativosHttpRoutes;
+
+  private access?: CaixaRobotAccessService;
+
+  private onInstalled?: (name: string) => Promise<unknown>;
+
+  /** Chave própria de cada computador e instalador pelo site. */
+  setRobotAccess(service: CaixaRobotAccessService, onInstalled: (name: string) => Promise<unknown>): void {
+    this.access = service;
+    this.onInstalled = onInstalled;
+  }
 
   private incidents?: IncidentsHttpRoutes;
 
@@ -215,13 +230,15 @@ export class CaixaRegistrationHttpRoutes {
     if (this.laudo && (this.laudo.isRobotRoute(method, pathname) || this.laudo.isSiteRoute(pathname))) {
       const asRobot = this.laudo.isRobotRoute(method, pathname);
 
-      if (asRobot ? !this.isRobotAuthorized(request) : !isSiteAuthorized()) {
+      const robot = asRobot ? await this.identifyRobot(request) : null;
+
+      if (asRobot ? !robot?.machine : !isSiteAuthorized()) {
         sendJson(response, 401, { ok: false, error: 'Não autorizado' });
         return true;
       }
 
-      if (asRobot) {
-        const machine = robotIdentity(request.headers);
+      if (robot?.machine) {
+        const { machine } = robot;
         await this.machines.seen(machine);
 
         // SIOPI: só o computador escolhido recebe consultas.
@@ -242,27 +259,41 @@ export class CaixaRegistrationHttpRoutes {
           pathname === '/api/caixa-robot/live/sync')) ||
       (method === 'POST' && (pathname === '/api/caixa-robot/consult/claim' || ROBOT_CONSULT_RESULT_ROUTE.test(pathname))) ||
       (method === 'POST' && ROBOT_RESULT_ROUTE.test(pathname));
+    const isInstallRoute = method === 'POST' && pathname === INSTALL_ROUTE;
     const isSiteRoute =
       PROPOSAL_ROUTE.test(pathname) ||
       (method === 'GET' && pathname === '/api/caixa-robot/status') ||
       (method === 'GET' && pathname === '/api/caixa-robot/live') ||
       (method === 'POST' && pathname === '/api/caixa-robot/live/input') ||
-      (method === 'POST' && MACHINE_ROUTE.test(pathname)) ||
+      (method === 'POST' && (pathname === MACHINE_CREATE_ROUTE || MACHINE_ROUTE.test(pathname))) ||
       (method === 'GET' && pathname === '/api/caixa-registrations/statuses') ||
       (method === 'GET' && pathname === '/api/agents/activity') ||
       (method === 'GET' && pathname === '/api/caixa-registrations/summary');
 
-    if (!isRobotRoute && !isSiteRoute) {
+    if (!isRobotRoute && !isSiteRoute && !isInstallRoute) {
       return false;
     }
 
     try {
       if (isRobotRoute) {
-        if (!this.isRobotAuthorized(request)) {
+        const robot = await this.identifyRobot(request);
+
+        // Acesso cancelado: a resposta "fora de uso" faz o robô fechar a sessão da Caixa.
+        if (robot.revoked && pathname === '/api/caixa-robot/live/sync') {
+          sendJson(response, 200, { ok: true, active: false, viewerActive: false, commands: [] });
+          return true;
+        }
+
+        if (!robot.machine) {
           throw new HttpError(401, 'Não autorizado');
         }
 
-        await this.handleRobotRoute(request, requestUrl, response);
+        await this.handleRobotRoute(request, requestUrl, response, robot.machine);
+        return true;
+      }
+
+      if (isInstallRoute) {
+        await this.handleInstall(request, response);
         return true;
       }
 
@@ -291,9 +322,9 @@ export class CaixaRegistrationHttpRoutes {
     request: IncomingMessage,
     requestUrl: URL,
     response: ServerResponse,
+    machine: RobotIdentity,
   ): Promise<void> {
     const body = await this.readJsonBody(request);
-    const machine = robotIdentity(request.headers);
     await this.machines.seen(machine);
 
     if (requestUrl.pathname === '/api/caixa-robot/live/sync') {
@@ -446,7 +477,32 @@ export class CaixaRegistrationHttpRoutes {
       return;
     }
 
-    // Escolher em qual computador o robô trabalha, ou dar um nome a ele. Somente admin.
+    // Instalador para um computador novo. Somente admin.
+    if (pathname === MACHINE_CREATE_ROUTE) {
+      const body = await this.readJsonBody(request);
+      const adminId = await this.requireAdmin(requiredBodyString(body, 'userId'));
+      const access = this.requireAccess();
+      let name: string;
+
+      try {
+        name = await this.machines.nameForNew(requiredBodyString(body, 'name'));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        if (/inválid/.test(message)) throw new HttpError(409, message);
+        throw error;
+      }
+
+      const installer = await access.createInstaller(name, adminId);
+      sendJson(response, 200, {
+        ok: true,
+        name,
+        expiresAt: installer.expiresAt,
+        file: installer.content.toString('base64'),
+      });
+      return;
+    }
+
+    // Escolher em qual computador o robô trabalha, dar um nome a ele ou cancelar o acesso. Somente admin.
     const machineAction = pathname.match(MACHINE_ROUTE)?.[1];
 
     if (machineAction) {
@@ -457,6 +513,10 @@ export class CaixaRegistrationHttpRoutes {
       try {
         if (machineAction === 'rename') {
           await this.machines.rename(id, requiredBodyString(body, 'name'));
+        } else if (machineAction === 'revoke') {
+          // Primeiro a chave: se o resto falhar, o computador já não entra.
+          await this.requireAccess().revoke(id);
+          await this.machines.forget(id);
         } else {
           const chosen = await this.machines.select(id);
 
@@ -471,14 +531,14 @@ export class CaixaRegistrationHttpRoutes {
         throw error;
       }
 
-      sendJson(response, 200, { ok: true, live: await this.machines.view() });
+      sendJson(response, 200, { ok: true, live: await this.liveView() });
       return;
     }
 
     // Tela ao vivo do robô (entrar no CAIXA Aqui pelo site). Somente admin.
     if (pathname === '/api/caixa-robot/live') {
       await this.requireAdmin(requiredParam(requestUrl, 'userId'));
-      sendJson(response, 200, { ok: true, live: await this.machines.view() });
+      sendJson(response, 200, { ok: true, live: await this.liveView() });
       return;
     }
 
@@ -676,20 +736,57 @@ export class CaixaRegistrationHttpRoutes {
     return userId;
   }
 
-  private isRobotAuthorized(request: IncomingMessage): boolean {
-    if (!this.config.robotApiKey) {
-      this.logger.error('CAIXA_ROBOT_API_KEY não configurada; rotas do robô recusadas');
-      return false;
+  /** Tela ao vivo + quais computadores têm chave própria ("Cancelar acesso"). */
+  private async liveView() {
+    await this.access?.load();
+    const view = await this.machines.view();
+    return {
+      ...view,
+      /** O servidor sabe criar instaladores ("Adicionar computador"). */
+      canAddMachine: Boolean(this.access),
+      machines: view.machines.map((machine) => ({ ...machine, ownKey: this.access?.hasOwnKey(machine.id) ?? false })),
+    };
+  }
+
+  private requireAccess(): CaixaRobotAccessService {
+    if (!this.access) throw new HttpError(503, 'Instalador indisponível neste servidor');
+    return this.access;
+  }
+
+  /** O código do instalador é a autorização desta rota. */
+  private async handleInstall(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const body = await this.readJsonBody(request, INSTALL_MAX_BYTES);
+    const installed = await this.requireAccess().redeem(optionalString(body.code) ?? '');
+
+    if (!installed) {
+      throw new HttpError(410, 'Este instalador já foi usado, venceu ou foi cancelado. Peça outro a um administrador.');
     }
 
+    sendJson(response, 200, { ok: true, key: installed.key });
+    // O aviso não pode atrapalhar a instalação.
+    await this.onInstalled?.(installed.name).catch((error) =>
+      this.logger.warn('Robô CAIXA: não consegui avisar da instalação', { error: error instanceof Error ? error.message : String(error) }),
+    );
+  }
+
+  /** De qual computador é o pedido: chave própria dele ou a chave comum dos primeiros. */
+  private async identifyRobot(request: IncomingMessage): Promise<{ machine: RobotIdentity | null; revoked?: boolean }> {
     const header = request.headers['x-robot-key'];
     const bearer = request.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
     const token = (Array.isArray(header) ? header[0] : header) ?? bearer;
 
-    return Boolean(token) && safeCompare(token as string, this.config.robotApiKey);
+    if (!token) return { machine: null };
+
+    if (this.config.robotApiKey && safeCompare(token, this.config.robotApiKey)) {
+      return { machine: robotIdentity(request.headers) };
+    }
+
+    const access = (await this.access?.identify(token)) ?? { status: 'unknown' as const };
+    if (access.status === 'ok') return { machine: access.machine };
+    return { machine: null, revoked: access.status === 'revoked' };
   }
 
-  private async readJsonBody(request: IncomingMessage): Promise<JsonObject> {
+  private async readJsonBody(request: IncomingMessage, maxBytes = this.config.maxBodyBytes): Promise<JsonObject> {
     const chunks: Buffer[] = [];
     let size = 0;
 
@@ -697,7 +794,7 @@ export class CaixaRegistrationHttpRoutes {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += buffer.length;
 
-      if (size > this.config.maxBodyBytes) {
+      if (size > maxBytes) {
         throw new HttpError(413, 'Corpo da requisição acima do limite');
       }
 

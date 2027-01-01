@@ -32,6 +32,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY frontend ./frontend
 COPY por.traineddata ./por.traineddata
+COPY instalador-robo ./instalador-robo
 
 RUN mkdir -p auth tmp/uploads docs
 
