@@ -1,20 +1,23 @@
 # Instalador do robô CAIXA Aqui
 
-Para pôr o robô em um computador novo. Usa-se **uma vez só** em cada um: depois o
-robô busca as versões novas no GitHub sozinho (ver `robo-caixaaqui/README.md`).
+Para pôr o robô em um computador novo, **uma vez só**. Depois o robô busca as
+versões novas no GitHub sozinho (ver `robo-caixaaqui/README.md`).
 
-1. Baixe `Instalar-Robo-CAIXA.bat` e dê dois cliques (sem "Executar como administrador").
-   Se o Windows avisar que não reconhece o aplicativo: "Mais informações" → "Executar assim mesmo".
-2. Confirme a instalação dos programas que faltarem (Node.js, Git e Google Chrome).
-3. Cole a chave do robô quando ele pedir. Ela não aparece na tela.
-4. Espere o "PRONTO!". O computador aparece no site em Propostas → "Entrar no CAIXA Aqui".
+1. Um administrador abre o site em Propostas → "Entrar no CAIXA Aqui" →
+   "Adicionar computador", dá um nome ao computador e baixa o instalador dele.
+2. Quem vai instalar dá dois cliques no arquivo e segue: Avançar → Instalar → Concluir.
+   Se o Windows avisar que não reconhece o aplicativo: "Mais informações" →
+   "Executar assim mesmo".
 
-O instalador não leva o robô nem a chave dentro: baixa a versão mais nova da `main`
-na hora. Só precisa mudar se o jeito de instalar mudar. Instala em
-`%USERPROFILE%\effectus`. Se parar no meio, é só abrir de novo.
+O `Instalar-Robo-CAIXA.bat` desta pasta é só o **modelo**: o servidor põe nele um
+código que vale uma vez e 24 horas. O instalador troca o código pela chave daquele
+computador. O administrador pode cancelar essa chave na mesma janela do site.
+
+Instala em `%USERPROFILE%\effectus`. Se parar no meio, é só abrir de novo.
+O que aconteceu fica em `%TEMP%\instalar-robo-caixa.log`.
 
 ## Testar sem instalar
 
-Com `ROBO_TESTE_PASTA`, `ROBO_TESTE_SERVIDOR` e `ROBO_TESTE_CHAVE` definidos,
-`Instalar-Robo-CAIXA.bat teste` monta tudo nessa pasta, sem instalar programas,
-sem atalho e sem ligar o robô.
+Com `ROBO_TESTE_PASTA` e `ROBO_TESTE_SERVIDOR` definidos, o instalador monta tudo
+nessa pasta, sem instalar programas, sem atalho e sem ligar o robô. Com o
+argumento `teste`, roda sem janela.

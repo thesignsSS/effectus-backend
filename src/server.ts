@@ -1,4 +1,6 @@
 import { WhatsAppController } from './app/controllers/whatsapp.controller.js';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NoopAutomationClient } from './app/infra/automation/noop-automation.client.js';
 import { ConsoleLogger } from './app/infra/logger/logger.js';
@@ -25,6 +27,8 @@ import { CaixaRegistrationHttpRoutes } from './app/infra/http/caixa-registration
 import { CaixaAgreementLetterService } from './app/services/caixa-agreement-letter.service.js';
 import { CaixaRegistrationService } from './app/services/caixa-registration.service.js';
 import { CaixaRobotMachinesService } from './app/services/caixa-robot-machines.service.js';
+import { CaixaRobotAccessService } from './app/services/caixa-robot-access.service.js';
+import { SupabaseCaixaRobotAccessStore } from './app/infra/supabase/supabase-caixa-robot-access.store.js';
 import { SupabaseCaixaRobotMachineStore } from './app/infra/supabase/supabase-caixa-robot-machine.store.js';
 import { ItbiService } from './app/services/itbi.service.js';
 import { LaudoConsultationService } from './app/services/laudo-consultation.service.js';
@@ -293,6 +297,19 @@ export function buildApp(): WhatsAppController {
       new SupabaseCaixaRobotMachineStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
       logger,
     ),
+  );
+  // "Adicionar computador": instalador e chave própria de cada computador com o robô.
+  caixaRegistrationRoutes.setRobotAccess(
+    new CaixaRobotAccessService(
+      new SupabaseCaixaRobotAccessStore({ url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey }),
+      () => readFile(path.resolve('instalador-robo', 'Instalar-Robo-CAIXA.bat'), 'utf8'),
+      logger,
+    ),
+    (name) =>
+      notificationService.notifyAdminsAboutFailures({
+        title: `Robô CAIXA instalado: ${name}`,
+        message: `O robô foi instalado em ${name} e está em espera. Para usar, escolha esse computador em Propostas → "Entrar no CAIXA Aqui". Se você não reconhece, cancele o acesso na mesma janela.`,
+      }),
   );
   caixaRegistrationRoutes.setEmailActivity(() => proposalEmailReplySyncService.activity());
   const itbiService = new ItbiService(proposalStore, oneDriveService, caixaRegistrationStore, logger);

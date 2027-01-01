@@ -135,6 +135,7 @@ export const DATABASE_EXPECTATIONS: DatabaseExpectation[] = [
   },
   { sql: '20261230_create_push_subscriptions.sql', has: tables('push_subscriptions', 'push_server_key') },
   { sql: '20261230_create_caixa_robot_machines.sql', has: tables('caixa_robot_machines') },
+  { sql: '20270101_create_caixa_robot_access.sql', has: tables('caixa_robot_access') },
 ];
 
 const LABEL: Record<string, string> = {
