@@ -21,6 +21,8 @@ export const SECURITY_LIMITS = {
   invalidTokens: 10,
   badKeyPerIp: 20,
   documentsPerUser: 30,
+  /** Administrador confere várias propostas seguidas: 30 avisava em trabalho normal. */
+  documentsPerAdmin: 60,
   /** Baixar a proposta inteira (.zip) conta como vários documentos. */
   zipWeight: 5,
   /** Endereço bloqueado com este tanto de erros em rotas do sistema (ou sessão falsa) não é varredura. */
@@ -207,10 +209,12 @@ export class SecurityWatchService {
   /** Download/visualização de documento. Avisa quando um usuário baixa demais. */
   async onDocumentAccess(input: { userId: string | null; route: string; zip?: boolean }) {
     if (!input.userId) return;
+    // Lista conferida a cada 10 min. Sem ela (servidor acabou de subir ou banco fora), vale o limite menor.
+    const isAdmin = this.knownAdmins?.has(input.userId) ?? false;
     const count = this.documents.add(
       input.userId,
       this.now(),
-      SECURITY_LIMITS.documentsPerUser,
+      isAdmin ? SECURITY_LIMITS.documentsPerAdmin : SECURITY_LIMITS.documentsPerUser,
       input.zip ? SECURITY_LIMITS.zipWeight : 1,
     );
     if (count === null) return;
