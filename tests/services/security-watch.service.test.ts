@@ -67,6 +67,39 @@ describe('SecurityWatchService', () => {
     );
   });
 
+  it('download em massa: administrador só avisa a partir de 60; corretor continua em 30', async () => {
+    const { watch, record } = build([['a1']]);
+    await watch.checkAdmins();
+    const open = async (userId: string, times: number) => {
+      for (let i = 0; i < times; i += 1) await watch.onDocumentAccess({ userId, route: 'GET /api/proposals/:id/documents/:id/download' });
+    };
+    await open('a1', 59);
+    await open('c1', 29);
+    expect(record).not.toHaveBeenCalled();
+    await open('c1', 1);
+    expect(record).toHaveBeenLastCalledWith(expect.objectContaining({ fingerprint: 'seguranca:download:c1' }));
+    await open('a1', 1);
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(record).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fingerprint: 'seguranca:download:a1', message: expect.stringContaining('60 documentos') }),
+    );
+  });
+
+  it('download em massa: sem a lista de administradores, ou ao deixar de ser um, vale o limite de 30', async () => {
+    const open = async (watch: SecurityWatchService) => {
+      for (let i = 0; i < 30; i += 1) await watch.onDocumentAccess({ userId: 'a1', route: 'GET /api/proposals/:id/documents/:id/download' });
+    };
+    const fresh = build();
+    await open(fresh.watch);
+    expect(fresh.record).toHaveBeenCalledTimes(1);
+
+    const removed = build([['a1', 'n1'], ['n1']]);
+    await removed.watch.checkAdmins();
+    await removed.watch.checkAdmins();
+    await open(removed.watch);
+    expect(removed.record).toHaveBeenCalledTimes(1);
+  });
+
   it('novo administrador: a primeira conferência só guarda a lista', async () => {
     const { watch, record } = build([['a1'], ['a1', 'n1'], ['a1', 'n1']]);
     await watch.checkAdmins();
